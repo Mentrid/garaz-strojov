@@ -1,0 +1,2992 @@
+import './style.css';
+import { ICONS, getCategoryVisual } from './icons.js';
+import {
+  initAndLoadMachines,
+  saveMachineToDB,
+  deleteMachineFromDB,
+  clearAllMachinesFromDB,
+  syncUserGarage,
+  loadUserProfile,
+  saveUserNickname,
+} from './db.js';
+import { auth } from './firebase.js';
+import {
+  signInWithGoogle,
+  signOutFromGoogle,
+  observeAuthState,
+  isMobileDevice,
+} from './auth.js';
+import { resolvePhotoLocation, compressImageFile } from './exif-gps.js';
+import {
+  analyzeMachineWithGemini,
+  getGeminiApiKey,
+  setGeminiApiKey,
+  validateGeminiApiKey,
+  discoverVisionModels,
+  getPreferredGeminiModel,
+  setPreferredGeminiModel,
+  getCachedVisionModels,
+  getDailyQuotaSnapshot,
+  fetchServerDailyQuota,
+} from './gemini.js';
+import { mountDetailMap, destroyDetailMap } from './map.js';
+import { checkImageQuality } from './image-quality.js';
+import { speakSlovakHint, stopSpeaking } from './audio-tts.js';
+
+const MAX_NICKNAME_LENGTH = 14;
+const NICKNAME_STORAGE_PREFIX = 'garaz_user_nickname_';
+const PENDING_NICKNAME_STORAGE = 'garaz_pending_nickname';
+const LOCAL_NICKNAME_STORAGE = 'garaz_user_nickname_local';
+
+const COLOR_PRESETS = [
+  { hex: '#FFB800', name: 'Stavebná žltá' },
+  { hex: '#FF6B00', name: 'Bezpečnostná oranžová' },
+  { hex: '#22C55E', name: 'Traktorová zelená' },
+  { hex: '#EF4444', name: 'Červená' },
+  { hex: '#00B8D9', name: 'Tyrkysovo-modrá' },
+  { hex: '#3B82F6', name: 'Kráľovská modrá' },
+  { hex: '#E2E8F0', name: 'Bielo-strieborná' },
+];
+
+const state = {
+  theme: localStorage.getItem('garaz_theme') || 'dark',
+  screen: 'home', // 'home' | 'category' | 'detail' | 'analysis'
+  machines: [],
+  activeCategory: 'Bagre',
+  activeMachineId: null,
+  mapModalMachine: null,
+  lightboxMachine: null,
+  cameraModalOpen: false,
+  hasDeviceCamera: isMobileDevice(),
+  settingsModalOpen: false,
+  settingsDraftKey: null,
+  showSettingsApiKey: false,
+  showInlineApiKey: false,
+  inlineDraftKey: null,
+  keyTestStatus: null,
+  currentUser: null,
+  userNickname: (localStorage.getItem(LOCAL_NICKNAME_STORAGE) || '').trim().slice(0, MAX_NICKNAME_LENGTH),
+  pendingNickname: (localStorage.getItem(PENDING_NICKNAME_STORAGE) || '').trim().slice(0, MAX_NICKNAME_LENGTH),
+  nicknameModalOpen: false,
+  nicknameModalDraft: '',
+  settingsNicknameDraft: null,
+  dailyQuota: null,
+  authBusy: false,
+  authError: null,
+  syncInfo: {
+    state: 'local',
+    message: 'Neprihlásený – stroje sú uložené lokálne v tomto zariadení.',
+  },
+  draft: null,
+};
+
+const appEl = document.getElementById('app');
+const cameraCaptureInput = document.getElementById('camera-capture-input');
+const galleryFileInput = document.getElementById('gallery-file-input');
+
+function triggerHaptic(ms = 18) {
+  if ('vibrate' in navigator) {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // Ignore on unsupported devices
+    }
+  }
+}
+
+function applyTheme(theme) {
+  state.theme = theme === 'light' ? 'light' : 'dark';
+  localStorage.setItem('garaz_theme', state.theme);
+  document.documentElement.setAttribute('data-theme', state.theme);
+  const metaTheme = document.getElementById('meta-theme-color');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', state.theme === 'dark' ? '#14171C' : '#F5F7FA');
+  }
+}
+
+function showToast(msg) {
+  const existing = document.querySelector('.toast-pill');
+  if (existing) existing.remove();
+  const pill = document.createElement('div');
+  pill.className = 'toast-pill';
+  pill.textContent = msg;
+  document.body.appendChild(pill);
+  setTimeout(() => {
+    pill.remove();
+  }, 2400);
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function isToyRecord(item) {
+  if (!item) return false;
+  if (item.isToyOrModel) return true;
+  const norm = String(item.category || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  return norm === 'moje hracky' || norm === 'hracky';
+}
+
+function sanitizeNickname(raw) {
+  return String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_NICKNAME_LENGTH);
+}
+
+function readStoredNickname(uid) {
+  try {
+    if (uid) {
+      const val = localStorage.getItem(`${NICKNAME_STORAGE_PREFIX}${uid}`);
+      if (val) return sanitizeNickname(val);
+    }
+    return sanitizeNickname(localStorage.getItem(LOCAL_NICKNAME_STORAGE) || '');
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredNickname(uid, nickname) {
+  const clean = sanitizeNickname(nickname);
+  try {
+    if (uid) {
+      if (clean) {
+        localStorage.setItem(`${NICKNAME_STORAGE_PREFIX}${uid}`, clean);
+      } else {
+        localStorage.removeItem(`${NICKNAME_STORAGE_PREFIX}${uid}`);
+      }
+    }
+    if (clean) {
+      localStorage.setItem(LOCAL_NICKNAME_STORAGE, clean);
+    } else if (!uid) {
+      localStorage.removeItem(LOCAL_NICKNAME_STORAGE);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+function writePendingNickname(nickname) {
+  const clean = sanitizeNickname(nickname);
+  state.pendingNickname = clean;
+  try {
+    if (clean) {
+      localStorage.setItem(PENDING_NICKNAME_STORAGE, clean);
+    } else {
+      localStorage.removeItem(PENDING_NICKNAME_STORAGE);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return clean;
+}
+
+function categoryToSlovakRankTitle(categoryName) {
+  const clean = String(categoryName || '').trim();
+  const norm = clean
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+  if (!norm) return 'Strojník';
+  if (norm.includes('bager') || norm.includes('bagr') || norm.includes('rypadl')) return 'Bagrista';
+  if (norm.includes('traktor')) return 'Traktorista';
+  if (norm.includes('zeriav')) return 'Žeriavnik';
+  if (norm.includes('nakladiak') || norm.includes('sklapac') || norm.includes('tahac') || norm.includes('kamion')) return 'Kamionista';
+  if (norm.includes('domiesavac') || norm.includes('beton')) return 'Betonár';
+  if (norm.includes('valec') || norm.includes('valc') || norm.includes('finiser')) return 'Cestár';
+  if (norm.includes('buldozer') || norm.includes('grejder')) return 'Buldozerista';
+  if (norm.includes('nakladac') || norm.includes('manipulator')) return 'Strojník';
+  if (norm.includes('hasic') || norm.includes('poziar')) return 'Hasič';
+  if (norm.includes('sanit') || norm.includes('zachran')) return 'Záchranár';
+  if (norm.includes('polic')) return 'Policajt';
+  if (norm.includes('kombajn')) return 'Kombajnista';
+  if (norm.includes('vlak') || norm.includes('rusen') || norm.includes('lokomotiv')) return 'Rušňovodič';
+  if (norm.includes('smetiar') || norm.includes('komunal')) return 'Smetiar';
+  if (norm.includes('vysokozdviz') || norm.includes('jasteric')) return 'Skladník';
+  if (norm.includes('lesn') || norm.includes('harvester') || norm.includes('vyvazack')) return 'Lesník';
+  if (norm.includes('snez') || norm.includes('pluh') || norm.includes('ratrak')) return 'Ratrakár';
+  return `Majster • ${clean}`;
+}
+
+/**
+ * Computes the user's dynamic Slovak rank title based on the category with the highest
+ * number of real machines. Strictly ignores the toys category ("Moje hračky").
+ */
+function getTopCategoryRankTitle(machines = []) {
+  const counts = new Map();
+  for (const m of machines) {
+    if (!m || isToyRecord(m)) continue;
+    const label = String(m.category || '').trim() || 'Pracovné stroje';
+    const norm = label
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+    if (!norm || norm === 'moje hracky' || norm === 'hracky') continue;
+
+    const ts = Number(m.createdAt) || 0;
+    const prev = counts.get(norm);
+    if (prev) {
+      prev.count += 1;
+      if (ts > prev.latest) {
+        prev.latest = ts;
+        prev.label = label;
+      }
+    } else {
+      counts.set(norm, { label, count: 1, latest: ts });
+    }
+  }
+
+  if (counts.size === 0) return null;
+
+  let winner = null;
+  for (const entry of counts.values()) {
+    if (
+      !winner ||
+      entry.count > winner.count ||
+      (entry.count === winner.count && entry.latest > winner.latest)
+    ) {
+      winner = entry;
+    }
+  }
+
+  return winner ? categoryToSlovakRankTitle(winner.label) : null;
+}
+
+function getDynamicCategories() {
+  const byCategory = new Map();
+  for (const m of state.machines) {
+    const cat = String(m?.category || '').trim() || 'Pracovné stroje';
+    const existing = byCategory.get(cat);
+    if (existing) {
+      existing.count += 1;
+      if (!existing.emoji && m.categoryEmoji) {
+        existing.emoji = m.categoryEmoji;
+      }
+    } else {
+      byCategory.set(cat, {
+        id: cat,
+        count: 1,
+        emoji: m.categoryEmoji || '',
+      });
+    }
+  }
+  return Array.from(byCategory.values()).map((entry) => ({
+    ...getCategoryVisual(entry.id, entry.emoji),
+    count: entry.count,
+  }));
+}
+
+function getExistingCategoryNames() {
+  return getDynamicCategories().map((c) => c.id);
+}
+
+function buildSwatchStyle(m) {
+  const c1 = m.colorHex || '#FFB800';
+  const c2 = m.colorSecondaryHex;
+  if (c2) {
+    return `background: linear-gradient(135deg, ${escapeHtml(c1)} 55%, ${escapeHtml(c2)} 55%);`;
+  }
+  return `background-color: ${escapeHtml(c1)};`;
+}
+
+function renderHeader() {
+  const kicker = state.theme === 'light' ? 'Ahojček! 👋' : 'GARÁŽ';
+  const u = auth.currentUser || state.currentUser;
+  const nickname = sanitizeNickname(state.userNickname);
+  const rankTitle = getTopCategoryRankTitle(state.machines);
+  const userInitial = ((nickname || u?.displayName || u?.email || 'U')[0] || 'U').toUpperCase();
+  const accountBtnInner = u
+    ? `
+      ${
+        u.photoURL
+          ? `<img class="account-avatar-img" src="${escapeHtml(u.photoURL)}" alt="" referrerpolicy="no-referrer" />`
+          : `<span class="account-initial-badge">${escapeHtml(userInitial)}</span>`
+      }
+      <span class="account-sync-dot" aria-hidden="true"></span>
+    `
+    : ICONS.user;
+
+  const brandTitlesHtml = nickname
+    ? `
+      <div class="brand-titles has-user-name">
+        <h1 class="garage-title" id="header-user-name" title="${escapeHtml(nickname)}">${escapeHtml(nickname)}</h1>
+        <span class="brand-rank-subtitle ${rankTitle ? 'is-rank' : ''}" id="header-rank-title">${escapeHtml(
+          rankTitle || 'Garáž strojov'
+        )}</span>
+      </div>
+    `
+    : `
+      <div class="brand-titles">
+        <span class="brand-kicker">${kicker}</span>
+        <h1 class="garage-title">Garáž strojov</h1>
+      </div>
+    `;
+
+  return `
+    <header class="garage-header">
+      <div class="brand-group">
+        <button id="btn-hardhat-home" class="hardhat-btn" type="button" title="Úvodná obrazovka kategórií">
+          ${ICONS.hardhat}
+        </button>
+        ${brandTitlesHtml}
+      </div>
+      <div class="header-actions">
+        <button id="btn-header-camera" class="header-record-btn" type="button" aria-label="Nahrať stroj" title="Nahrať nový stroj">
+          ${ICONS.record}
+        </button>
+        <button
+          id="btn-account-quick"
+          class="account-quick-btn"
+          type="button"
+          aria-label="${u ? `Prihlásený účet ${escapeHtml(nickname || u.email || u.displayName || '')}` : 'Prihlásiť sa cez Google účet'}"
+          title="${u ? `Google účet: ${escapeHtml(nickname || u.email || u.displayName || '')}` : 'Prihlásiť sa cez Google účet'}"
+        >
+          ${accountBtnInner}
+        </button>
+        <button id="btn-open-settings" class="parent-btn" type="button" aria-label="Rodičovské nastavenia" title="Rodičovské nastavenia a Gemini API">
+          ${ICONS.settings}
+        </button>
+      </div>
+    </header>
+  `;
+}
+
+function render() {
+  if (!state.mapModalMachine) {
+    destroyDetailMap();
+  }
+
+  let bodyHtml = '';
+  if (state.screen === 'home') {
+    bodyHtml = renderHomeWindowsScreen();
+  } else if (state.screen === 'category') {
+    bodyHtml = renderCategoryMachinesScreen();
+  } else if (state.screen === 'detail') {
+    bodyHtml = renderMachineDetailScreen();
+  } else if (state.screen === 'analysis') {
+    bodyHtml = renderAnalysisScreen();
+  }
+
+  const modalsHtml = `
+    ${state.mapModalMachine ? renderMapModal(state.mapModalMachine) : ''}
+    ${state.lightboxMachine ? renderPhotoLightboxModal(state.lightboxMachine) : ''}
+    ${state.cameraModalOpen ? renderCameraModal() : ''}
+    ${state.settingsModalOpen ? renderSettingsModal() : ''}
+    ${state.nicknameModalOpen ? renderNicknameModal() : ''}
+  `;
+
+  appEl.innerHTML = renderHeader() + bodyHtml + modalsHtml;
+  bindEvents();
+
+  if (state.mapModalMachine) {
+    const mapBox = document.getElementById('modal-map-container');
+    if (mapBox) {
+      mountDetailMap(mapBox, state.mapModalMachine);
+    }
+  }
+}
+
+/* =========================================================
+   ÚVODNÁ OBRAZOVKA: PRÁZDNA GARÁŽ ALEBO NEPRÁZDNE KATEGÓRIE
+   ========================================================= */
+function renderHomeWindowsScreen() {
+  const categories = getDynamicCategories();
+
+  if (categories.length === 0) {
+    return `
+      <main class="empty-garage-screen" aria-label="Prázdna garáž strojov">
+        <div class="empty-garage-card">
+          <div class="empty-garage-hero" aria-hidden="true">
+            ${ICONS.hardhat}
+          </div>
+          <h2 class="empty-garage-title">Vitaj v Garáži strojov!</h2>
+          <p class="empty-garage-desc">
+            Odfoť bager, traktor, žeriav, hasičské auto alebo akýkoľvek stroj z prechádzky.
+            Umelá inteligencia ho rozpozná, zistí presný názov, farbu, polohu a automaticky
+            vytvorí kategóriu do tvojej zbierky.
+          </p>
+          <button id="btn-add-first-machine" class="btn-orange-giant empty-garage-cta" type="button">
+            ${ICONS.camera}
+            <span>Pridaj svoj prvý stroj</span>
+          </button>
+        </div>
+      </main>
+    `;
+  }
+
+  const tilesHtml = categories
+    .map((cw) => {
+      return `
+      <button
+        id="window-${escapeHtml(cw.id)}"
+        class="cat-window-tile"
+        data-open-category="${escapeHtml(cw.id)}"
+        type="button"
+        style="background-color:${cw.bg};color:${cw.text};box-shadow:0 7px 0 ${cw.ledge}, 0 12px 24px rgba(0,0,0,0.22);"
+      >
+        <span class="cat-window-count">${cw.count}</span>
+        <span class="cat-window-icon">${cw.iconHtml}</span>
+        <span class="cat-window-label">${escapeHtml(cw.label)}</span>
+      </button>
+    `;
+    })
+    .join('');
+
+  return `
+    <main class="category-windows-grid" aria-label="Kategórie strojov">
+      ${tilesHtml}
+    </main>
+  `;
+}
+
+/* =========================================================
+   KATEGÓRIA: 2-STĹPCOVÁ MRIEŽKA (LEN OBRÁZOK A NÁZOV STROJA)
+   ========================================================= */
+function renderCategoryMachinesScreen() {
+  const list = state.machines.filter((m) => m.category === state.activeCategory);
+  if (list.length === 0) {
+    state.screen = 'home';
+    return renderHomeWindowsScreen();
+  }
+
+  const meta = getCategoryVisual(state.activeCategory, list[0]?.categoryEmoji || '');
+
+  const tilesHtml = list
+    .map((m) => {
+      const exactName = m.exactName || m.name || 'Stavebný stroj';
+      return `
+          <button
+            class="cat-machine-tile"
+            id="tile-${escapeHtml(m.id)}"
+            data-open-machine="${escapeHtml(m.id)}"
+            type="button"
+            aria-label="Otvoriť kartu stroja ${escapeHtml(exactName)}"
+          >
+            <div class="cat-machine-thumb-wrap">
+              <img class="cat-machine-thumb" src="${escapeHtml(m.photo)}" alt="${escapeHtml(exactName)}" loading="lazy" />
+            </div>
+            <h2 class="cat-machine-name">${escapeHtml(exactName)}</h2>
+          </button>
+        `;
+    })
+    .join('');
+
+  return `
+    <div class="category-top-nav">
+      <button id="btn-back-to-home" class="back-pill-3d" type="button">
+        <span>← Kategórie</span>
+      </button>
+      <span
+        class="category-header-badge"
+        style="background:${meta.bg};color:${meta.text};box-shadow:0 3px 0 ${meta.ledge};"
+      >
+        ${escapeHtml(meta.label)} (${list.length})
+      </span>
+    </div>
+
+    <main class="category-machines-grid" aria-label="Stroje v kategórii ${escapeHtml(meta.label)}">
+      ${tilesHtml}
+    </main>
+
+    <div class="bottom-camera-dock">
+      <button id="btn-open-camera" class="btn-orange-giant" type="button">
+        ${ICONS.camera}
+        <span>Pridať stroj</span>
+      </button>
+    </div>
+  `;
+}
+
+/* =========================================================
+   DETAIL STROJA: CELÁ KARTA S VŠETKÝMI VLASTNOSŤAMI NARAZ
+   ========================================================= */
+function renderMachineDetailScreen() {
+  const m = state.machines.find((item) => item.id === state.activeMachineId);
+  if (!m) {
+    state.screen = 'home';
+    return renderHomeWindowsScreen();
+  }
+
+  const isToy = isToyRecord(m);
+  const meta = getCategoryVisual(
+    isToy ? 'Moje hračky' : m.category,
+    isToy ? '🧸' : m.categoryEmoji || ''
+  );
+  const exactName =
+    m.exactName || m.name || (isToy ? 'Hračkársky stroj' : 'Stavebný stroj');
+  const colorName = m.colorName || 'Stavebná žltá';
+  const shortDesc =
+    m.shortDescription ||
+    m.subtitle ||
+    (isToy ? 'Hračkársky pracovný stroj z mojej zbierky.' : 'Pracovný stroj zo staveniska.');
+  const detailedDesc = (m.detailedDescription || m.funFact || '').trim();
+  const isReplica = Boolean(isToy && (m.isExactReplica || m.originalMachineName));
+  const originalMachineName = String(m.originalMachineName || '').trim();
+  const toyManufacturer = String(m.toyManufacturer || '').trim();
+  const toyDimensions = String(m.toyDimensions || '').trim();
+
+  let detailPropsHtml = '';
+  if (isToy) {
+    const toyCells = [];
+    if (isReplica && originalMachineName) {
+      toyCells.push(`
+        <div class="spec-cell">
+          <span class="spec-cell-label">Názov originálu</span>
+          <span class="spec-cell-val">${escapeHtml(originalMachineName)}</span>
+        </div>
+      `);
+    }
+    if (toyManufacturer) {
+      toyCells.push(`
+        <div class="spec-cell">
+          <span class="spec-cell-label">Výrobca hračky</span>
+          <span class="spec-cell-val">${escapeHtml(toyManufacturer)}</span>
+        </div>
+      `);
+    }
+    if (toyDimensions) {
+      toyCells.push(`
+        <div class="spec-cell">
+          <span class="spec-cell-label">Rozmery hračky</span>
+          <span class="spec-cell-val">${escapeHtml(toyDimensions)}</span>
+        </div>
+      `);
+    }
+    toyCells.push(`
+      <div class="spec-cell">
+        <span class="spec-cell-label">Kategória</span>
+        <span class="spec-cell-val">${escapeHtml(meta.label)}</span>
+      </div>
+    `);
+
+    detailPropsHtml = `
+      <div class="detail-props-box">
+        <div class="detail-sub-block">
+          <span class="spec-cell-label">Stručný popis</span>
+          <p class="short-desc-text">${escapeHtml(shortDesc)}</p>
+        </div>
+
+        ${
+          isReplica && detailedDesc
+            ? `
+          <div class="detail-divider"></div>
+          <div class="detail-sub-block">
+            <span class="spec-cell-label">O skutočnom stroji</span>
+            <p class="detailed-prose">${escapeHtml(detailedDesc)}</p>
+          </div>
+        `
+            : ''
+        }
+
+        <div class="${toyCells.length === 1 ? 'specs-grid-single' : 'specs-grid-2x2'}">
+          ${toyCells.join('')}
+        </div>
+      </div>
+    `;
+  } else {
+    detailPropsHtml = `
+      <div class="detail-props-box">
+        <div class="detail-sub-block">
+          <span class="spec-cell-label">Stručný popis</span>
+          <p class="short-desc-text">${escapeHtml(shortDesc)}</p>
+        </div>
+
+        <div class="detail-divider"></div>
+
+        <div class="detail-sub-block">
+          <span class="spec-cell-label">Detailná charakteristika</span>
+          <p class="detailed-prose">${escapeHtml(detailedDesc || shortDesc)}</p>
+        </div>
+
+        <div class="specs-grid-2x2">
+          <div class="spec-cell">
+            <span class="spec-cell-label">Kategória</span>
+            <span class="spec-cell-val">${escapeHtml(meta.label)}</span>
+          </div>
+          <div class="spec-cell">
+            <span class="spec-cell-label">Podvozok</span>
+            <span class="spec-cell-val">${escapeHtml(m.chassis || 'Stavebný podvozok')}</span>
+          </div>
+          <div class="spec-cell">
+            <span class="spec-cell-label">Hmotnosť</span>
+            <span class="spec-cell-val">${escapeHtml(m.weight || 'Neuvedená')}</span>
+          </div>
+          <div class="spec-cell">
+            <span class="spec-cell-label">Výkon / Dosah</span>
+            <span class="spec-cell-val">${escapeHtml(m.capacityOrReach || m.powerStat || 'Štandardný')}</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="category-top-nav">
+      <button id="btn-back-to-category" class="back-pill-3d" type="button">
+        <span>← Späť do ${escapeHtml(meta.label)}</span>
+      </button>
+      <span
+        class="category-header-badge"
+        style="background:${meta.bg};color:${meta.text};box-shadow:0 3px 0 ${meta.ledge};"
+      >
+        ${escapeHtml(meta.label)}
+      </span>
+    </div>
+
+    <main class="detail-scroll-area">
+      <article class="machine-card ${isToy ? 'is-toy-card' : ''}" id="detail-card-${escapeHtml(m.id)}">
+        <!-- Fotka stroja (kliknutím zväčší na celú obrazovku) -->
+        <div
+          class="machine-photo-wrap"
+          data-zoom-photo="${escapeHtml(m.id)}"
+          role="button"
+          tabindex="0"
+          aria-label="Zväčšiť fotku ${escapeHtml(exactName)}"
+        >
+          <img class="machine-photo" src="${escapeHtml(m.photo)}" alt="${escapeHtml(exactName)}" />
+          <span class="zoom-hint-chip">🔍 Zväčšiť fotku</span>
+        </div>
+
+        <!-- 1. Presný názov + 2. Farba (+ odznak repliky / hračky) -->
+        <div class="machine-title-block">
+          <h2 class="machine-exact-name">${escapeHtml(exactName)}</h2>
+          <div class="color-info-row">
+            <span class="color-pill-badge">
+              <span class="color-swatch-circle" style="${buildSwatchStyle(m)}"></span>
+              <span>Farba: ${escapeHtml(colorName)}</span>
+            </span>
+            ${
+              isToy
+                ? `<span class="toy-type-pill ${isReplica ? 'is-replica' : ''}">${
+                    isReplica ? '🧸 Presná replika' : '🧸 Hračka'
+                  }</span>`
+                : ''
+            }
+          </div>
+        </div>
+
+        <!-- 3. Vlastnosti a popis -->
+        ${detailPropsHtml}
+
+        <!-- 4. Pozícia -> len pre skutočné stroje (pri hračkách skryté) -->
+        ${
+          !isToy
+            ? `
+          <button
+            id="pos-btn-${escapeHtml(m.id)}"
+            class="position-map-btn"
+            data-open-map="${escapeHtml(m.id)}"
+            type="button"
+          >
+            <div class="position-left">
+              ${ICONS.pin}
+              <span class="position-address">${escapeHtml(m.location || 'Poprad')}</span>
+            </div>
+            <span class="open-map-pill">Mapa →</span>
+          </button>
+        `
+            : ''
+        }
+
+        <div class="card-manage-row">
+          <button class="mini-action-btn" data-edit-machine="${escapeHtml(m.id)}" type="button">
+            ✎ Upraviť údaje
+          </button>
+          <button class="mini-action-btn is-danger" data-delete-machine="${escapeHtml(m.id)}" type="button">
+            🗑️ Vymazať
+          </button>
+        </div>
+      </article>
+    </main>
+  `;
+}
+
+/* =========================================================
+   HRAVÉ KARTY PRE 3-ROČNÉ DIEŤA: POTVRDENIE A OPAKOVANIE FOTENIA
+   ========================================================= */
+function renderKidConfirmScreen(d) {
+  const machineName = (d.exactName || 'pracovný stroj').trim();
+  const catVisual = getCategoryVisual(d.category || 'Pracovné stroje', d.categoryEmoji || '🚜');
+
+  return `
+    <main class="kid-review-screen" aria-label="Potvrdenie rozpoznaného stroja">
+      <div class="kid-review-card" id="kid-confirm-card">
+        <div class="kid-review-photo-wrap">
+          <img class="kid-review-photo" src="${escapeHtml(d.photoDataUrl)}" alt="${escapeHtml(machineName)}" />
+          <span
+            class="kid-review-cat-pill"
+            style="background:${catVisual.bg};color:${catVisual.text};box-shadow:0 3px 0 ${catVisual.ledge};"
+          >
+            ${escapeHtml(catVisual.label)}
+          </span>
+        </div>
+
+        <h2 class="kid-review-title">Je toto ${escapeHtml(machineName)}?</h2>
+
+        ${
+          d.retryHint
+            ? `<p class="kid-review-hint">${escapeHtml(d.retryHint)}</p>`
+            : '<p class="kid-review-hint">Ak je to správny stroj, uložme ho do tvojej garáže!</p>'
+        }
+
+        <div class="kid-review-actions">
+          <button id="btn-kid-confirm-save" class="btn-yellow-giant kid-3d-btn" type="button">
+            <span>Áno, uložiť ⭐</span>
+          </button>
+          <button id="btn-kid-retake" class="btn-orange-giant kid-3d-btn" type="button">
+            ${ICONS.camera}
+            <span>Odfotiť znova</span>
+          </button>
+          <button id="btn-kid-close" class="kid-review-close-btn" type="button">
+            Zrušiť
+          </button>
+        </div>
+      </div>
+    </main>
+  `;
+}
+
+function renderKidRetryScreen(d) {
+  const isNotMachine = d.status === 'not_a_machine';
+  const reason = d.qualityReason || '';
+
+  let badgeEmoji = '📸✨';
+  let title = 'Skúsime to ešte raz!';
+  if (reason === 'too_dark') {
+    badgeEmoji = '🌙🔦';
+    title = 'Je tu trošku tma!';
+  } else if (reason === 'too_bright') {
+    badgeEmoji = '☀️😎';
+    title = 'Príliš veľa svetla!';
+  } else if (isNotMachine) {
+    badgeEmoji = '🚜🔍';
+    title = 'Hľadáme pracovný stroj!';
+  } else {
+    badgeEmoji = '🌫️📸';
+    title = 'Fotka sa nám trošku rozmazala!';
+  }
+
+  const hintText =
+    (d.retryHint || '').trim() ||
+    (isNotMachine
+      ? 'Hmm, tu nevidím žiadny pracovný stroj! Skúsme spolu nájsť bager, traktor, žeriav alebo nákladiak.'
+      : 'Jejda, táto fotka sa rozmazala! Podrž telefón chvíľku nehybne a cvakni stroj znova.');
+
+  return `
+    <main class="kid-review-screen" aria-label="Skúsime odfotiť znova">
+      <div class="kid-review-card is-retry" id="kid-retry-card" data-retry-status="${escapeHtml(d.status || 'blurry')}">
+        <div class="kid-retry-visual">
+          ${
+            d.photoDataUrl
+              ? `<img class="kid-retry-thumb" src="${escapeHtml(d.photoDataUrl)}" alt="" aria-hidden="true" />`
+              : ''
+          }
+          <div class="kid-retry-badge" aria-hidden="true">${badgeEmoji}</div>
+        </div>
+
+        <h2 class="kid-review-title">${escapeHtml(title)}</h2>
+        <p class="kid-review-hint" id="kid-retry-hint-text">${escapeHtml(hintText)}</p>
+
+        <div class="kid-review-actions">
+          <button id="btn-kid-retake" class="btn-orange-giant kid-3d-btn" type="button">
+            ${ICONS.camera}
+            <span>Odfotiť znova</span>
+          </button>
+          <button id="btn-kid-close" class="kid-review-close-btn" type="button">
+            Zrušiť
+          </button>
+        </div>
+      </div>
+    </main>
+  `;
+}
+
+/* =========================================================
+   OBRAZOVKA 2: AI ANALÝZA PO ODFOTENÍ / ÚPRAVA STROJA
+   ========================================================= */
+function renderAnalysisScreen() {
+  const d = state.draft;
+  if (!d) return renderHomeWindowsScreen();
+
+  if (!d.isEditingExisting && !d.analyzing) {
+    if (d.reviewMode === 'confirm') {
+      return renderKidConfirmScreen(d);
+    }
+    if (d.reviewMode === 'retry') {
+      return renderKidRetryScreen(d);
+    }
+  }
+
+  const existingCats = getDynamicCategories();
+  const catChipsHtml = existingCats
+    .map(
+      (cw) => `
+      <button
+        type="button"
+        class="cat-select-chip ${d.category === cw.id ? 'is-selected' : ''}"
+        data-draft-cat="${escapeHtml(cw.id)}"
+      >
+        ${escapeHtml(cw.label)}
+      </button>
+    `
+    )
+    .join('');
+
+  const colorPresetsHtml = COLOR_PRESETS.map(
+    (cp) => `
+      <button
+        type="button"
+        class="color-preset-dot"
+        data-color-preset-hex="${cp.hex}"
+        data-color-preset-name="${escapeHtml(cp.name)}"
+        style="background-color:${cp.hex};"
+        title="${escapeHtml(cp.name)}"
+      ></button>
+    `
+  ).join('');
+
+  const activeUser = auth.currentUser || state.currentUser;
+  const isSignedIn = Boolean(activeUser);
+  const hasCustomKey = Boolean(getGeminiApiKey());
+  const canAutoIdentify = isSignedIn || hasCustomKey;
+
+  // If auth resolved after draft was created in missing-key state, auto-start identification immediately
+  const shouldAutoKickoff =
+    !d.isEditingExisting && !d.analyzing && d.mode === 'missing-key' && canAutoIdentify && Boolean(d.aiBase64);
+  if (shouldAutoKickoff) {
+    queueMicrotask(() => {
+      if (state.draft === d && !d.analyzing && d.mode === 'missing-key') {
+        retryDraftIdentification();
+      }
+    });
+  }
+
+  const isAnalyzingNow = Boolean(d.analyzing || shouldAutoKickoff);
+
+  const cachedUserQuota =
+    activeUser && state.dailyQuota?.uid === activeUser.uid
+      ? state.dailyQuota
+      : activeUser
+      ? getDailyQuotaSnapshot(activeUser)
+      : null;
+
+  const activeQuota =
+    typeof d.remaining === 'number' || d.unlimited
+      ? { remaining: d.remaining, limit: d.limit || 10, unlimited: Boolean(d.unlimited) }
+      : cachedUserQuota;
+
+  let statusLabel = '🔍 AI rozpoznáva stroj...';
+  let statusClass = '';
+  if (d.isEditingExisting) {
+    statusLabel = '✎ Úprava údajov stroja';
+  } else if (isAnalyzingNow) {
+    statusLabel = '🔍 AI rozpoznáva stroj...';
+  } else if (d.mode === 'gemini' && d.isMachine !== false) {
+    if (d.viaServer && activeQuota) {
+      statusLabel = activeQuota.unlimited
+        ? '✓ Rozpoznané • Neobmedzene (∞)'
+        : `✓ Rozpoznané • ${activeQuota.remaining} / ${activeQuota.limit} dnes`;
+    } else {
+      statusLabel = `✓ Rozpoznané (${d.usedModel || 'Gemini AI'})`;
+    }
+    statusClass = 'is-ok';
+  } else if (d.mode === 'gemini' && d.isMachine === false) {
+    statusLabel = '⚠️ Nerozpoznaný stroj';
+    statusClass = 'is-warning';
+  } else if (d.mode === 'rate-limit') {
+    statusLabel = `⏳ Denný limit vyčerpaný (0 / ${d.limit || 10})`;
+    statusClass = 'is-error';
+  } else if (d.mode === 'missing-key' && !canAutoIdentify) {
+    statusLabel = '🔑 Prihlás sa cez Google';
+    statusClass = 'is-warning';
+  } else if (d.mode === 'api-error') {
+    statusLabel = '⚠️ Chyba AI identifikácie';
+    statusClass = 'is-error';
+  }
+
+  const inlineKeyVal =
+    state.inlineDraftKey !== null ? state.inlineDraftKey : getGeminiApiKey();
+
+  // Displayed directly under the photo ("pod fotkou") during and after analysis
+  let underPhotoQuotaHtml = '';
+  if (!d.isEditingExisting) {
+    if (hasCustomKey) {
+      underPhotoQuotaHtml = `
+        <div class="quota-pill-row" id="daily-quota-pill">
+          <span>🔑 AI limit: Vlastný API kľúč (∞)</span>
+          <span class="quota-pill-count">Neobmedzene</span>
+        </div>
+      `;
+    } else if (isSignedIn && activeQuota) {
+      const quotaLabel = activeQuota.unlimited
+        ? 'AI limit: Neobmedzene (∞)'
+        : `AI limit: ${activeQuota.remaining ?? 10} / ${activeQuota.limit ?? 10} dnes`;
+      const pillBadge = activeQuota.unlimited
+        ? 'Neobmedzene (∞)'
+        : `${activeQuota.remaining ?? 10} / ${activeQuota.limit ?? 10}`;
+      underPhotoQuotaHtml = `
+        <div class="quota-pill-row" id="daily-quota-pill">
+          <span>🤖 ${escapeHtml(quotaLabel)}</span>
+          <span class="quota-pill-count ${
+            !activeQuota.unlimited && activeQuota.remaining === 0 ? 'is-exhausted' : ''
+          }">
+            ${escapeHtml(pillBadge)}
+          </span>
+        </div>
+      `;
+    }
+  }
+
+  let alertBannerHtml = '';
+  if (!d.isEditingExisting && !isAnalyzingNow) {
+    if (d.mode === 'missing-key' && !canAutoIdentify) {
+      alertBannerHtml = `
+        <div class="ai-alert-box" id="ai-missing-key-box">
+          <div class="ai-alert-title">🔑 Prihlás sa pre automatické rozpoznanie stroja</div>
+          <p class="ai-alert-desc">${escapeHtml(
+            d.errorMessage ||
+              'Prihlás sa cez Google účet (10 AI rozpoznaní denne zdarma) alebo zadaj vlastný Gemini API kľúč.'
+          )}</p>
+          <button id="btn-inline-google-login" class="google-signin-btn" type="button" ${
+            state.authBusy ? 'disabled' : ''
+          }>
+            ${ICONS.google}
+            <span>${
+              state.authBusy
+                ? 'Prihlasujem...'
+                : 'Prihlásiť sa cez Google (10 rozpoznaní / deň)'
+            }</span>
+          </button>
+          <div class="inline-key-row">
+            <div class="password-field-wrap">
+              <input
+                id="input-inline-gemini-key"
+                class="inline-key-input has-eye-btn"
+                type="${state.showInlineApiKey ? 'text' : 'password'}"
+                placeholder="Alebo vlastný kľúč (AIza... / AQ....)"
+                value="${escapeHtml(inlineKeyVal)}"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button
+                id="btn-toggle-inline-key-visibility"
+                class="eye-toggle-btn"
+                type="button"
+                aria-label="${state.showInlineApiKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}"
+                title="${state.showInlineApiKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}"
+              >
+                ${state.showInlineApiKey ? ICONS.eyeOff : ICONS.eye}
+              </button>
+            </div>
+            <button id="btn-inline-save-retry" class="inline-action-btn" type="button">
+              Použiť kľúč 🔍
+            </button>
+          </div>
+        </div>
+      `;
+    } else if (d.mode === 'rate-limit') {
+      alertBannerHtml = `
+        <div class="ai-alert-box is-error" id="ai-rate-limit-box">
+          <div class="ai-alert-title">⏳ Denný limit AI rozpoznaní vyčerpaný (0 / ${
+            d.limit || 10
+          })</div>
+          <p class="ai-alert-desc">${escapeHtml(
+            d.errorMessage ||
+              'Vyčerpal si denný limit 10 AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.'
+          )}</p>
+          <div class="inline-key-row">
+            <div class="password-field-wrap">
+              <input
+                id="input-inline-gemini-key"
+                class="inline-key-input has-eye-btn"
+                type="${state.showInlineApiKey ? 'text' : 'password'}"
+                placeholder="Voliteľný vlastný kľúč (AIza... / AQ....)"
+                value="${escapeHtml(inlineKeyVal)}"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button
+                id="btn-toggle-inline-key-visibility"
+                class="eye-toggle-btn"
+                type="button"
+                aria-label="${state.showInlineApiKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}"
+                title="${state.showInlineApiKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}"
+              >
+                ${state.showInlineApiKey ? ICONS.eyeOff : ICONS.eye}
+              </button>
+            </div>
+            <button id="btn-inline-save-retry" class="inline-action-btn" type="button">
+              Použiť kľúč 🔍
+            </button>
+          </div>
+        </div>
+      `;
+    } else if (d.mode === 'api-error') {
+      if (isSignedIn && !hasCustomKey) {
+        alertBannerHtml = `
+          <div class="ai-alert-box is-error" id="ai-error-box">
+            <div class="ai-alert-title">⚠️ Nepodarilo sa dokončiť AI rozpoznanie</div>
+            <p class="ai-alert-desc">${escapeHtml(
+              d.errorMessage || 'Na serveri nastala chyba pri spracovaní fotky.'
+            )}</p>
+            <div>
+              <button id="btn-retry-server-ai" class="inline-action-btn" type="button">
+                Skúsiť znova 🔄
+              </button>
+            </div>
+          </div>
+        `;
+      } else {
+        alertBannerHtml = `
+          <div class="ai-alert-box is-error" id="ai-error-box">
+            <div class="ai-alert-title">⚠️ Nepodarilo sa identifikovať stroj cez Gemini AI</div>
+            <p class="ai-alert-desc">${escapeHtml(
+              d.errorMessage ||
+                'Skontroluj platnosť vlastného API kľúča (AIza... alebo AQ....) alebo pripojenie.'
+            )}</p>
+            <div class="inline-key-row">
+              <div class="password-field-wrap">
+                <input
+                  id="input-inline-gemini-key"
+                  class="inline-key-input has-eye-btn"
+                  type="${state.showInlineApiKey ? 'text' : 'password'}"
+                  placeholder="Vlastný kľúč (AIza... alebo AQ....)"
+                  value="${escapeHtml(inlineKeyVal)}"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  id="btn-toggle-inline-key-visibility"
+                  class="eye-toggle-btn"
+                  type="button"
+                  aria-label="${state.showInlineApiKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}"
+                  title="${state.showInlineApiKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}"
+                >
+                  ${state.showInlineApiKey ? ICONS.eyeOff : ICONS.eye}
+                </button>
+              </div>
+              <button id="btn-inline-save-retry" class="inline-action-btn" type="button">
+                Skúsiť znova 🔄
+              </button>
+            </div>
+          </div>
+        `;
+      }
+    } else if (d.mode === 'gemini' && d.isMachine === false) {
+      alertBannerHtml = `
+        <div class="ai-alert-box is-warning" id="ai-not-machine-box">
+          <div class="ai-alert-title">⚠️ Na fotke sa nepodarilo rozoznať pracovný stroj</div>
+          <p class="ai-alert-desc">AI na zábere rozpoznala: „${escapeHtml(
+            d.detectedObjectLabel || 'iný objekt'
+          )}“. Tento objekt nepatrí medzi pracovné stroje. Odfoť stroj znova alebo fotku zruš.</p>
+          <div>
+            <button id="btn-retake-photo" class="inline-action-btn" type="button">
+              📸 Odfotiť inú fotku
+            </button>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  return `
+    <main class="analysis-screen">
+      <div class="analysis-preview-top">
+        <img class="analysis-preview-img" src="${escapeHtml(d.photoDataUrl)}" alt="Stroj" />
+        <div class="ai-status-pill ${statusClass}" id="ai-status-pill">${escapeHtml(statusLabel)}</div>
+        <button id="btn-analysis-back" class="close-circle-btn" type="button" aria-label="Zavrieť">✕</button>
+        ${isAnalyzingNow ? '<div class="scan-beam"></div>' : ''}
+      </div>
+
+      ${underPhotoQuotaHtml}
+
+      <section class="analysis-sheet" aria-label="Údaje o stroji">
+        ${alertBannerHtml}
+
+        ${(() => {
+          const isToyDraft = isToyRecord(d);
+          const showReplicaFields = Boolean(
+            isToyDraft && (d.isExactReplica || d.originalMachineName || d.detailedDescription)
+          );
+          return `
+        <div class="field-group">
+          <label class="field-label" for="input-draft-category">Kategória (určí AI automaticky)</label>
+          <input
+            id="input-draft-category"
+            class="field-input"
+            type="text"
+            value="${escapeHtml(d.category)}"
+            placeholder="${isAnalyzingNow ? 'AI vytvára kategóriu...' : 'napr. Bagre, Moje hračky, Kombajny...'}"
+            ${isAnalyzingNow ? 'disabled' : ''}
+          />
+          ${
+            catChipsHtml
+              ? `<div class="cat-selector-row" role="radiogroup" style="margin-top:4px;">${catChipsHtml}</div>`
+              : ''
+          }
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="input-draft-exact-name">${
+            isToyDraft ? 'Názov hračky / makety' : 'Presný názov stroja (značka a model)'
+          }</label>
+          <input
+            id="input-draft-exact-name"
+            class="field-input is-title"
+            type="text"
+            value="${escapeHtml(d.exactName)}"
+            placeholder="${
+              isAnalyzingNow
+                ? 'AI rozpoznáva stroj...'
+                : isToyDraft
+                ? 'napr. Traktorbager JCB 3CX Eco alebo Plastový bager'
+                : 'napr. Traktorbager JCB 3CX Eco'
+            }"
+            ${isAnalyzingNow ? 'disabled' : ''}
+          />
+        </div>
+
+        ${
+          isToyDraft
+            ? `
+          <div class="specs-grid-2x2">
+            <div class="field-group">
+              <label class="field-label" for="input-draft-toy-manufacturer">Výrobca hračky</label>
+              <input
+                id="input-draft-toy-manufacturer"
+                class="field-input"
+                type="text"
+                value="${escapeHtml(d.toyManufacturer || '')}"
+                placeholder="napr. Bruder, SIKU, LEGO"
+              />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="input-draft-toy-dimensions">Rozmery hračky</label>
+              <input
+                id="input-draft-toy-dimensions"
+                class="field-input"
+                type="text"
+                value="${escapeHtml(d.toyDimensions || '')}"
+                placeholder="napr. 1:16 • 41 × 17 × 25 cm"
+              />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="input-draft-original-name">Názov originálu (pri presnej replike)</label>
+            <input
+              id="input-draft-original-name"
+              class="field-input"
+              type="text"
+              value="${escapeHtml(d.originalMachineName || '')}"
+              placeholder="napr. JCB 3CX Eco (nechaj prázdne pri bežnej hračke)"
+            />
+          </div>
+        `
+            : ''
+        }
+
+        <div class="field-group">
+          <label class="field-label" for="input-draft-color-name">${
+            isToyDraft ? 'Farba hračky' : 'Farba stroja'
+          }</label>
+          <div class="color-editor-row">
+            <input
+              id="input-draft-color-hex"
+              class="color-picker-native"
+              type="color"
+              value="${escapeHtml(d.colorHex || '#FFB800')}"
+              aria-label="Vzorka farby"
+            />
+            <input
+              id="input-draft-color-name"
+              class="field-input"
+              type="text"
+              value="${escapeHtml(d.colorName)}"
+              placeholder="${isAnalyzingNow ? 'Zisťujem farbu...' : 'napr. Stavebná žltá s čiernou'}"
+            />
+          </div>
+          <div class="color-presets-strip">
+            ${colorPresetsHtml}
+          </div>
+        </div>
+
+        ${
+          !isToyDraft
+            ? `
+          <div class="field-group">
+            <label class="field-label" for="input-draft-location">Pozícia nálezu</label>
+            <div class="gps-edit-row">
+              <div class="gps-left">
+                ${ICONS.pin}
+                <input
+                  id="input-draft-location"
+                  class="gps-input"
+                  type="text"
+                  value="${escapeHtml(d.location)}"
+                />
+              </div>
+              <span class="gps-source-tag">${escapeHtml(d.gpsSource || 'GPS')}</span>
+              <button id="btn-preview-draft-map" class="api-hint-btn" type="button">Mapa</button>
+            </div>
+          </div>
+        `
+            : ''
+        }
+
+        <div class="field-group">
+          <label class="field-label" for="input-draft-short-desc">Stručný popis</label>
+          <textarea
+            id="input-draft-short-desc"
+            class="field-textarea"
+            rows="2"
+            placeholder="${
+              isAnalyzingNow
+                ? 'Generujem stručný popis...'
+                : isToyDraft
+                ? 'Krátky opis hračky...'
+                : 'Krátky popis hlavného určenia stroja...'
+            }"
+          >${escapeHtml(d.shortDescription)}</textarea>
+        </div>
+
+        ${
+          !isToyDraft || showReplicaFields
+            ? `
+          <div class="field-group">
+            <label class="field-label" for="input-draft-detailed-desc">${
+              isToyDraft ? 'O skutočnom stroji (pri replike)' : 'Detailnejšia charakteristika'
+            }</label>
+            <textarea
+              id="input-draft-detailed-desc"
+              class="field-textarea"
+              rows="3"
+              placeholder="${
+                isAnalyzingNow
+                  ? 'Generujem detailnú charakteristiku...'
+                  : isToyDraft
+                  ? 'Krátka zaujímavosť o skutočnej predlohe...'
+                  : 'Podrobnejší opis častí stroja a práce na stavbe...'
+              }"
+            >${escapeHtml(d.detailedDescription)}</textarea>
+          </div>
+        `
+            : ''
+        }
+
+        ${
+          !isToyDraft
+            ? `
+          <div class="specs-grid-2x2">
+            <div class="field-group">
+              <label class="field-label" for="input-draft-chassis">Podvozok</label>
+              <input
+                id="input-draft-chassis"
+                class="field-input"
+                type="text"
+                value="${escapeHtml(d.chassis)}"
+                placeholder="napr. Kolesový 4x4 / Pásy"
+              />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="input-draft-weight">Hmotnosť</label>
+              <input
+                id="input-draft-weight"
+                class="field-input"
+                type="text"
+                value="${escapeHtml(d.weight)}"
+                placeholder="napr. 8 500 kg"
+              />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="input-draft-capacity">Výkon / Nosnosť / Dosah</label>
+            <input
+              id="input-draft-capacity"
+              class="field-input"
+              type="text"
+              value="${escapeHtml(d.capacityOrReach)}"
+              placeholder="napr. Dosah 6 m / Objem 8 m³"
+            />
+          </div>
+        `
+            : ''
+        }
+          `;
+        })()}
+
+        ${(() => {
+          if (isAnalyzingNow) {
+            return `
+              <button
+                id="btn-save-machine"
+                class="btn-orange-giant"
+                type="button"
+                disabled
+                style="opacity:0.65;"
+              >
+                <span>AI rozpoznáva stroj...</span>
+              </button>
+            `;
+          }
+          const isValidMachineResult =
+            d.mode === 'gemini' &&
+            d.status !== 'not_a_machine' &&
+            d.status !== 'blurry' &&
+            d.isMachine !== false;
+          const canSaveDraft = Boolean(d.isEditingExisting || isValidMachineResult);
+
+          if (!canSaveDraft) {
+            return `
+              <button id="btn-cancel-draft" class="btn-cancel-giant" type="button">
+                <span>Zrušiť</span>
+              </button>
+            `;
+          }
+
+          return `
+            <button id="btn-save-machine" class="btn-orange-giant" type="button">
+              <span>${d.isEditingExisting ? 'Uložiť zmeny ✓' : 'Uložiť do garáže ⭐'}</span>
+            </button>
+          `;
+        })()}
+      </section>
+    </main>
+  `;
+}
+
+/* =========================================================
+   MODÁLNE OKNO S INTERAKTÍVNOU MAPOU PO KLIKNUTÍ NA POZÍCIU
+   ========================================================= */
+function renderMapModal(machine) {
+  const lat = typeof machine.lat === 'number' ? machine.lat : 49.0594;
+  const lng = typeof machine.lng === 'number' ? machine.lng : 20.2952;
+  const exactName = machine.exactName || machine.name || 'Stavebný stroj';
+  const gmapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `${lat},${lng}`
+  )}`;
+
+  return `
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Mapa pozície stroja">
+      <div class="map-modal-sheet">
+        <div class="map-modal-head">
+          <div class="map-modal-machine">
+            <img class="map-modal-thumb" src="${escapeHtml(machine.photo || machine.photoDataUrl)}" alt="${escapeHtml(exactName)}" />
+            <div style="min-width:0;">
+              <div style="font-size:0.72rem;font-weight:800;color:var(--accent-yellow);text-transform:uppercase;">Miesto nálezu</div>
+              <div style="font-size:1rem;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(exactName)}</div>
+            </div>
+          </div>
+          <button id="btn-close-map-modal" class="secondary-pill-btn" type="button">Zavrieť ✕</button>
+        </div>
+
+        <div id="modal-map-container" class="map-modal-canvas"></div>
+
+        <div class="map-coords-card">
+          <div style="font-size:0.95rem;font-weight:900;">📍 ${escapeHtml(machine.location || 'Poprad')}</div>
+          <div style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <span>GPS: ${lat.toFixed(5)}° S, ${lng.toFixed(5)}° V</span>
+            <span>Zdroj: ${escapeHtml(machine.gpsSource || 'GPS')}</span>
+          </div>
+        </div>
+
+        <a class="gmaps-link-btn" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">
+          🗺️ Otvoriť v Google Maps ↗
+        </a>
+      </div>
+    </div>
+  `;
+}
+
+function renderPhotoLightboxModal(machine) {
+  const exactName = machine.exactName || machine.name || 'Stroj';
+  return `
+    <div class="modal-backdrop" id="lightbox-backdrop" role="dialog" aria-modal="true" aria-label="Zväčšená fotka stroja">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <div style="font-size:1.05rem;font-weight:900;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(exactName)}</div>
+        <button id="btn-close-lightbox" class="secondary-pill-btn" type="button">Zavrieť ✕</button>
+      </div>
+      <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:12px 0;">
+        <img src="${escapeHtml(machine.photo)}" alt="${escapeHtml(exactName)}" style="max-width:100%;max-height:74dvh;border-radius:22px;object-fit:contain;box-shadow:0 18px 50px rgba(0,0,0,0.6);" />
+      </div>
+      <div style="text-align:center;color:#94a3b8;font-size:0.85rem;font-weight:700;">
+        📍 ${escapeHtml(machine.location)} • Farba: ${escapeHtml(machine.colorName || 'Stavebná žltá')}
+      </div>
+    </div>
+  `;
+}
+
+/* =========================================================
+   SPODNÝ PANEL VÝBERU: ODFOTIŤ / PRIDAŤ Z GALÉRIE
+   ========================================================= */
+function renderCameraModal() {
+  return `
+    <div class="modal-backdrop modal-backdrop-bottom" id="add-photo-sheet-backdrop" role="dialog" aria-modal="true" aria-label="Pridať stroj">
+      <div class="photo-chooser-sheet">
+        <div class="photo-chooser-handle" aria-hidden="true"></div>
+        <div class="photo-chooser-head">
+          <h2 class="photo-chooser-title">Pridať stroj</h2>
+          <button id="btn-close-camera" class="secondary-pill-btn" type="button" aria-label="Zavrieť">✕</button>
+        </div>
+        <p class="photo-chooser-sub">Vyber, odkiaľ chceš pridať fotku stroja:</p>
+
+        <div class="photo-chooser-actions">
+          <button id="btn-choice-camera" class="photo-choice-btn is-camera" type="button">
+            <span class="photo-choice-icon">${ICONS.camera}</span>
+            <span class="photo-choice-texts">
+              <span class="photo-choice-label">Odfotiť</span>
+              <span class="photo-choice-hint">Otvorí fotoaparát zariadenia</span>
+            </span>
+          </button>
+
+          <button id="btn-choice-gallery" class="photo-choice-btn is-gallery" type="button">
+            <span class="photo-choice-icon">🖼️</span>
+            <span class="photo-choice-texts">
+              <span class="photo-choice-label">Pridať z galérie</span>
+              <span class="photo-choice-hint">Vyber uloženú fotku zo zariadenia</span>
+            </span>
+          </button>
+        </div>
+
+        <button id="btn-cancel-camera" class="photo-chooser-cancel" type="button">
+          Zrušiť
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function renderSettingsModal() {
+  const currentKey =
+    state.settingsDraftKey !== null ? state.settingsDraftKey : getGeminiApiKey();
+  const cachedModels = getCachedVisionModels();
+  const preferredModel = getPreferredGeminiModel();
+
+  const defaultModelOptions =
+    cachedModels.length > 0
+      ? cachedModels
+      : [
+          { id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash (Hlavný)' },
+          { id: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash Lite (Záložný)' },
+        ];
+
+  const modelOptionsHtml = [
+    `<option value="" ${!preferredModel ? 'selected' : ''}>Automaticky (najlepší dostupný model)</option>`,
+    ...defaultModelOptions.map(
+      (m) =>
+        `<option value="${escapeHtml(m.id)}" ${
+          preferredModel === m.id ? 'selected' : ''
+        }>${escapeHtml(m.id)}${
+          m.displayName && m.displayName !== m.id ? ` — ${escapeHtml(m.displayName)}` : ''
+        }</option>`
+    ),
+  ].join('');
+
+  const testFeedbackHtml = state.keyTestStatus
+    ? `<div id="key-test-feedback" class="key-test-feedback ${
+        state.keyTestStatus.type === 'ok'
+          ? 'is-ok'
+          : state.keyTestStatus.type === 'error'
+          ? 'is-error'
+          : ''
+      }">${escapeHtml(state.keyTestStatus.message)}</div>`
+    : '';
+
+  const u = auth.currentUser || state.currentUser;
+  const userInitial = ((u?.displayName || u?.email || 'U')[0] || 'U').toUpperCase();
+  const hasCustomKey = Boolean(getGeminiApiKey());
+  const settingsQuota = u
+    ? state.dailyQuota?.uid === u.uid
+      ? state.dailyQuota
+      : getDailyQuotaSnapshot(u)
+    : null;
+  const syncStatusClass =
+    state.syncInfo?.state === 'synced'
+      ? 'is-synced'
+      : state.syncInfo?.state === 'error'
+      ? 'is-error'
+      : '';
+
+  const settingsQuotaHtml = u
+    ? `
+      <div class="quota-pill-row" id="settings-quota-pill">
+        <span>🤖 Dnešné AI rozpoznania:</span>
+        <span class="quota-pill-count ${
+          !hasCustomKey && !settingsQuota?.unlimited && settingsQuota?.remaining === 0
+            ? 'is-exhausted'
+            : ''
+        }">
+          ${
+            hasCustomKey
+              ? 'Vlastný kľúč (∞)'
+              : settingsQuota?.unlimited
+              ? 'Neobmedzene (∞)'
+              : `${settingsQuota?.remaining ?? 10} / ${settingsQuota?.limit ?? 10}`
+          }
+        </span>
+      </div>
+    `
+    : '';
+
+  const currentNicknameVal =
+    state.settingsNicknameDraft !== null
+      ? state.settingsNicknameDraft
+      : state.userNickname || '';
+  const loginNicknameVal =
+    state.settingsNicknameDraft !== null
+      ? state.settingsNicknameDraft
+      : state.pendingNickname || state.userNickname || '';
+  const activeRankTitle = getTopCategoryRankTitle(state.machines);
+
+  const accountSectionHtml = u
+    ? `
+      <div class="account-card" id="google-account-card">
+        <div style="font-size:0.78rem;font-weight:800;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.04em;">
+          Google účet a cloudová garáž
+        </div>
+        <div class="account-profile-row">
+          <div class="account-user-info">
+            ${
+              u.photoURL
+                ? `<img class="account-avatar-lg" src="${escapeHtml(u.photoURL)}" alt="" referrerpolicy="no-referrer" />`
+                : `<span class="account-avatar-lg">${escapeHtml(userInitial)}</span>`
+            }
+            <div style="min-width:0;">
+              <div class="account-name">${escapeHtml(state.userNickname || u.displayName || 'Prihlásený používateľ')}</div>
+              ${
+                activeRankTitle
+                  ? `<div class="account-rank-chip">⭐ ${escapeHtml(activeRankTitle)}</div>`
+                  : ''
+              }
+              <div class="account-email">${escapeHtml(u.email || '')}</div>
+            </div>
+          </div>
+          <button id="btn-google-logout" class="secondary-pill-btn" type="button">
+            Odhlásiť sa
+          </button>
+        </div>
+
+        <div class="nickname-field-box">
+          <div class="nickname-label-row">
+            <label for="input-settings-nickname" class="nickname-label">
+              Meno v hlavičke garáže
+            </label>
+            <span id="settings-nickname-counter" class="nickname-char-counter">${currentNicknameVal.length} / ${MAX_NICKNAME_LENGTH}</span>
+          </div>
+          <div class="nickname-input-row">
+            <input
+              id="input-settings-nickname"
+              class="settings-input"
+              type="text"
+              maxlength="${MAX_NICKNAME_LENGTH}"
+              placeholder="napr. Jakubko"
+              value="${escapeHtml(currentNicknameVal)}"
+              autocomplete="nickname"
+            />
+            <button id="btn-save-nickname" class="inline-action-btn" type="button">
+              Uložiť
+            </button>
+          </div>
+        </div>
+
+        ${settingsQuotaHtml}
+        <div class="sync-status-line ${syncStatusClass}" id="account-sync-status">
+          ${escapeHtml(state.syncInfo?.message || '')}
+        </div>
+        ${
+          state.authError
+            ? `<div class="key-test-feedback is-error">${escapeHtml(state.authError)}</div>`
+            : ''
+        }
+      </div>
+    `
+    : `
+      <div class="account-card" id="google-account-card">
+        <div style="font-size:0.78rem;font-weight:800;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.04em;">
+          Google účet a ukladanie dát (10 AI rozpoznaní / deň)
+        </div>
+
+        <div class="nickname-field-box">
+          <div class="nickname-label-row">
+            <label for="input-login-nickname" class="nickname-label">
+              Zvoľ si svoje meno (max. ${MAX_NICKNAME_LENGTH} znakov)
+            </label>
+            <span id="login-nickname-counter" class="nickname-char-counter">${loginNicknameVal.length} / ${MAX_NICKNAME_LENGTH}</span>
+          </div>
+          <input
+            id="input-login-nickname"
+            class="settings-input"
+            type="text"
+            maxlength="${MAX_NICKNAME_LENGTH}"
+            placeholder="napr. Jakubko, Kubko, Riško..."
+            value="${escapeHtml(loginNicknameVal)}"
+            autocomplete="nickname"
+          />
+        </div>
+
+        <button id="btn-google-login" class="google-signin-btn" type="button" ${state.authBusy ? 'disabled' : ''}>
+          ${ICONS.google}
+          <span>${state.authBusy ? 'Prihlasujem cez Google...' : 'Prihlásiť sa cez Google účet'}</span>
+        </button>
+        ${
+          isMobileDevice() || state.authError
+            ? `<button id="btn-google-login-redirect" class="secondary-pill-btn" type="button" style="width:100%;" ${
+                state.authBusy ? 'disabled' : ''
+              }>Prihlásiť bez vyskakovacieho okna (presmerovaním)</button>`
+            : ''
+        }
+        <div class="sync-status-line ${syncStatusClass}" id="account-sync-status">
+          ${escapeHtml(
+            state.syncInfo?.message ||
+              'Po prihlásení získavaš ukladanie v cloude a 10 AI rozpoznaní strojov denne zdarma bez zadávania API kľúča.'
+          )}
+        </div>
+        ${
+          state.authError
+            ? `<div class="key-test-feedback is-error" id="auth-error-feedback">${escapeHtml(state.authError)}</div>`
+            : ''
+        }
+      </div>
+    `;
+
+  return `
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Rodičovské nastavenia">
+      <div class="settings-sheet">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <h2 style="margin:0;font-size:1.22rem;font-weight:900;">Rodičovské nastavenia</h2>
+          <button id="btn-close-settings" class="secondary-pill-btn" type="button">Hotovo</button>
+        </div>
+
+        ${accountSectionHtml}
+
+        <div>
+          <label for="input-gemini-key" style="display:block;font-size:0.82rem;font-weight:800;margin-bottom:6px;color:var(--text-secondary);">
+            Vlastný Gemini API kľúč (voliteľný – formát AIza... alebo AQ....)
+          </label>
+          <div class="password-field-wrap">
+            <input
+              id="input-gemini-key"
+              class="settings-input has-eye-btn"
+              type="${state.showSettingsApiKey ? 'text' : 'password'}"
+              placeholder="AIza... alebo AQ...."
+              value="${escapeHtml(currentKey)}"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button
+              id="btn-toggle-settings-key-visibility"
+              class="eye-toggle-btn"
+              type="button"
+              aria-label="${state.showSettingsApiKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}"
+              title="${state.showSettingsApiKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}"
+            >
+              ${state.showSettingsApiKey ? ICONS.eyeOff : ICONS.eye}
+            </button>
+          </div>
+          <div class="settings-key-actions">
+            <button id="btn-test-gemini-key" class="secondary-pill-btn" type="button">
+              🔌 Otestovať kľúč a načítať modely
+            </button>
+            <a class="inline-ext-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">
+              Získať kľúč v AI Studiu ↗
+            </a>
+          </div>
+          ${testFeedbackHtml}
+          <p style="margin:8px 0 0;font-size:0.74rem;color:var(--text-secondary);font-weight:700;">
+            Podporované sú kľúče z Google AI Studio vo formáte AIza... aj AQ.... (min. 20 znakov). Kľúč je uložený iba v tvojom prehliadači.
+          </p>
+        </div>
+
+        <div>
+          <label for="select-gemini-model" style="display:block;font-size:0.82rem;font-weight:800;margin-bottom:6px;color:var(--text-secondary);">
+            Model pre rozpoznávanie fotiek
+          </label>
+          <select id="select-gemini-model" class="settings-select">
+            ${modelOptionsHtml}
+          </select>
+        </div>
+
+        <div>
+          <div style="font-size:0.82rem;font-weight:800;margin-bottom:8px;color:var(--text-secondary);">
+            Dizajnový variant
+          </div>
+          <div class="theme-toggle-grid">
+            <button id="btn-set-dark" type="button" class="theme-choice-btn ${state.theme === 'dark' ? 'is-active' : ''}">
+              🌑 Tmavá industriálna (#14171C)
+            </button>
+            <button id="btn-set-light" type="button" class="theme-choice-btn ${state.theme === 'light' ? 'is-active' : ''}">
+              ☀️ Hravá svetlá (Ahojček!)
+            </button>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:10px;flex-direction:column;">
+          <button id="btn-save-settings" class="btn-yellow-giant" type="button" style="min-height:54px;font-size:1.03rem;">
+            Uložiť nastavenia
+          </button>
+          <button id="btn-clear-garage" class="secondary-pill-btn" type="button" style="width:100%;color:#f87171;">
+            🗑️ Vymazať všetky stroje
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderNicknameModal() {
+  const draftVal = String(state.nicknameModalDraft || '').slice(0, MAX_NICKNAME_LENGTH);
+  const rankPreview = getTopCategoryRankTitle(state.machines) || 'Bagrista';
+  return `
+    <div class="modal-backdrop" id="nickname-modal-backdrop" role="dialog" aria-modal="true" aria-label="Zvoľ si svoje meno">
+      <div class="nickname-modal-card" id="nickname-modal">
+        <div class="nickname-modal-emoji" aria-hidden="true">👷</div>
+        <h2 class="nickname-modal-title">Ako sa voláš?</h2>
+        <p class="nickname-modal-desc">
+          Zvoľ si svoje meno (max. ${MAX_NICKNAME_LENGTH} znakov). Pod menom sa automaticky zobrazí tvoja hodnosť (napr. <strong>${escapeHtml(
+            rankPreview
+          )}</strong>) podľa strojov, ktorých máš najviac!
+        </p>
+
+        <div class="nickname-field-box" style="width:100%;text-align:left;">
+          <div class="nickname-label-row">
+            <label for="input-modal-nickname" class="nickname-label">Tvoje meno</label>
+            <span id="modal-nickname-counter" class="nickname-char-counter">${draftVal.length} / ${MAX_NICKNAME_LENGTH}</span>
+          </div>
+          <input
+            id="input-modal-nickname"
+            class="settings-input"
+            type="text"
+            maxlength="${MAX_NICKNAME_LENGTH}"
+            placeholder="napr. Jakubko"
+            value="${escapeHtml(draftVal)}"
+            autocomplete="nickname"
+          />
+        </div>
+
+        <div class="kid-review-actions" style="margin-top:4px;">
+          <button id="btn-confirm-nickname" class="btn-yellow-giant kid-3d-btn" type="button" style="min-height:56px;">
+            <span>Uložiť meno ⭐</span>
+          </button>
+          <button id="btn-skip-nickname" class="kid-review-close-btn" type="button">
+            Neskôr
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* =========================================================
+   HANDLERY UDALOSTÍ
+   ========================================================= */
+function bindEvents() {
+  document.getElementById('btn-hardhat-home')?.addEventListener('click', () => {
+    triggerHaptic(15);
+    stopSpeaking();
+    state.screen = 'home';
+    render();
+  });
+
+  document.getElementById('btn-header-camera')?.addEventListener('click', () => {
+    triggerHaptic(22);
+    openCameraExperience();
+  });
+
+  document.getElementById('btn-add-first-machine')?.addEventListener('click', () => {
+    triggerHaptic(22);
+    openCameraExperience();
+  });
+
+  const openSettingsSheet = () => {
+    triggerHaptic(18);
+    state.showSettingsApiKey = false;
+    state.settingsDraftKey = null;
+    state.keyTestStatus = null;
+    state.authError = null;
+    state.settingsModalOpen = true;
+    render();
+  };
+
+  document.getElementById('btn-account-quick')?.addEventListener('click', openSettingsSheet);
+  document.getElementById('btn-open-settings')?.addEventListener('click', openSettingsSheet);
+
+  // Home category windows -> open Category list
+  document.querySelectorAll('[data-open-category]').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      triggerHaptic(22);
+      state.activeCategory = tile.getAttribute('data-open-category') || 'Bagre';
+      state.screen = 'category';
+      render();
+    });
+  });
+
+  document.getElementById('btn-back-to-home')?.addEventListener('click', () => {
+    triggerHaptic(15);
+    state.activeMachineId = null;
+    state.screen = 'home';
+    render();
+  });
+
+  // Category 2-column grid tile -> open dedicated Machine Detail card screen
+  document.querySelectorAll('[data-open-machine]').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      triggerHaptic(20);
+      const id = tile.getAttribute('data-open-machine');
+      if (!id) return;
+      state.activeMachineId = id;
+      state.screen = 'detail';
+      render();
+    });
+  });
+
+  // Back from Machine Detail card -> Category grid
+  document.getElementById('btn-back-to-category')?.addEventListener('click', () => {
+    triggerHaptic(15);
+    state.screen = 'category';
+    render();
+  });
+
+  // Open Interactive Map Modal on Position click
+  document.querySelectorAll('[data-open-map]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      triggerHaptic(20);
+      const id = btn.getAttribute('data-open-map');
+      const m = state.machines.find((item) => item.id === id);
+      if (m) {
+        state.mapModalMachine = m;
+        render();
+      }
+    });
+  });
+
+  document.getElementById('btn-close-map-modal')?.addEventListener('click', () => {
+    destroyDetailMap();
+    state.mapModalMachine = null;
+    render();
+  });
+
+  // Zoom photo lightbox
+  document.querySelectorAll('[data-zoom-photo]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.getAttribute('data-zoom-photo');
+      const m = state.machines.find((item) => item.id === id);
+      if (m) {
+        state.lightboxMachine = m;
+        render();
+      }
+    });
+  });
+
+  document.getElementById('btn-close-lightbox')?.addEventListener('click', () => {
+    state.lightboxMachine = null;
+    render();
+  });
+
+  // Edit existing machine
+  document.querySelectorAll('[data-edit-machine]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-edit-machine');
+      const m = state.machines.find((item) => item.id === id);
+      if (!m) return;
+      const isToy = isToyRecord(m);
+      state.activeMachineId = m.id;
+      state.draft = {
+        existingId: m.id,
+        isEditingExisting: true,
+        isToyOrModel: isToy,
+        isExactReplica: Boolean(m.isExactReplica || m.originalMachineName),
+        originalMachineName: m.originalMachineName || '',
+        toyManufacturer: m.toyManufacturer || '',
+        toyDimensions: m.toyDimensions || '',
+        photoDataUrl: m.photo,
+        aiBase64: '',
+        mimeType: 'image/jpeg',
+        analyzing: false,
+        category: isToy ? 'Moje hračky' : m.category,
+        categoryEmoji: isToy ? '🧸' : m.categoryEmoji || '🚜',
+        exactName: m.exactName || m.name || '',
+        colorName: m.colorName || 'Stavebná žltá',
+        colorHex: m.colorHex || '#FFB800',
+        shortDescription: m.shortDescription || '',
+        detailedDescription: m.detailedDescription || '',
+        chassis: m.chassis || '',
+        weight: m.weight || '',
+        capacityOrReach: m.capacityOrReach || '',
+        location: m.location || 'Poprad',
+        lat: m.lat ?? 49.0558,
+        lng: m.lng ?? 20.2986,
+        gpsSource: m.gpsSource || 'GPS',
+        createdAt: m.createdAt,
+      };
+      state.screen = 'analysis';
+      render();
+    });
+  });
+
+  // Delete machine
+  document.querySelectorAll('[data-delete-machine]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-delete-machine');
+      const m = state.machines.find((item) => item.id === id);
+      if (!m) return;
+      const label = m.exactName || m.name;
+      if (!window.confirm(`Naozaj chceš vymazať „${label}“ z garáže?`)) return;
+      try {
+        await deleteMachineFromDB(
+          m.id,
+          (auth.currentUser || state.currentUser)?.uid || null
+        );
+      } catch (err) {
+        state.syncInfo = {
+          state: 'error',
+          message: err?.message || 'Nepodarilo sa vymazať záznam z cloudu.',
+        };
+      }
+      state.machines = state.machines.filter((item) => item.id !== m.id);
+      state.activeMachineId = null;
+      const remainingInCategory = state.machines.some((item) => item.category === m.category);
+      state.screen = remainingInCategory ? 'category' : 'home';
+      render();
+      showToast('Stroj bol odstránený');
+    });
+  });
+
+  document.getElementById('btn-open-camera')?.addEventListener('click', () => {
+    triggerHaptic(22);
+    openCameraExperience();
+  });
+
+  // Screen 2 (Analysis / Editor) handlers
+  document.getElementById('btn-analysis-back')?.addEventListener('click', () => {
+    stopSpeaking();
+    const backScreen = state.draft?.isEditingExisting ? 'detail' : 'home';
+    state.draft = null;
+    state.screen = backScreen;
+    render();
+  });
+
+  document.getElementById('input-draft-category')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.category = e.target.value;
+  });
+
+  document.querySelectorAll('[data-draft-cat]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      if (!state.draft || state.draft.analyzing) return;
+      state.draft.category = chip.getAttribute('data-draft-cat');
+      render();
+    });
+  });
+
+  document.getElementById('input-draft-exact-name')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.exactName = e.target.value;
+  });
+
+  document.getElementById('input-draft-toy-manufacturer')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.toyManufacturer = e.target.value;
+  });
+
+  document.getElementById('input-draft-toy-dimensions')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.toyDimensions = e.target.value;
+  });
+
+  document.getElementById('input-draft-original-name')?.addEventListener('input', (e) => {
+    if (state.draft) {
+      state.draft.originalMachineName = e.target.value;
+      state.draft.isExactReplica = Boolean(e.target.value.trim());
+    }
+  });
+
+  document.getElementById('input-draft-color-hex')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.colorHex = e.target.value;
+  });
+
+  document.getElementById('input-draft-color-name')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.colorName = e.target.value;
+  });
+
+  document.querySelectorAll('[data-color-preset-hex]').forEach((dot) => {
+    dot.addEventListener('click', () => {
+      if (!state.draft) return;
+      state.draft.colorHex = dot.getAttribute('data-color-preset-hex') || '#FFB800';
+      state.draft.colorName = dot.getAttribute('data-color-preset-name') || 'Stavebná žltá';
+      render();
+    });
+  });
+
+  document.getElementById('input-draft-location')?.addEventListener('input', (e) => {
+    if (state.draft) {
+      state.draft.location = e.target.value;
+      state.draft.gpsSource = 'Upravené';
+    }
+  });
+
+  document.getElementById('btn-preview-draft-map')?.addEventListener('click', () => {
+    if (!state.draft) return;
+    state.mapModalMachine = {
+      exactName: state.draft.exactName,
+      photo: state.draft.photoDataUrl,
+      location: state.draft.location,
+      lat: state.draft.lat,
+      lng: state.draft.lng,
+      gpsSource: state.draft.gpsSource,
+      colorHex: state.draft.colorHex,
+    };
+    render();
+  });
+
+  document.getElementById('input-draft-short-desc')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.shortDescription = e.target.value;
+  });
+
+  document.getElementById('input-draft-detailed-desc')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.detailedDescription = e.target.value;
+  });
+
+  document.getElementById('input-draft-chassis')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.chassis = e.target.value;
+  });
+
+  document.getElementById('input-draft-weight')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.weight = e.target.value;
+  });
+
+  document.getElementById('input-draft-capacity')?.addEventListener('input', (e) => {
+    if (state.draft) state.draft.capacityOrReach = e.target.value;
+  });
+
+  document.getElementById('input-inline-gemini-key')?.addEventListener('input', (e) => {
+    state.inlineDraftKey = e.target.value;
+  });
+
+  document
+    .getElementById('btn-toggle-inline-key-visibility')
+    ?.addEventListener('click', () => {
+      const inlineInput = document.getElementById('input-inline-gemini-key');
+      if (inlineInput) {
+        state.inlineDraftKey = inlineInput.value;
+      }
+      state.showInlineApiKey = !state.showInlineApiKey;
+      render();
+    });
+
+  const runInlineSaveAndRetry = async () => {
+    const inlineInput = document.getElementById('input-inline-gemini-key');
+    const typed = inlineInput ? inlineInput.value.trim() : getGeminiApiKey();
+    const activeUser = auth.currentUser || state.currentUser;
+    if (!typed && activeUser && state.draft?.mode !== 'rate-limit') {
+      state.inlineDraftKey = null;
+      state.showInlineApiKey = false;
+      await retryDraftIdentification();
+      return;
+    }
+    const check = validateGeminiApiKey(typed);
+    if (!check.valid) {
+      if (state.draft) {
+        state.draft.mode =
+          check.reason === 'empty' && !activeUser ? 'missing-key' : 'api-error';
+        state.draft.errorMessage = check.message;
+      }
+      render();
+      return;
+    }
+    setGeminiApiKey(check.key);
+    state.inlineDraftKey = null;
+    state.showInlineApiKey = false;
+    await retryDraftIdentification();
+  };
+
+  document
+    .getElementById('btn-inline-save-retry')
+    ?.addEventListener('click', runInlineSaveAndRetry);
+
+  document.getElementById('btn-retry-server-ai')?.addEventListener('click', () => {
+    retryDraftIdentification();
+  });
+
+  document.getElementById('input-inline-gemini-key')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runInlineSaveAndRetry();
+    }
+  });
+
+  document.getElementById('btn-retake-photo')?.addEventListener('click', () => {
+    stopSpeaking();
+    state.draft = null;
+    state.screen = 'home';
+    openCameraExperience();
+  });
+
+  document.getElementById('btn-kid-confirm-save')?.addEventListener('click', async () => {
+    if (!state.draft || state.draft.analyzing) return;
+    await persistDraftMachineAndOpenDetail(state.draft);
+  });
+
+  document.getElementById('btn-kid-retake')?.addEventListener('click', () => {
+    triggerHaptic(22);
+    stopSpeaking();
+    state.draft = null;
+    state.screen = 'home';
+    if (!state.hasDeviceCamera) {
+      galleryFileInput?.click();
+      render();
+      return;
+    }
+    openCameraExperience();
+  });
+
+  document.getElementById('btn-kid-close')?.addEventListener('click', () => {
+    triggerHaptic(15);
+    stopSpeaking();
+    state.draft = null;
+    state.screen = 'home';
+    render();
+  });
+
+  document.getElementById('btn-cancel-draft')?.addEventListener('click', () => {
+    triggerHaptic(15);
+    stopSpeaking();
+    state.draft = null;
+    state.screen = 'home';
+    render();
+  });
+
+  document.getElementById('btn-save-machine')?.addEventListener('click', async () => {
+    if (!state.draft || state.draft.analyzing) return;
+    await persistDraftMachineAndOpenDetail(state.draft);
+  });
+
+  // Photo chooser bottom-sheet handlers (Odfotiť / Pridať z galérie)
+  const closePhotoChooser = () => {
+    state.cameraModalOpen = false;
+    render();
+  };
+
+  document.getElementById('btn-close-camera')?.addEventListener('click', closePhotoChooser);
+  document.getElementById('btn-cancel-camera')?.addEventListener('click', closePhotoChooser);
+  document.getElementById('add-photo-sheet-backdrop')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) {
+      closePhotoChooser();
+    }
+  });
+
+  document.getElementById('btn-choice-camera')?.addEventListener('click', () => {
+    triggerHaptic(20);
+    // Open native device camera synchronously inside user tap gesture
+    if (state.hasDeviceCamera && cameraCaptureInput) {
+      cameraCaptureInput.click();
+    } else {
+      galleryFileInput?.click();
+    }
+    state.cameraModalOpen = false;
+    render();
+  });
+
+  document.getElementById('btn-choice-gallery')?.addEventListener('click', () => {
+    triggerHaptic(20);
+    galleryFileInput?.click();
+    state.cameraModalOpen = false;
+    render();
+  });
+
+  // Settings & Google Account modal handlers
+  document.getElementById('btn-close-settings')?.addEventListener('click', () => {
+    state.settingsModalOpen = false;
+    state.showSettingsApiKey = false;
+    state.settingsDraftKey = null;
+    state.settingsNicknameDraft = null;
+    state.keyTestStatus = null;
+    state.authError = null;
+    render();
+  });
+
+  const persistUserNickname = async (rawValue) => {
+    const clean = sanitizeNickname(rawValue);
+    const activeUser = auth.currentUser || state.currentUser;
+    state.userNickname = clean;
+    state.settingsNicknameDraft = null;
+    writeStoredNickname(activeUser?.uid || null, clean);
+    writePendingNickname('');
+    if (activeUser?.uid) {
+      await saveUserNickname(activeUser.uid, clean);
+    }
+    return clean;
+  };
+
+  document.getElementById('input-login-nickname')?.addEventListener('input', (e) => {
+    const val = String(e.target.value || '').slice(0, MAX_NICKNAME_LENGTH);
+    if (e.target.value !== val) e.target.value = val;
+    state.settingsNicknameDraft = val;
+    writePendingNickname(val);
+    const counter = document.getElementById('login-nickname-counter');
+    if (counter) counter.textContent = `${val.length} / ${MAX_NICKNAME_LENGTH}`;
+  });
+
+  document.getElementById('input-settings-nickname')?.addEventListener('input', (e) => {
+    const val = String(e.target.value || '').slice(0, MAX_NICKNAME_LENGTH);
+    if (e.target.value !== val) e.target.value = val;
+    state.settingsNicknameDraft = val;
+    const counter = document.getElementById('settings-nickname-counter');
+    if (counter) counter.textContent = `${val.length} / ${MAX_NICKNAME_LENGTH}`;
+  });
+
+  document.getElementById('input-settings-nickname')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.getElementById('btn-save-nickname')?.click();
+    }
+  });
+
+  document.getElementById('btn-save-nickname')?.addEventListener('click', async () => {
+    const input = document.getElementById('input-settings-nickname');
+    const clean = await persistUserNickname(input ? input.value : state.settingsNicknameDraft);
+    triggerHaptic(18);
+    showToast(clean ? `Meno „${clean}“ uložené ✓` : 'Meno bolo vymazané');
+    render();
+  });
+
+  document.getElementById('input-modal-nickname')?.addEventListener('input', (e) => {
+    const val = String(e.target.value || '').slice(0, MAX_NICKNAME_LENGTH);
+    if (e.target.value !== val) e.target.value = val;
+    state.nicknameModalDraft = val;
+    const counter = document.getElementById('modal-nickname-counter');
+    if (counter) counter.textContent = `${val.length} / ${MAX_NICKNAME_LENGTH}`;
+  });
+
+  document.getElementById('input-modal-nickname')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.getElementById('btn-confirm-nickname')?.click();
+    }
+  });
+
+  document.getElementById('btn-confirm-nickname')?.addEventListener('click', async () => {
+    const input = document.getElementById('input-modal-nickname');
+    const clean = await persistUserNickname(input ? input.value : state.nicknameModalDraft);
+    triggerHaptic(22);
+    state.nicknameModalOpen = false;
+    state.nicknameModalDraft = '';
+    showToast(clean ? `Vitaj, ${clean}! 👷⭐` : 'Vitaj v Garáži strojov! 👷');
+    render();
+  });
+
+  document.getElementById('btn-skip-nickname')?.addEventListener('click', () => {
+    triggerHaptic(15);
+    state.nicknameModalOpen = false;
+    state.nicknameModalDraft = '';
+    render();
+  });
+
+  const handleGoogleSignInClick = async (event, { preferRedirect = false } = {}) => {
+    if (state.authBusy) return;
+    // Capture any nickname typed into the login card right before invoking Google Sign-In
+    const loginNickInput = document.getElementById('input-login-nickname');
+    if (loginNickInput) {
+      writePendingNickname(loginNickInput.value);
+    }
+    state.authBusy = true;
+    state.authError = null;
+
+    // IMPORTANT on mobile: invoke signInWithGoogle() synchronously inside the tap gesture
+    // BEFORE mutating DOM / innerHTML, so iOS Safari & Android Chrome never lose user activation
+    // or crash from tearing down the active click target while spawning the OAuth flow.
+    const authPromise = signInWithGoogle({ preferRedirect });
+
+    const clickedBtn = event?.currentTarget;
+    if (clickedBtn instanceof HTMLButtonElement) {
+      clickedBtn.disabled = true;
+      const labelSpan = clickedBtn.querySelector('span');
+      if (labelSpan) {
+        labelSpan.textContent = preferRedirect
+          ? 'Presmerovávam na Google...'
+          : 'Prihlasujem cez Google...';
+      }
+    }
+
+    try {
+      const res = await authPromise;
+      state.authBusy = false;
+      if (res?.redirecting) {
+        return;
+      }
+      if (res?.user) {
+        showToast('Prihlásený cez Google účet ✓');
+        if (
+          state.screen === 'analysis' &&
+          state.draft &&
+          !state.draft.isEditingExisting &&
+          state.draft.aiBase64
+        ) {
+          await retryDraftIdentification();
+          return;
+        }
+      }
+    } catch (err) {
+      state.authBusy = false;
+      state.authError = err?.message || 'Prihlásenie cez Google zlyhalo.';
+      if (state.screen === 'analysis' && state.draft && !state.settingsModalOpen) {
+        state.draft.mode = 'api-error';
+        state.draft.errorMessage = state.authError;
+      }
+    }
+    render();
+  };
+
+  document
+    .getElementById('btn-google-login')
+    ?.addEventListener('click', (e) => handleGoogleSignInClick(e, { preferRedirect: false }));
+  document
+    .getElementById('btn-inline-google-login')
+    ?.addEventListener('click', (e) => handleGoogleSignInClick(e, { preferRedirect: false }));
+  document
+    .getElementById('btn-google-login-redirect')
+    ?.addEventListener('click', (e) => handleGoogleSignInClick(e, { preferRedirect: true }));
+
+  document.getElementById('btn-google-logout')?.addEventListener('click', async () => {
+    triggerHaptic(18);
+    state.authError = null;
+    try {
+      await signOutFromGoogle();
+      showToast('Odhlásený z Google účtu');
+    } catch (err) {
+      state.authError = err?.message || 'Odhlásenie sa nepodarilo.';
+      render();
+    }
+  });
+
+  document.getElementById('input-gemini-key')?.addEventListener('input', (e) => {
+    state.settingsDraftKey = e.target.value;
+  });
+
+  document
+    .getElementById('btn-toggle-settings-key-visibility')
+    ?.addEventListener('click', () => {
+      const keyInput = document.getElementById('input-gemini-key');
+      if (keyInput) {
+        state.settingsDraftKey = keyInput.value;
+      }
+      state.showSettingsApiKey = !state.showSettingsApiKey;
+      render();
+    });
+
+  document.getElementById('select-gemini-model')?.addEventListener('change', (e) => {
+    setPreferredGeminiModel(e.target.value);
+  });
+
+  document.getElementById('btn-test-gemini-key')?.addEventListener('click', async () => {
+    const keyInput = document.getElementById('input-gemini-key');
+    const candidateKey = (keyInput ? keyInput.value : getGeminiApiKey()).trim();
+    state.settingsDraftKey = candidateKey;
+
+    const check = validateGeminiApiKey(candidateKey);
+    if (!check.valid) {
+      state.keyTestStatus = {
+        type: 'error',
+        message: `✕ ${check.message}`,
+      };
+      render();
+      return;
+    }
+
+    state.keyTestStatus = {
+      type: 'loading',
+      message: '⏳ Overujem kľúč a načítavam dostupné Gemini Vision modely...',
+    };
+    render();
+
+    try {
+      setGeminiApiKey(check.key);
+      const discovered = await discoverVisionModels(check.key);
+      state.keyTestStatus = {
+        type: 'ok',
+        message: `✓ Kľúč je platný! Aktívny model: ${discovered.selectedModel} (nájdených ${discovered.models.length} Vision modelov).`,
+      };
+    } catch (err) {
+      state.keyTestStatus = {
+        type: 'error',
+        message: `✕ ${err.message || 'Nepodarilo sa overiť API kľúč.'}`,
+      };
+    }
+    render();
+  });
+
+  document.getElementById('btn-set-dark')?.addEventListener('click', () => {
+    applyTheme('dark');
+    render();
+  });
+
+  document.getElementById('btn-set-light')?.addEventListener('click', () => {
+    applyTheme('light');
+    render();
+  });
+
+  document.getElementById('btn-save-settings')?.addEventListener('click', async () => {
+    const keyInput = document.getElementById('input-gemini-key');
+    const rawTyped = keyInput ? keyInput.value.trim() : getGeminiApiKey();
+
+    if (rawTyped) {
+      const check = validateGeminiApiKey(rawTyped);
+      if (!check.valid) {
+        state.settingsDraftKey = rawTyped;
+        state.keyTestStatus = {
+          type: 'error',
+          message: `✕ ${check.message}`,
+        };
+        render();
+        return;
+      }
+      setGeminiApiKey(check.key);
+    } else {
+      setGeminiApiKey('');
+    }
+
+    const modelSelect = document.getElementById('select-gemini-model');
+    if (modelSelect) {
+      setPreferredGeminiModel(modelSelect.value);
+    }
+
+    const nickInput =
+      document.getElementById('input-settings-nickname') ||
+      document.getElementById('input-login-nickname');
+    if (nickInput) {
+      await persistUserNickname(nickInput.value);
+    }
+
+    state.settingsModalOpen = false;
+    state.showSettingsApiKey = false;
+    state.settingsDraftKey = null;
+    state.settingsNicknameDraft = null;
+    state.keyTestStatus = null;
+    showToast('Nastavenia uložené ✓');
+    render();
+
+    if (
+      state.screen === 'analysis' &&
+      state.draft &&
+      !state.draft.isEditingExisting &&
+      state.draft.aiBase64 &&
+      (getGeminiApiKey() || auth.currentUser || state.currentUser)
+    ) {
+      await retryDraftIdentification();
+    }
+  });
+
+  document.getElementById('btn-clear-garage')?.addEventListener('click', async () => {
+    if (
+      state.machines.length > 0 &&
+      !window.confirm('Naozaj chceš vymazať všetky stroje z garáže?')
+    ) {
+      return;
+    }
+    try {
+      state.machines = await clearAllMachinesFromDB(
+        (auth.currentUser || state.currentUser)?.uid || null
+      );
+    } catch (err) {
+      state.syncInfo = {
+        state: 'error',
+        message: err?.message || 'Vymazanie v cloude zlyhalo, vymazané lokálne.',
+      };
+    }
+    state.activeCategory = '';
+    state.activeMachineId = null;
+    state.settingsModalOpen = false;
+    state.showSettingsApiKey = false;
+    state.settingsDraftKey = null;
+    state.keyTestStatus = null;
+    state.screen = 'home';
+    render();
+    showToast('Garáž bola vyprázdnená');
+  });
+}
+
+function applyQuotaFromAiResult(aiResult) {
+  const activeUser = auth.currentUser || state.currentUser;
+  if (aiResult && (typeof aiResult.remaining === 'number' || aiResult.unlimited)) {
+    state.dailyQuota = {
+      uid: activeUser?.uid || null,
+      remaining: aiResult.remaining,
+      limit: aiResult.limit || 10,
+      unlimited: Boolean(aiResult.unlimited),
+    };
+  }
+}
+
+async function persistDraftMachineAndOpenDetail(draft) {
+  if (!draft) return;
+  const isValidMachineResult =
+    draft.mode === 'gemini' &&
+    draft.status !== 'not_a_machine' &&
+    draft.status !== 'blurry' &&
+    draft.isMachine !== false;
+  if (!draft.isEditingExisting && !isValidMachineResult) {
+    stopSpeaking();
+    state.draft = null;
+    state.screen = 'home';
+    render();
+    return;
+  }
+  triggerHaptic(30);
+  stopSpeaking();
+
+  const isToy = isToyRecord(draft);
+  const savedCategory = isToy
+    ? 'Moje hračky'
+    : (draft.category || '').trim() || 'Pracovné stroje';
+  const recordId = draft.existingId || `machine-${Date.now()}`;
+  const cleanOriginalName = isToy ? String(draft.originalMachineName || '').trim() : '';
+  const isReplica = Boolean(isToy && (draft.isExactReplica || cleanOriginalName));
+  const cleanToyManufacturer = isToy ? String(draft.toyManufacturer || '').trim() : '';
+  const cleanToyDimensions = isToy ? String(draft.toyDimensions || '').trim() : '';
+  const cleanShortDesc = (
+    draft.shortDescription ||
+    (isToy ? 'Hračkársky pracovný stroj z mojej zbierky.' : 'Pracovný stroj zo stavby.')
+  ).trim();
+  const cleanDetailedDesc = isToy
+    ? isReplica
+      ? String(draft.detailedDescription || '').trim()
+      : ''
+    : (
+        draft.detailedDescription ||
+        draft.shortDescription ||
+        'Pracovný stroj zo stavby.'
+      ).trim();
+
+  const machineRecord = {
+    id: recordId,
+    exactName: (
+      draft.exactName ||
+      cleanOriginalName ||
+      (isToy ? 'Hračkársky stroj' : 'Pracovný stroj')
+    ).trim(),
+    category: savedCategory,
+    categoryEmoji: isToy ? '🧸' : (draft.categoryEmoji || '').trim() || '🚜',
+    isToyOrModel: isToy,
+    isExactReplica: isReplica,
+    originalMachineName: cleanOriginalName,
+    toyManufacturer: cleanToyManufacturer,
+    toyDimensions: cleanToyDimensions,
+    colorName: (draft.colorName || 'Stavebná žltá').trim(),
+    colorHex: draft.colorHex || '#FFB800',
+    shortDescription: cleanShortDesc,
+    detailedDescription: cleanDetailedDesc,
+    chassis: isToy ? '' : (draft.chassis || 'Stavebný podvozok').trim(),
+    weight: isToy ? '' : (draft.weight || 'Neuvedená').trim(),
+    capacityOrReach: isToy ? '' : (draft.capacityOrReach || 'Štandardný výkon').trim(),
+    location: isToy ? '' : (draft.location || 'Poprad').trim(),
+    lat: isToy ? null : draft.lat ?? 49.0558,
+    lng: isToy ? null : draft.lng ?? 20.2986,
+    gpsSource: isToy ? '' : draft.gpsSource || 'GPS',
+    photo: draft.photoDataUrl,
+    createdAt: draft.createdAt || Date.now(),
+  };
+
+  const activeUser = auth.currentUser || state.currentUser;
+  try {
+    await saveMachineToDB(machineRecord, activeUser?.uid || null);
+  } catch (err) {
+    state.syncInfo = {
+      state: 'error',
+      message: err?.message || 'Záznam uložený lokálne (synchronizácia s cloudom zlyhala).',
+    };
+  }
+
+  const existingIdx = state.machines.findIndex((item) => item.id === recordId);
+  if (existingIdx >= 0) {
+    state.machines[existingIdx] = machineRecord;
+  } else {
+    state.machines.unshift(machineRecord);
+  }
+
+  state.activeCategory = savedCategory;
+  state.activeMachineId = recordId;
+  state.draft = null;
+  state.screen = 'detail';
+  render();
+  showToast(
+    isToy
+      ? activeUser
+        ? 'Hračka uložená do Moje hračky! 🧸☁️'
+        : 'Hračka uložená do Moje hračky! 🧸'
+      : activeUser
+      ? 'Stroj uložený pod tvojím Google účtom! ☁️⭐'
+      : 'Stroj uložený do garáže! ⭐'
+  );
+}
+
+/**
+ * Routes AI identification outcomes strictly without saving anything on blurry/wrong/borderline photos:
+ * 1. status === 'ok' && confidence >= 0.65 -> auto-save to DB & open machine detail card.
+ * 2. status === 'ok' && 0.45 <= confidence < 0.65 -> show child-friendly confirmation ("Je toto [name]?") + TTS.
+ * 3. status === 'blurry' | 'not_a_machine' | confidence < 0.45 -> show playful retry card + TTS (zero DB writes).
+ */
+async function applyIdentificationOutcome(draft, aiResult) {
+  if (!draft || state.draft !== draft) return;
+
+  if (aiResult.mode !== 'gemini') {
+    draft.reviewMode = null;
+    render();
+    return;
+  }
+
+  const status = aiResult.status || (aiResult.isMachine === false ? 'not_a_machine' : 'ok');
+  const confidence =
+    typeof aiResult.confidence === 'number'
+      ? aiResult.confidence
+      : status === 'ok'
+      ? 0.7
+      : 0.2;
+
+  if (status === 'ok' && confidence >= 0.65) {
+    await persistDraftMachineAndOpenDetail(draft);
+    return;
+  }
+
+  if (status === 'ok' && confidence >= 0.45) {
+    draft.reviewMode = 'confirm';
+    render();
+    const spokenPrompt = `Je toto ${draft.exactName || 'tento pracovný stroj'}?`;
+    speakSlovakHint(spokenPrompt);
+    return;
+  }
+
+  // Blurry, not_a_machine, or confidence < 0.45 -> playful retry card, NEVER save!
+  draft.reviewMode = 'retry';
+  draft.status = status === 'ok' ? 'blurry' : status;
+  render();
+  const hintToSpeak =
+    (draft.retryHint || '').trim() ||
+    (draft.status === 'not_a_machine'
+      ? 'Hmm, tu nevidím žiadny pracovný stroj! Skúsme spolu nájsť bager, traktor, žeriav alebo nákladiak.'
+      : 'Jejda, táto fotka sa rozmazala! Podrž telefón chvíľku nehybne a cvakni stroj znova.');
+  speakSlovakHint(hintToSpeak);
+}
+
+async function retryDraftIdentification() {
+  if (!state.draft || !state.draft.aiBase64) return;
+  stopSpeaking();
+  state.draft.analyzing = true;
+  state.draft.reviewMode = null;
+  state.draft.errorMessage = '';
+  render();
+
+  const currentDraft = state.draft;
+  const aiResult = await analyzeMachineWithGemini(
+    currentDraft.aiBase64,
+    currentDraft.mimeType,
+    auth.currentUser || state.currentUser,
+    getExistingCategoryNames()
+  );
+  applyQuotaFromAiResult(aiResult);
+  if (state.draft === currentDraft) {
+    Object.assign(currentDraft, aiResult, { analyzing: false });
+    await applyIdentificationOutcome(currentDraft, aiResult);
+  }
+}
+
+function isMobileOrTabletWithNativeCapture() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+async function detectDeviceCameraAvailability() {
+  // Desktop browsers do not open a native camera app via <input capture="environment">
+  if (!isMobileOrTabletWithNativeCapture()) {
+    state.hasDeviceCamera = false;
+    return;
+  }
+
+  if (navigator.mediaDevices?.enumerateDevices) {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      if (Array.isArray(devices) && devices.length > 0) {
+        state.hasDeviceCamera = devices.some((d) => d.kind === 'videoinput');
+        return;
+      }
+    } catch {
+      // Keep default mobile camera availability
+    }
+  }
+
+  state.hasDeviceCamera = true;
+}
+
+function openCameraExperience() {
+  stopSpeaking();
+  // If device has no camera (or desktop without mobile camera), jump straight to gallery/file picker
+  if (!state.hasDeviceCamera) {
+    galleryFileInput?.click();
+    return;
+  }
+  state.cameraModalOpen = true;
+  render();
+}
+
+async function handleCapturedFileOrBlob(fileOrBlob) {
+  stopSpeaking();
+
+  // 1. Fast local image quality pre-check (darkness, overexposure, Laplacian blur)
+  // before spending quota or calling Gemini Vision API
+  const [qualityCheck, compressed] = await Promise.all([
+    checkImageQuality(fileOrBlob),
+    compressImageFile(fileOrBlob),
+  ]);
+  const { photoDataUrl, aiBase64, mimeType } = compressed;
+
+  if (!qualityCheck.ok) {
+    state.draft = {
+      photoDataUrl,
+      aiBase64: '',
+      mimeType,
+      analyzing: false,
+      mode: 'local-quality',
+      reviewMode: 'retry',
+      status: 'blurry',
+      qualityReason: qualityCheck.reason,
+      confidence: 0,
+      retryHint: qualityCheck.retryHint,
+      isMachine: false,
+      errorMessage: '',
+    };
+    state.screen = 'analysis';
+    render();
+    speakSlovakHint(qualityCheck.retryHint);
+    return;
+  }
+
+  const draft = {
+    photoDataUrl,
+    aiBase64,
+    mimeType,
+    analyzing: true,
+    reviewMode: null,
+    status: 'ok',
+    confidence: 0,
+    retryHint: '',
+    isMachine: true,
+    isToyOrModel: false,
+    isExactReplica: false,
+    originalMachineName: '',
+    toyManufacturer: '',
+    toyDimensions: '',
+    detectedObjectLabel: '',
+    category: '',
+    categoryEmoji: '🚜',
+    exactName: '',
+    colorName: '',
+    colorHex: '#FFB800',
+    shortDescription: '',
+    detailedDescription: '',
+    chassis: '',
+    weight: '',
+    capacityOrReach: '',
+    location: 'Zisťujem polohu...',
+    lat: 49.0512,
+    lng: 20.2967,
+    gpsSource: 'GPS',
+    mode: 'pending',
+    errorMessage: '',
+  };
+  state.draft = draft;
+  state.screen = 'analysis';
+  render();
+
+  const [locInfo, aiResult] = await Promise.all([
+    resolvePhotoLocation(fileOrBlob),
+    analyzeMachineWithGemini(
+      aiBase64,
+      mimeType,
+      auth.currentUser || state.currentUser,
+      getExistingCategoryNames()
+    ),
+  ]);
+  applyQuotaFromAiResult(aiResult);
+
+  if (state.draft === draft) {
+    Object.assign(draft, locInfo, aiResult, { analyzing: false });
+    await applyIdentificationOutcome(draft, aiResult);
+  }
+}
+
+cameraCaptureInput?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  state.cameraModalOpen = false;
+  await handleCapturedFileOrBlob(file);
+});
+
+galleryFileInput?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  state.cameraModalOpen = false;
+  await handleCapturedFileOrBlob(file);
+});
+
+async function bootstrap() {
+  applyTheme(state.theme);
+  detectDeviceCameraAvailability();
+  navigator.mediaDevices?.addEventListener?.('devicechange', detectDeviceCameraAvailability);
+
+  window.addEventListener('unhandledrejection', (event) => {
+    if (state.authBusy) {
+      state.authBusy = false;
+      state.authError =
+        event?.reason?.message || 'Nastala neočakávaná chyba pri prihlasovaní.';
+      render();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.authBusy) {
+      // Allow popup promise a moment to settle after returning to the app on mobile
+      setTimeout(() => {
+        if (state.authBusy && auth.currentUser) {
+          state.authBusy = false;
+          render();
+        }
+      }, 1500);
+    }
+  });
+
+  try {
+    state.machines = await initAndLoadMachines();
+  } catch {
+    state.machines = [];
+  }
+  render();
+
+  observeAuthState(
+    (user) => {
+      state.currentUser = user;
+      if (user) {
+        state.authBusy = false;
+        state.authError = null;
+        const cachedUidNick = readStoredNickname(user.uid);
+        if (cachedUidNick) {
+          state.userNickname = cachedUidNick;
+        }
+      } else {
+        state.nicknameModalOpen = false;
+        state.userNickname = readStoredNickname(null);
+      }
+      state.dailyQuota = user ? { uid: user.uid, ...getDailyQuotaSnapshot(user) } : null;
+      render();
+
+      if (user) {
+        const uid = user.uid;
+        const pendingNick = sanitizeNickname(
+          state.pendingNickname || localStorage.getItem(PENDING_NICKNAME_STORAGE) || ''
+        );
+
+        loadUserProfile(uid)
+          .then(async (profile) => {
+            if ((auth.currentUser || state.currentUser)?.uid !== uid) return;
+
+            if (pendingNick) {
+              state.userNickname = pendingNick;
+              writeStoredNickname(uid, pendingNick);
+              writePendingNickname('');
+              await saveUserNickname(uid, pendingNick);
+              render();
+              return;
+            }
+
+            const cloudNick = sanitizeNickname(profile?.nickname || '');
+            if (cloudNick) {
+              state.userNickname = cloudNick;
+              writeStoredNickname(uid, cloudNick);
+              render();
+              return;
+            }
+
+            const localForUid = sanitizeNickname(
+              localStorage.getItem(`${NICKNAME_STORAGE_PREFIX}${uid}`) || ''
+            );
+            if (localForUid) {
+              state.userNickname = localForUid;
+              await saveUserNickname(uid, localForUid);
+              render();
+              return;
+            }
+
+            // First-time sign-in with no nickname yet -> offer choosing a name (max 14 chars)
+            const firstWord = String(user.displayName || '').trim().split(/\s+/)[0] || '';
+            state.nicknameModalDraft = sanitizeNickname(firstWord);
+            state.nicknameModalOpen = true;
+            render();
+          })
+          .catch(() => {});
+
+        if (
+          state.screen === 'analysis' &&
+          state.draft &&
+          !state.draft.isEditingExisting &&
+          !state.draft.analyzing &&
+          state.draft.mode === 'missing-key' &&
+          state.draft.aiBase64
+        ) {
+          retryDraftIdentification();
+        }
+
+        fetchServerDailyQuota(user)
+          .then((q) => {
+            if (q && (auth.currentUser || state.currentUser)?.uid === user.uid) {
+              state.dailyQuota = { uid: user.uid, ...q };
+              render();
+            }
+          })
+          .catch(() => {});
+      }
+
+      syncUserGarage(user, {
+        onMachines: (machines) => {
+          state.machines = machines;
+          render();
+        },
+        onSyncState: (info) => {
+          state.syncInfo = info;
+          render();
+        },
+      }).catch(() => {});
+    },
+    {
+      onRedirectSuccess: () => {
+        state.authBusy = false;
+        state.authError = null;
+        showToast('Prihlásený cez Google účet ✓');
+        render();
+      },
+      onRedirectError: (redirectErrMsg) => {
+        state.authBusy = false;
+        state.authError = redirectErrMsg;
+        state.settingsModalOpen = true;
+        render();
+      },
+    }
+  );
+
+  if ('serviceWorker' in navigator && import.meta.env.PROD) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+}
+
+bootstrap();

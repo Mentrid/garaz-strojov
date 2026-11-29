@@ -1,0 +1,676 @@
+import { SignJWT, importPKCS8 } from 'jose';
+import { firebaseConfig } from '../src/firebase-config.js';
+
+const DAILY_LIMIT = 10;
+const UNLIMITED_EMAIL = 'ipistej@gmail.com';
+const DEFAULT_PROJECT_ID = firebaseConfig.projectId || 'garaz-strojov';
+const IDENTITY_TOOLKIT_LOOKUP_URL =
+  'https://identitytoolkit.googleapis.com/v1/accounts:lookup';
+const FIRESTORE_REST_BASE = 'https://firestore.googleapis.com/v1/projects';
+const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const FIRESTORE_OAUTH_SCOPE = 'https://www.googleapis.com/auth/datastore';
+const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+
+// 1. Primary model: gemini-2.5-flash
+// 2. Fallback model on 503 / 429 / 404: gemini-3.5-flash-lite
+const SERVER_MODEL_CHAIN = [
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+];
+const PRIMARY_RETRY_DELAY_MS = 600;
+
+function buildDefaultMachinePrompt(existingCategories = []) {
+  const cleanExisting = Array.isArray(existingCategories)
+    ? existingCategories.map((c) => String(c || '').trim()).filter(Boolean)
+    : [];
+  const existingHint =
+    cleanExisting.length > 0
+      ? `\n  * V garáži používateľa už existujú tieto kategórie: ${cleanExisting
+          .map((c) => `"${c}"`)
+          .join(', ')}. Pri skutočných strojoch: ak stroj logicky patrí do niektorej z nich, POUŽI PRESNE jej názov (nevytváraj duplicitnú synonymnú kategóriu ako "Rýpadlá", ak už existuje "Bagre"). Pri maketách a hračkách strojov VŽDY použi presne kategóriu "Moje hračky".`
+      : '';
+
+  return `Si špičkový znalec stavebných, cestných, komunálnych, lesných, záchranárskych a poľnohospodárskych strojov, ako aj ich hračiek a zberateľských makiet (napr. Bruder, SIKU, LEGO Technic, Dickie Toys, Lena, Wader, Majorette), a zároveň milý sprievodca pre 3-ročné dieťa.
+Dôkladne preskúmaj priloženú fotografiu (tvar karosérie, materiál – plast/kov/drevo vs. reálny stroj v exteriéri, typ podvozku, kolesá/pásy, rameno/lyžicu/bubon/výložník/radlicu/valec, farbu laku, logá výrobcu stroja aj výrobcu hračky, mierku a typové štítky).
+
+Pravidlá klasifikácie ("status", "isToyOrModel" a "confidence"):
+1. SKUTOČNÝ PRACOVNÝ STROJ (stavebný, poľnohospodársky, komunálny, lesný, cestný, záchranársky) → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" od 0.0 do 1.0 a vyplň všetky štandardné polia skutočného stroja ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "").
+2. MAKETA ALEBO HRAČKA PRACOVNÉHO STROJA / VOZIDLA (napr. Bruder bager, SIKU traktor, LEGO Technic žeriav, plastový sklápač na piesok, kovový model domiešavača, drevený vláčik/bager):
+   - Nastav "status": "ok", "isMachine": true, "isToyOrModel": true.
+   - Nastav "category": PRESNE "Moje hračky" a "categoryEmoji": "🧸".
+   - Nastav "toyManufacturer": výrobca hračky/makety (napr. "Bruder", "SIKU", "LEGO Technic", "Dickie Toys", "Lena", "Wader", "Majorette"), ak je viditeľný alebo spoľahlivo rozpoznateľný; inak "".
+   - Nastav "toyDimensions": rozmery (a prípadne mierku) hračky, napr. "1:16 • 41 × 17 × 25 cm" alebo "1:50 • 18 × 7 × 9 cm", IBA vtedy, ak konkrétny model hračky spoľahlivo poznáš a vieš uviesť reálne rozmery; ak rozmery nevieš spoľahlivo určiť (napr. bežná neznačková hračka), nechaj "" (NEVYMÝŠĽAJ odhady!).
+   - Ak ide o PRESNÚ REPLIKU / LICENCOVANÚ MAKETU skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion, LEGO Volvo L350F, CAT, Liebherr, John Deere, Mercedes-Benz Arocs):
+     * Nastav "isExactReplica": true.
+     * Nastav "originalMachineName": presný názov skutočného originálneho stroja (napr. "JCB 3CX Eco", "Claas Xerion 5000", "Caterpillar 320").
+     * Nastav "exactName": zrozumiteľný slovenský názov repliky s názvom originálu (napr. "Traktorbager JCB 3CX Eco").
+     * Nastav "shortDescription": 1 výstižná slovenská veta o tejto hračke/makete.
+     * Nastav "detailedDescription": 1 až 2 krátke zaujímavé vety o tom, čo dokáže skutočná predloha tohto stroja.
+   - Ak ide o OSTATNÚ / BEŽNÚ HRAČKU stroja (nie je presnou replikou konkrétneho modelu, napr. obyčajný žltý plastový bager na piesok, drevený nákladiak):
+     * Nastav "isExactReplica": false.
+     * Nastav "originalMachineName": "".
+     * Nastav "exactName": krátky hravý slovenský názov hračky (napr. "Plastový bager na piesok", "Žltý hračkársky sklápač").
+     * Nastav "shortDescription": IBA 1 krátky opis hračky (1 jednoduchá veta).
+     * Nastav "detailedDescription": "" (nechaj prázdne!).
+   - Pri všetkých hračkách ("isToyOrModel": true) nechaj "chassis": "", "weight": "", "capacityOrReach": "".
+3. Ak je fotka príliš rozmazaná, príliš tmavá alebo je objekt príliš ďaleko na spoľahlivé rozpoznanie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, nízku "confidence" (pod 0.45) a do "retryHint" napíš krátku veselú 1–2 vetnú hlášku pre 3-ročné dieťa (napr. aby telefón chvíľku nehybne podržal a cvakol stroj znova).
+4. Ak na fotke NIE JE pracovný stroj ani hračka/maketa pracovného stroja (napr. nábytok, stena, jedlo, zviera, plyšák, bábika, bežné osobné auto) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, nízku "confidence" a do "retryHint" napíš hravú 1–2 vetnú hlášku pre 3-ročné dieťa (môže priateľsky naznačiť, že hľadáme bager, traktor, žeriav alebo hračkársky nákladiak).
+5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
+
+Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
+- "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine".
+- "confidence": číslo od 0.0 do 1.0 vyjadrujúce mieru istoty rozpoznania.
+- "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine" alebo nízkej istote; pri jasnom stroji/hračke "").
+- "isMachine": boolean (true iba keď "status" === "ok"; inak false).
+- "isToyOrModel": boolean (true ak ide o hračku alebo maketu pracovného stroja, false pre skutočný stroj).
+- "isExactReplica": boolean (true iba ak ide o hračku/maketu, ktorá je presnou replikou skutočnej značky a modelu stroja; inak false).
+- "originalMachineName": presný názov skutočného stroja pri presnej replike (napr. "JCB 3CX Eco", "Volvo L120H"), inak "".
+- "toyManufacturer": výrobca hračky/makety (napr. "Bruder", "SIKU", "LEGO Technic", "Lena", "Dickie Toys"), ak je rozpoznateľný; inak "".
+- "toyDimensions": mierka a/alebo rozmery hračky (napr. "1:16 • 41 × 17 × 25 cm"), iba ak ich spoľahlivo poznáš pre daný model; inak "".
+- "detectedObjectLabel": krátky slovenský názov objektu na fotke (pri ľuďoch/tvárach nechaj "").
+- "category": pri hračkách a maketách VŽDY presne "Moje hračky"; pri skutočných strojoch stručný slovenský názov kategórie stroja v množnom čísle (1 až 2 slová s veľkým začiatočným písmenom, napr. "Bagre", "Domiešavače", "Žeriavy", "Traktory", "Nákladiaky", "Cestné valce", "Hasičské autá", "Kombajny").${existingHint}
+- "categoryEmoji": pri "Moje hračky" vždy "🧸"; pri skutočných strojoch presne jedno najvýstižnejšie emoji (napr. "🚜", "🚒", "🏗️", "🚛", "🚑", "🚧").
+- "exactName": čo najpresnejší slovenský názov stroja (pri skutočnom stroji aj značka a model; pri replike typ + názov originálu; pri bežnej hračke krátky názov hračky).
+- "colorName": skutočná farba stroja/hračky z fotky po slovensky.
+- "colorHex": platný 6-miestny HEX kód hlavnej farby na fotke (napr. "#FFB800", "#DC2626", "#16A34A").
+- "shortDescription": 1 výstižná slovenská veta opisujúca stroj alebo hračku.
+- "detailedDescription": pri skutočnom stroji 2–3 vety o častiach a práci stroja; pri presnej replike 1–2 zaujímavé vety o skutočnej predlohe; pri ostatných bežných hračkách prázdny reťazec "".
+- "chassis": typ podvozku pri skutočnom stroji (pri hračkách "").
+- "weight": odhadovaná hmotnosť pri skutočnom stroji (pri hračkách "").
+- "capacityOrReach": hlavný technický údaj pri skutočnom stroji (pri hračkách "").`;
+}
+
+const RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    status: {
+      type: 'STRING',
+      enum: ['ok', 'blurry', 'not_a_machine'],
+    },
+    confidence: { type: 'NUMBER' },
+    retryHint: { type: 'STRING' },
+    isMachine: { type: 'BOOLEAN' },
+    isToyOrModel: { type: 'BOOLEAN' },
+    isExactReplica: { type: 'BOOLEAN' },
+    originalMachineName: { type: 'STRING' },
+    toyManufacturer: { type: 'STRING' },
+    toyDimensions: { type: 'STRING' },
+    detectedObjectLabel: { type: 'STRING' },
+    category: { type: 'STRING' },
+    categoryEmoji: { type: 'STRING' },
+    exactName: { type: 'STRING' },
+    colorName: { type: 'STRING' },
+    colorHex: { type: 'STRING' },
+    shortDescription: { type: 'STRING' },
+    detailedDescription: { type: 'STRING' },
+    chassis: { type: 'STRING' },
+    weight: { type: 'STRING' },
+    capacityOrReach: { type: 'STRING' },
+  },
+  required: [
+    'status',
+    'confidence',
+    'retryHint',
+    'isMachine',
+    'isToyOrModel',
+    'isExactReplica',
+    'originalMachineName',
+    'toyManufacturer',
+    'toyDimensions',
+    'detectedObjectLabel',
+    'category',
+    'categoryEmoji',
+    'exactName',
+    'colorName',
+    'colorHex',
+    'shortDescription',
+    'detailedDescription',
+    'chassis',
+    'weight',
+    'capacityOrReach',
+  ],
+};
+
+// In-memory cache for Google Service Account OAuth2 token across warm invocations
+let cachedServiceToken = {
+  clientEmail: '',
+  accessToken: '',
+  projectId: DEFAULT_PROJECT_ID,
+  expiresAtMs: 0,
+};
+
+function parseServiceAccountFromEnv() {
+  const raw = (process.env.FIREBASE_SERVICE_ACCOUNT || '').trim();
+  if (!raw) {
+    throw new Error('Na serveri chýba premenná prostredia FIREBASE_SERVICE_ACCOUNT.');
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+    if (typeof parsed === 'string') {
+      parsed = JSON.parse(parsed);
+    }
+  } catch {
+    throw new Error('Premenná FIREBASE_SERVICE_ACCOUNT nemá platný JSON formát.');
+  }
+
+  if (!parsed?.client_email || !parsed?.private_key) {
+    throw new Error(
+      'Premenná FIREBASE_SERVICE_ACCOUNT neobsahuje povinné polia client_email a private_key.'
+    );
+  }
+
+  parsed.private_key = String(parsed.private_key).replace(/\\n/g, '\n');
+  return parsed;
+}
+
+/**
+ * Generates a short-lived Google OAuth2 access token for Firestore REST API
+ * using pure ESM `jose` (`SignJWT` + `importPKCS8`) with zero CommonJS dependencies.
+ */
+async function getFirestoreAccessToken() {
+  const sa = parseServiceAccountFromEnv();
+  const nowMs = Date.now();
+
+  if (
+    cachedServiceToken.accessToken &&
+    cachedServiceToken.clientEmail === sa.client_email &&
+    nowMs < cachedServiceToken.expiresAtMs
+  ) {
+    return {
+      accessToken: cachedServiceToken.accessToken,
+      projectId: cachedServiceToken.projectId,
+    };
+  }
+
+  const tokenUri = sa.token_uri || GOOGLE_OAUTH_TOKEN_URL;
+  const nowSec = Math.floor(nowMs / 1000);
+  const cryptoKey = await importPKCS8(sa.private_key, 'RS256');
+
+  const assertion = await new SignJWT({
+    scope: FIRESTORE_OAUTH_SCOPE,
+  })
+    .setProtectedHeader({
+      alg: 'RS256',
+      typ: 'JWT',
+      ...(sa.private_key_id ? { kid: sa.private_key_id } : {}),
+    })
+    .setIssuer(sa.client_email)
+    .setSubject(sa.client_email)
+    .setAudience(tokenUri)
+    .setIssuedAt(nowSec)
+    .setExpirationTime(nowSec + 3600)
+    .sign(cryptoKey);
+
+  const tokenRes = await fetch(tokenUri, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }).toString(),
+  });
+
+  const tokenJson = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || !tokenJson?.access_token) {
+    const desc =
+      tokenJson?.error_description || tokenJson?.error || `HTTP ${tokenRes.status}`;
+    throw new Error(`Nepodarilo sa získať Google OAuth2 token pre Firestore: ${desc}`);
+  }
+
+  const expiresInSec = Number(tokenJson.expires_in) || 3600;
+  const projectId = sa.project_id || DEFAULT_PROJECT_ID;
+
+  cachedServiceToken = {
+    clientEmail: sa.client_email,
+    accessToken: tokenJson.access_token,
+    projectId,
+    expiresAtMs: nowMs + Math.max(60, expiresInSec - 300) * 1000,
+  };
+
+  return {
+    accessToken: cachedServiceToken.accessToken,
+    projectId,
+  };
+}
+
+/**
+ * Verifies Firebase ID token directly via Google Identity Toolkit REST API (`accounts:lookup`).
+ */
+async function verifyFirebaseIdToken(idToken) {
+  const webApiKey = (
+    process.env.FIREBASE_WEB_API_KEY ||
+    firebaseConfig.apiKey ||
+    ''
+  ).trim();
+
+  if (!webApiKey) {
+    throw new Error('Chýba FIREBASE_WEB_API_KEY pre overenie prihlásenia.');
+  }
+
+  const lookupRes = await fetch(
+    `${IDENTITY_TOOLKIT_LOOKUP_URL}?key=${encodeURIComponent(webApiKey)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ idToken }),
+    }
+  );
+
+  const lookupJson = await lookupRes.json().catch(() => ({}));
+  const user = lookupJson?.users?.[0];
+
+  if (!lookupRes.ok || !user?.localId || user?.disabled) {
+    return null;
+  }
+
+  return {
+    uid: user.localId,
+    email: (user.email || '').trim(),
+  };
+}
+
+function buildDailyLimitDocUrl(projectId, docId) {
+  return `${FIRESTORE_REST_BASE}/${encodeURIComponent(
+    projectId
+  )}/databases/(default)/documents/daily_limits/${encodeURIComponent(docId)}`;
+}
+
+async function readDailyLimitCount(accessToken, projectId, docId) {
+  const url = buildDailyLimitDocUrl(projectId, docId);
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (res.status === 404) {
+    return 0;
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data?.error?.message || `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+
+  const countField = data?.fields?.count;
+  return Number(countField?.integerValue ?? countField?.doubleValue ?? 0) || 0;
+}
+
+async function writeDailyLimitCount(
+  accessToken,
+  projectId,
+  docId,
+  { uid, email, date, count }
+) {
+  const baseUrl = buildDailyLimitDocUrl(projectId, docId);
+  const maskQuery = ['uid', 'email', 'date', 'count', 'updatedAt']
+    .map((field) => `updateMask.fieldPaths=${field}`)
+    .join('&');
+
+  const res = await fetch(`${baseUrl}?${maskQuery}`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      fields: {
+        uid: { stringValue: String(uid) },
+        email: { stringValue: String(email || '') },
+        date: { stringValue: String(date) },
+        count: { integerValue: String(count) },
+        updatedAt: { timestampValue: new Date().toISOString() },
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  }
+}
+
+function parseJsonSafely(rawText) {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) throw new Error('Prázdna odpoveď z modelu Gemini.');
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const cleaned = trimmed
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error('Odpoveď AI nebola v platnom JSON formáte.');
+  }
+}
+
+function getTodayUtcDateString() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    return res.status(405).json({ error: 'Metóda nie je povolená. Použi POST.' });
+  }
+
+  // 1. Validate Gemini API key on POST
+  const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!geminiApiKey && req.method === 'POST') {
+    return res.status(500).json({
+      error: 'Na serveri nie je nastavená premenná GEMINI_API_KEY.',
+    });
+  }
+
+  // 2. Verify Firebase ID Token via Google Identity Toolkit REST API
+  const authHeader = req.headers.authorization || req.headers.Authorization || '';
+  const match = String(authHeader).match(/^Bearer\s+(.+)$/i);
+  const idToken = match ? match[1].trim() : '';
+
+  if (!idToken) {
+    return res.status(401).json({
+      error:
+        'Chýba prihlasovací token (Authorization: Bearer). Prihlás sa cez Google účet.',
+    });
+  }
+
+  let verifiedUser;
+  try {
+    verifiedUser = await verifyFirebaseIdToken(idToken);
+  } catch (verifyErr) {
+    return res.status(500).json({
+      error: verifyErr?.message || 'Chyba pri overovaní prihlásenia na serveri.',
+    });
+  }
+
+  if (!verifiedUser) {
+    return res.status(401).json({
+      error:
+        'Neplatné alebo exspirované prihlásenie. Prihlás sa znova cez Google účet.',
+    });
+  }
+
+  const uid = verifiedUser.uid;
+  const email = verifiedUser.email.toLowerCase();
+  const isUnlimited = email === UNLIMITED_EMAIL;
+  const today = getTodayUtcDateString();
+  const docId = `${uid}_${today}`;
+
+  // 3. Read current daily limit from Firestore REST API (skipped for unlimited admin)
+  let currentCount = 0;
+  let firestoreAuth = null;
+
+  if (!isUnlimited) {
+    try {
+      firestoreAuth = await getFirestoreAccessToken();
+      currentCount = await readDailyLimitCount(
+        firestoreAuth.accessToken,
+        firestoreAuth.projectId,
+        docId
+      );
+    } catch (dbErr) {
+      return res.status(500).json({
+        error: `Nepodarilo sa overiť denný limit vo Firestore: ${
+          dbErr?.message || 'Chyba DB'
+        }`,
+      });
+    }
+  }
+
+  // GET endpoint returns remaining daily quota immediately after login
+  if (req.method === 'GET') {
+    return res.status(200).json({
+      unlimited: isUnlimited,
+      remaining: isUnlimited ? null : Math.max(0, DAILY_LIMIT - currentCount),
+      limit: DAILY_LIMIT,
+      date: today,
+    });
+  }
+
+  // Enforce daily limit (10 requests/day unless ipistej@gmail.com)
+  if (!isUnlimited && currentCount >= DAILY_LIMIT) {
+    return res.status(429).json({
+      error:
+        'Vyčerpal si denný limit 10 AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.',
+      remaining: 0,
+      limit: DAILY_LIMIT,
+      unlimited: false,
+    });
+  }
+
+  // 4. Parse request body
+  let body = req.body;
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return res.status(400).json({ error: 'Neplatný JSON formát požiadavky.' });
+    }
+  }
+
+  const imageBase64 = (body?.imageBase64 || '').trim();
+  const mimeType = (body?.mimeType || 'image/jpeg').trim();
+  const existingCategories = Array.isArray(body?.existingCategories)
+    ? body.existingCategories
+    : [];
+  const promptText =
+    (body?.prompt || '').trim() || buildDefaultMachinePrompt(existingCategories);
+
+  if (!imageBase64) {
+    return res.status(400).json({ error: 'Chýba obrázok stroja (imageBase64).' });
+  }
+
+  // 5. Call Google Gemini Vision REST API with short retry + fallback chain on 503 / 429 / 404
+  let parsedResult = null;
+  let usedModel = SERVER_MODEL_CHAIN[0];
+  let lastApiErr = null;
+  let lastStatus = 500;
+
+  const geminiRequestBody = JSON.stringify({
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: promptText },
+          {
+            inlineData: {
+              mimeType,
+              data: imageBase64,
+            },
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: RESPONSE_SCHEMA,
+    },
+  });
+
+  const retryDelayMs = Number(
+    process.env.GEMINI_RETRY_DELAY_MS ?? PRIMARY_RETRY_DELAY_MS
+  );
+
+  outerModelLoop: for (let i = 0; i < SERVER_MODEL_CHAIN.length; i++) {
+    const modelId = SERVER_MODEL_CHAIN[i];
+    const maxAttempts = i === 0 ? 2 : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(
+          modelId
+        )}:generateContent`;
+        const geminiRes = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiApiKey,
+          },
+          body: geminiRequestBody,
+        });
+
+        if (!geminiRes.ok) {
+          const errPayload = await geminiRes.json().catch(() => ({}));
+          const errMsg = errPayload?.error?.message || `HTTP ${geminiRes.status}`;
+          lastStatus = geminiRes.status;
+          lastApiErr = new Error(
+            `Model ${modelId} (HTTP ${geminiRes.status}): ${errMsg}`
+          );
+
+          const isFatalKeyError =
+            geminiRes.status === 401 ||
+            geminiRes.status === 403 ||
+            (errPayload?.error?.details || []).some(
+              (d) => d?.reason === 'API_KEY_INVALID'
+            );
+
+          if (isFatalKeyError) {
+            return res.status(502).json({
+              error: `Chyba volania Gemini API (HTTP ${geminiRes.status}): ${errMsg}`,
+            });
+          }
+
+          const isServerOverload =
+            geminiRes.status === 503 ||
+            geminiRes.status === 500 ||
+            geminiRes.status === 502 ||
+            geminiRes.status === 504;
+
+          // Brief retry on primary model if 503/5xx, otherwise immediately switch to fallback model
+          if (isServerOverload && attempt < maxAttempts) {
+            if (retryDelayMs > 0) {
+              await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+            }
+            continue;
+          }
+
+          if (
+            isServerOverload ||
+            geminiRes.status === 429 ||
+            geminiRes.status === 404
+          ) {
+            continue outerModelLoop;
+          }
+
+          return res.status(502).json({
+            error: `Chyba volania Gemini API (HTTP ${geminiRes.status}): ${errMsg}`,
+          });
+        }
+
+        const geminiJson = await geminiRes.json();
+        const parts = geminiJson?.candidates?.[0]?.content?.parts || [];
+        const textPart =
+          parts.find((p) => typeof p.text === 'string' && !p.thought) || parts[0];
+        parsedResult = parseJsonSafely(textPart?.text || '');
+        usedModel = modelId;
+        break outerModelLoop;
+      } catch (err) {
+        lastApiErr = err;
+        if (attempt < maxAttempts && retryDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          continue;
+        }
+      }
+    }
+  }
+
+  if (!parsedResult) {
+    if (lastStatus === 503 || lastStatus === 429) {
+      return res.status(503).json({
+        error: `Modely Gemini AI sú momentálne dočasne preťažené (${
+          lastApiErr?.message || 'HTTP 503'
+        }). Skús to prosím o chvíľu znova.`,
+      });
+    }
+    return res.status(502).json({
+      error: lastApiErr?.message || 'Nepodarilo sa spracovať odpoveď z Gemini API.',
+    });
+  }
+
+  // 6. Increment daily counter in Firestore REST API by +1 after successful Gemini response
+  let remaining = null;
+  if (!isUnlimited && firestoreAuth) {
+    const nextCount = currentCount + 1;
+    try {
+      await writeDailyLimitCount(
+        firestoreAuth.accessToken,
+        firestoreAuth.projectId,
+        docId,
+        {
+          uid,
+          email: verifiedUser.email,
+          date: today,
+          count: nextCount,
+        }
+      );
+      remaining = Math.max(0, DAILY_LIMIT - nextCount);
+    } catch {
+      remaining = Math.max(0, DAILY_LIMIT - nextCount);
+    }
+  }
+
+  // Enforce consistent toy/model structure before returning to client
+  if (parsedResult && parsedResult.status === 'ok') {
+    const rawCatNorm = String(parsedResult.category || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+    const isToy =
+      Boolean(parsedResult.isToyOrModel) ||
+      rawCatNorm === 'moje hracky' ||
+      rawCatNorm === 'hracky';
+
+    if (isToy) {
+      const originalName = String(parsedResult.originalMachineName || '').trim();
+      const isReplica = Boolean(parsedResult.isExactReplica && originalName);
+      parsedResult.isToyOrModel = true;
+      parsedResult.isExactReplica = isReplica;
+      parsedResult.category = 'Moje hračky';
+      parsedResult.categoryEmoji = '🧸';
+      parsedResult.originalMachineName = isReplica ? originalName : '';
+      parsedResult.toyManufacturer = String(parsedResult.toyManufacturer || '').trim();
+      parsedResult.toyDimensions = String(parsedResult.toyDimensions || '').trim();
+      if (!isReplica) {
+        parsedResult.detailedDescription = '';
+      }
+      parsedResult.chassis = '';
+      parsedResult.weight = '';
+      parsedResult.capacityOrReach = '';
+    } else {
+      parsedResult.isToyOrModel = false;
+      parsedResult.isExactReplica = false;
+      parsedResult.originalMachineName = '';
+      parsedResult.toyManufacturer = '';
+      parsedResult.toyDimensions = '';
+    }
+  }
+
+  return res.status(200).json({
+    result: parsedResult,
+    usedModel,
+    unlimited: isUnlimited,
+    remaining,
+    limit: DAILY_LIMIT,
+  });
+}

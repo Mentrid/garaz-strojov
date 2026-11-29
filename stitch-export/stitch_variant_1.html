@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="sk"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/>
+<meta content="mobile_tab" name="shell-type"/>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800;900&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "surface-dark": "#14171C",
+            "surface-plate": "#1c222b",
+            "surface-panel": "#262f3c",
+            "brand-yellow": "#FFB800",
+            "brand-orange": "#FF5500",
+            "brand-yellow-deep": "#cc9300",
+            "brand-orange-deep": "#c73e00",
+          },
+          fontFamily: {
+            sans: ["Plus Jakarta Sans", "sans-serif"],
+          }
+        }
+      }
+    };
+  </script>
+<style>
+    @layer base {
+      html, body {
+        width: 100vw;
+        margin: 0;
+        padding: 0;
+        background-color: #14171C;
+        color: #ffffff;
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+        user-select: none;
+        font-family: 'Plus Jakarta Sans', sans-serif;
+      }
+      body {
+        overscroll-behavior: none;
+      }
+      .pb-safe {
+        padding-bottom: env(safe-area-inset-bottom, 16px);
+      }
+      .pt-safe {
+        padding-top: env(safe-area-inset-top, 16px);
+      }
+    }
+    ::-webkit-scrollbar {
+      display: none;
+    }
+    /* Stavebné výstražné pruhy (hazard stripes) */
+    .hazard-stripe {
+      background: repeating-linear-gradient(
+        -45deg,
+        #FFB800,
+        #FFB800 12px,
+        #14171C 12px,
+        #14171C 24px
+      );
+    }
+    .hazard-stripe-sm {
+      background: repeating-linear-gradient(
+        -45deg,
+        #FFB800,
+        #FFB800 8px,
+        #14171C 8px,
+        #14171C 16px
+      );
+    }
+  </style>
+</head>
+<body class="bg-surface-dark text-white flex flex-col min-h-screen antialiased selection:bg-brand-yellow selection:text-black">
+<!-- Horná lišta: Garáž strojov + Počet strojov + Profil -->
+<header class="fixed top-0 w-full z-50 pt-safe bg-[#14171C]/95 backdrop-blur-md border-b-4 border-[#262f3c]">
+<!-- Pruhovaná výstražná linka na samom vrchu -->
+<div class="h-2 w-full hazard-stripe-sm opacity-90"></div>
+<div class="h-18 px-4 py-2.5 flex items-center justify-between gap-2">
+<!-- Názov aplikácie a badge -->
+<div class="flex items-center gap-2.5 min-w-0">
+<div class="w-12 h-12 rounded-2xl bg-brand-yellow flex items-center justify-center shadow-[0_4px_0_#cc9300] shrink-0 border-2 border-yellow-200">
+<span class="material-symbols-outlined text-black text-[30px]" style="font-variation-settings: 'FILL' 1;">forklift</span>
+</div>
+<div class="flex flex-col min-w-0">
+<h1 class="text-xl sm:text-2xl font-black text-white leading-tight tracking-tight uppercase flex items-center gap-1.5 truncate">
+<span>Garáž strojov</span>
+</h1>
+<span class="text-xs font-bold text-brand-yellow tracking-wider uppercase">Veľká stavba</span>
+</div>
+</div>
+<!-- Badge s počtom strojov a veľký profil pre detské prsty -->
+<div class="flex items-center gap-2 shrink-0">
+<div class="px-3 py-1.5 bg-[#262f3c] border-2 border-[#3c485a] rounded-full flex items-center gap-1.5 shadow-[0_3px_0_#101418]">
+<span class="w-3 h-3 rounded-full bg-brand-yellow animate-ping inline-block"></span>
+<span class="text-xs font-extrabold text-brand-yellow tracking-wide uppercase">12 strojov</span>
+</div>
+<button aria-label="Profil" class="w-12 h-12 rounded-2xl bg-brand-yellow text-black flex items-center justify-center font-bold shadow-[0_4px_0_#cc9300] active:translate-y-1 active:shadow-[0_1px_0_#cc9300] transition-all border-2 border-yellow-100" type="button">
+<span class="material-symbols-outlined text-[28px]" style="font-variation-settings: 'FILL' 1;">engineering</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Hlavný obsah -->
+<main class="flex flex-col relative w-full px-4 pt-28 pb-36 bg-[#14171C]">
+<div class="flex flex-col w-full gap-5">
+<!-- Robustné stavebné kategórie (obrovské hmatateľné 3D tlačidlá pre malé prsty) -->
+<div class="flex items-center gap-3 overflow-x-auto no-scrollbar py-2 -mx-4 px-4 snap-x">
+<!-- Všetko -->
+<button class="snap-start flex items-center gap-2 shrink-0 h-16 px-5 rounded-2xl bg-brand-yellow text-black font-extrabold text-lg border-2 border-yellow-100 shadow-[0_6px_0_#b38100] active:translate-y-1.5 active:shadow-[0_1px_0_#b38100] transition-all cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[32px]" style="font-variation-settings: 'FILL' 1;">apps</span>
+<span class="tracking-tight">Všetko (12)</span>
+</button>
+<!-- Bagre -->
+<button class="snap-start flex items-center gap-2 shrink-0 h-16 px-5 rounded-2xl bg-[#1c222b] text-white font-extrabold text-lg border-2 border-[#364254] shadow-[0_6px_0_#0d0f13] active:translate-y-1.5 active:shadow-[0_1px_0_#0d0f13] transition-all cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[32px] text-brand-yellow" style="font-variation-settings: 'FILL' 1;">front_loader</span>
+<span class="tracking-tight">Bagre (4)</span>
+</button>
+<!-- Žeriavy -->
+<button class="snap-start flex items-center gap-2 shrink-0 h-16 px-5 rounded-2xl bg-[#1c222b] text-white font-extrabold text-lg border-2 border-[#364254] shadow-[0_6px_0_#0d0f13] active:translate-y-1.5 active:shadow-[0_1px_0_#0d0f13] transition-all cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[32px] text-brand-orange" style="font-variation-settings: 'FILL' 1;">precision_manufacturing</span>
+<span class="tracking-tight">Žeriavy (3)</span>
+</button>
+<!-- Miešačky -->
+<button class="snap-start flex items-center gap-2 shrink-0 h-16 px-5 rounded-2xl bg-[#1c222b] text-white font-extrabold text-lg border-2 border-[#364254] shadow-[0_6px_0_#0d0f13] active:translate-y-1.5 active:shadow-[0_1px_0_#0d0f13] transition-all cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[32px] text-yellow-400" style="font-variation-settings: 'FILL' 1;">local_shipping</span>
+<span class="tracking-tight">Miešačky (2)</span>
+</button>
+</div>
+<!-- DOMINANTNÁ HRDINSKÁ KARTA STROJA S KOVOVÝM DIZAJNOM A VÝSTRAŽNÝMI PRUHAMI -->
+<div class="relative w-full rounded-3xl bg-[#1c222b] border-4 border-[#2b3543] p-4 sm:p-5 shadow-[0_12px_28px_rgba(0,0,0,0.6)] flex flex-col gap-4 overflow-hidden">
+<!-- Výstražná dekoratívna páska v hornej časti karty -->
+<div class="w-full h-3 rounded-full hazard-stripe border border-black/50 shadow-inner"></div>
+<!-- Fotografia stroja (využitie DATA:IMAGE:IMAGE_9) -->
+<div class="relative w-full h-72 sm:h-80 rounded-2xl overflow-hidden bg-black border-4 border-[#2f3a4a] shadow-inner group">
+<img alt="Veľký žltý bager - Pásový CAT" class="w-full h-full object-cover select-none pointer-events-none transform transition-transform duration-700 hover:scale-105" src="https://lh3.googleusercontent.com/aida/ALJJyrBaD1xLKyokH7CJEALZ-KgqVFGQ-NM3q3CUXdMZXXq_RNHkPd4CPoYHXlp_QnVyhu8s0MBVg2MwHdkBZ-oigHzsIvqpIP7kFakFEmZ7CleLG_SDyQ4nSuBGXQwAOnpM3OqMqAVbg-1y617f_GCaUSRH75UdS2N99NJFEJHK44oEYHOCEXKYQ1qIuM81NNm4jr5qxy2QNtZzZcQNDg2tpii6BzhD5Qz-YHZ7cGCFyA"/>
+<!-- Visačka lokality: Pri stanici, Poprad -->
+<div class="absolute top-3 left-3 flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#14171C]/90 backdrop-blur-md border-2 border-brand-orange shadow-lg text-white">
+<span class="material-symbols-outlined text-brand-orange text-[24px]" style="font-variation-settings: 'FILL' 1;">location_on</span>
+<span class="font-extrabold text-sm sm:text-base tracking-wide">Pri stanici, Poprad</span>
+</div>
+<!-- Odznak: Objavené! -->
+<div class="absolute top-3 right-3 flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-brand-yellow border-2 border-yellow-200 shadow-xl text-black font-black text-sm uppercase tracking-wider">
+<span class="material-symbols-outlined text-black text-[22px]" style="font-variation-settings: 'FILL' 1;">verified</span>
+<span>Objavené!</span>
+</div>
+<!-- Zvuková vizualizácia BRRRRM pri stlačení -->
+<div class="hidden absolute inset-0 bg-black/60 backdrop-blur-sm items-center justify-center flex-col gap-2 z-20" id="sound-indicator">
+<div class="w-24 h-24 rounded-full bg-brand-yellow flex items-center justify-center animate-bounce shadow-2xl border-4 border-white">
+<span class="material-symbols-outlined text-black text-[54px]" style="font-variation-settings: 'FILL' 1;">volume_up</span>
+</div>
+<span class="text-3xl sm:text-4xl font-black text-brand-yellow tracking-widest drop-shadow-[0_4px_8px_rgba(0,0,0,0.8)] animate-pulse">
+              VRRR-VRRR-BUM!
+            </span>
+</div>
+</div>
+<!-- Názov stroja s maximálnym kontrastom -->
+<div class="flex items-center justify-between gap-3 bg-[#14171C] p-3.5 rounded-2xl border-2 border-[#2b3543]">
+<div class="flex flex-col min-w-0">
+<h2 class="text-2xl sm:text-3xl font-black text-brand-yellow leading-tight tracking-tight truncate">
+              Veľký žltý bager
+            </h2>
+<p class="text-base sm:text-lg font-bold text-gray-300 truncate">
+              Pásový bager CAT
+            </p>
+</div>
+<div class="shrink-0 w-12 h-12 rounded-2xl bg-brand-yellow/15 border-2 border-brand-yellow flex items-center justify-center text-brand-yellow">
+<span class="material-symbols-outlined text-[30px]" style="font-variation-settings: 'FILL' 1;">construction</span>
+</div>
+</div>
+<!-- GIGANTICKÉ ZVUKOVÉ TLAČIDLO PRE BATOĽA ("POČÚVAJ VRRR!") -->
+<button class="relative w-full h-24 rounded-3xl bg-brand-yellow text-black font-black text-2xl sm:text-3xl flex items-center justify-center gap-3.5 border-4 border-yellow-200 shadow-[0_10px_0_#9e7200] active:translate-y-2.5 active:shadow-[0_2px_0_#9e7200] transition-all cursor-pointer select-none" id="sound-btn" type="button">
+<span class="material-symbols-outlined text-[48px] animate-pulse" style="font-variation-settings: 'FILL' 1;">campaign</span>
+<span class="tracking-wide">POČÚVAJ VRRR!</span>
+</button>
+<!-- Prepínanie a stav v garáži (pre malých objaviteľov) -->
+<div class="flex items-center justify-between px-2 pt-1">
+<div class="flex items-center gap-2">
+<span class="text-xs font-black uppercase text-brand-yellow tracking-wider">Stroj 1 z 12</span>
+<div class="flex gap-1.5">
+<span class="w-6 h-3 rounded-full bg-brand-yellow"></span>
+<span class="w-3 h-3 rounded-full bg-[#364254]"></span>
+<span class="w-3 h-3 rounded-full bg-[#364254]"></span>
+<span class="w-3 h-3 rounded-full bg-[#364254]"></span>
+</div>
+</div>
+<button class="flex items-center gap-1 text-sm font-extrabold text-white bg-[#262f3c] px-3 py-1.5 rounded-xl border border-gray-600 active:scale-95" type="button">
+<span>Ďalší</span>
+<span class="material-symbols-outlined text-[20px]">arrow_forward</span>
+</button>
+</div>
+</div>
+<!-- VEĽKÉ TLAČIDLO: NOVÝ STROJ / ODFOTIŤ V ŽIARIVEJ ORANŽOVEJ (#FF5500) -->
+<div class="pt-1">
+<button class="w-full h-22 py-4 rounded-3xl bg-brand-orange text-white font-black text-xl sm:text-2xl flex items-center justify-center gap-3.5 border-4 border-orange-300 shadow-[0_8px_0_#a83200] active:translate-y-2 active:shadow-[0_2px_0_#a83200] transition-all cursor-pointer" id="camera-btn" type="button">
+<div class="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center">
+<span class="material-symbols-outlined text-white text-[34px]" style="font-variation-settings: 'FILL' 1;">photo_camera</span>
+</div>
+<span class="tracking-wide uppercase">Nový stroj / Odfotiť</span>
+</button>
+</div>
+</div>
+</main>
+<!-- Masívny spodný navigačný panel pre detskú ergonómiu -->
+<nav class="fixed bottom-0 w-full z-50 pb-safe bg-[#14171C] border-t-4 border-[#2b3543] shadow-[0_-8px_25px_rgba(0,0,0,0.7)]">
+<!-- Spodná hazard dekoračná línia -->
+<div class="h-1.5 w-full hazard-stripe-sm"></div>
+<div class="flex justify-around items-center h-22 px-2 py-1">
+<!-- Garáž (Aktívna) -->
+<a class="flex flex-col items-center justify-center w-20 h-18 rounded-2xl bg-brand-yellow text-black shadow-[0_5px_0_#b38100] active:translate-y-1 transition-all" href="#">
+<span class="material-symbols-outlined text-[34px]" style="font-variation-settings: 'FILL' 1;">minor_crash</span>
+<span class="text-xs font-black tracking-tight mt-0.5">Garáž</span>
+</a>
+<!-- Stavba -->
+<a class="flex flex-col items-center justify-center w-20 h-18 rounded-2xl text-gray-300 hover:text-white active:translate-y-1 transition-all" href="#">
+<span class="material-symbols-outlined text-[32px]">construction</span>
+<span class="text-xs font-bold mt-0.5">Stavba</span>
+</a>
+<!-- Umývačka -->
+<a class="flex flex-col items-center justify-center w-20 h-18 rounded-2xl text-gray-300 hover:text-white active:translate-y-1 transition-all" href="#">
+<span class="material-symbols-outlined text-[32px]">water_drop</span>
+<span class="text-xs font-bold mt-0.5">Umývačka</span>
+</a>
+<!-- Trofeje -->
+<a class="flex flex-col items-center justify-center w-20 h-18 rounded-2xl text-gray-300 hover:text-white active:translate-y-1 transition-all" href="#">
+<span class="material-symbols-outlined text-[32px]">emoji_events</span>
+<span class="text-xs font-bold mt-0.5">Trofeje</span>
+</a>
+</div>
+</nav>
+<!-- Zvukový skript pre realistické dunenie a zvuky stavby -->
+<script>
+    (function() {
+      const soundBtn = document.getElementById('sound-btn');
+      const indicator = document.getElementById('sound-indicator');
+      const cameraBtn = document.getElementById('camera-btn');
+
+      // Syntéza robustného zvuku motora bágra
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      let ctx = null;
+
+      function playExcavatorSound() {
+        try {
+          if (!ctx) ctx = new AudioContext();
+          if (ctx.state === 'suspended') ctx.resume();
+
+          const now = ctx.currentTime;
+          
+          // Nízkofrekvenčný basový oscilátor (dizel bágra)
+          const osc1 = ctx.createOscillator();
+          const gain1 = ctx.createGain();
+          osc1.type = 'sawtooth';
+          osc1.frequency.setValueAtTime(45, now);
+          osc1.frequency.linearRampToValueAtTime(80, now + 0.3);
+          osc1.frequency.linearRampToValueAtTime(110, now + 0.6);
+          osc1.frequency.exponentialRampToValueAtTime(40, now + 1.4);
+
+          gain1.gain.setValueAtTime(0.4, now);
+          gain1.gain.exponentialRampToValueAtTime(0.01, now + 1.4);
+
+          osc1.connect(gain1);
+          gain1.connect(ctx.destination);
+
+          // Klaksón / trubka
+          const osc2 = ctx.createOscillator();
+          const gain2 = ctx.createGain();
+          osc2.type = 'square';
+          osc2.frequency.setValueAtTime(160, now + 0.1);
+          osc2.frequency.setValueAtTime(190, now + 0.3);
+
+          gain2.gain.setValueAtTime(0.001, now);
+          gain2.gain.setValueAtTime(0.2, now + 0.1);
+          gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+
+          osc2.connect(gain2);
+          gain2.connect(ctx.destination);
+
+          osc1.start(now);
+          osc2.start(now);
+          osc1.stop(now + 1.45);
+          osc2.stop(now + 0.95);
+        } catch (e) {
+          console.log(e);
+        }
+      }
+
+      if (soundBtn) {
+        soundBtn.addEventListener('click', () => {
+          playExcavatorSound();
+          if (navigator.vibrate) {
+            navigator.vibrate([100, 50, 150]);
+          }
+          if (indicator) {
+            indicator.classList.remove('hidden');
+            indicator.classList.add('flex');
+            setTimeout(() => {
+              indicator.classList.add('hidden');
+              indicator.classList.remove('flex');
+            }, 1500);
+          }
+        });
+      }
+
+      if (cameraBtn) {
+        cameraBtn.addEventListener('click', () => {
+          if (navigator.vibrate) {
+            navigator.vibrate([60, 40, 60]);
+          }
+        });
+      }
+    })();
+  </script>
+</body></html>

@@ -1,0 +1,40 @@
+import { initializeApp } from "firebase/app";
+import {
+  getAuth,
+  initializeAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  browserPopupRedirectResolver,
+} from "firebase/auth";
+import { getFirestore } from "firebase/firestore";
+import { firebaseConfig } from "./firebase-config.js";
+
+const app = initializeApp(firebaseConfig);
+export { firebaseConfig };
+
+let authInstance;
+try {
+  authInstance = initializeAuth(app, {
+    persistence: [
+      indexedDBLocalPersistence,
+      browserLocalPersistence,
+      browserSessionPersistence,
+    ],
+    popupRedirectResolver: browserPopupRedirectResolver,
+  });
+} catch {
+  // Fallback if auth was already initialized (e.g. Vite HMR)
+  authInstance = getAuth(app);
+}
+
+try {
+  authInstance.useDeviceLanguage();
+} catch {
+  // Ignore if unsupported in test environment
+}
+
+export const auth = authInstance;
+export const googleProvider = new GoogleAuthProvider();
+export const db = getFirestore(app);
