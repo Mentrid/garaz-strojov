@@ -147,8 +147,7 @@ function needsTaxonomyMigration(item) {
   return (
     item.group !== norm.group ||
     item.category !== norm.category ||
-    item.subcategoryIcon !== norm.subcategoryIcon ||
-    item.soundType !== norm.soundType
+    item.subcategoryIcon !== norm.subcategoryIcon
   );
 }
 

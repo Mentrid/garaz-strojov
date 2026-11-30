@@ -1,7 +1,7 @@
 {
   "name": "Garáž strojov",
   "short_name": "Garáž strojov",
-  "description": "Detská zbierka stavebných strojov, zvukov motorov a príbehov z prechádzok.",
+  "description": "Detská zbierka pracovných strojov a hračiek s AI rozpoznávaním a mapou nálezov.",
   "lang": "sk",
   "start_url": "/",
   "scope": "/",

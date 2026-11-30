@@ -41,13 +41,6 @@ import {
 } from './gemini.js';
 import { mountDetailMap, destroyDetailMap } from './map.js';
 import { checkImageQuality } from './image-quality.js';
-import {
-  playMachineSound,
-  speakMachineStory,
-  speakSlovakHint,
-  stopSpeaking,
-  isSpeaking,
-} from './audio-tts.js';
 
 const MAX_NICKNAME_LENGTH = 14;
 const NICKNAME_STORAGE_PREFIX = 'garaz_user_nickname_';
@@ -66,13 +59,11 @@ const COLOR_PRESETS = [
 
 const state = {
   theme: localStorage.getItem('garaz_theme') || 'dark',
-  screen: 'home', // 'home' (4 kategórie) | 'group' (podkategórie) | 'subcategory' (zoznam strojov) | 'detail' | 'analysis'
+  screen: 'home', // 'home' (kategórie) | 'group' (podkategórie) | 'subcategory' (zoznam strojov) | 'toys' | 'detail' | 'analysis'
   machines: [],
-  activeGroup: '', // 'stavba' | 'nakladiaky' | 'pole-les' | 'mesto-zima'
+  activeGroup: '', // 'stavba' | 'nakladiaky' | 'pole-les' | 'mesto-zima' | 'hracky'
   activeSubcategory: '', // presný názov jednej z 20 podkategórií
   activeMachineId: null,
-  speakingMachineId: null,
-  hornActiveId: null,
   mapModalMachine: null,
   lightboxMachine: null,
   cameraModalOpen: false,
@@ -720,8 +711,6 @@ function renderMachineDetailScreen() {
   const originalMachineName = String(m.originalMachineName || '').trim();
   const toyManufacturer = String(m.toyManufacturer || '').trim();
   const toyDimensions = String(m.toyDimensions || '').trim();
-  const readingNow = state.speakingMachineId === m.id;
-  const hornAnimating = state.hornActiveId === m.id;
 
   let detailPropsHtml = '';
   if (isToy) {
@@ -873,29 +862,6 @@ function renderMachineDetailScreen() {
           </div>
         </div>
 
-        <!-- Herné ovládacie tlačidlá pre dieťa: Zvuk stroja (ui-horn-sound) + Čítanie rozprávky (ui-tts-read) -->
-        <div class="detail-game-actions">
-          <button
-            id="btn-play-machine-sound"
-            class="game-action-3d is-horn ${hornAnimating ? 'is-playing' : ''}"
-            type="button"
-            data-sound-machine="${escapeHtml(m.id)}"
-          >
-            <span class="game-action-icon">${ICONS['ui-horn-sound']}</span>
-            <span>Zatrúbiť</span>
-          </button>
-
-          <button
-            id="btn-read-machine-story"
-            class="game-action-3d is-tts ${readingNow ? 'is-reading' : ''}"
-            type="button"
-            data-tts-machine="${escapeHtml(m.id)}"
-          >
-            <span class="game-action-icon">${ICONS['ui-tts-read']}</span>
-            <span>${readingNow ? 'Zastaviť' : 'Prečítať'}</span>
-          </button>
-        </div>
-
         ${detailPropsHtml}
 
         ${
@@ -952,12 +918,7 @@ function renderKidConfirmScreen(d) {
           </span>
         </div>
 
-        <div class="kid-title-with-tts">
-          <h2 class="kid-review-title">Je toto ${escapeHtml(machineName)}?</h2>
-          <button id="btn-kid-replay-tts" class="tts-mini-btn" type="button" aria-label="Prečítať otázku nahlas" title="Prečítať nahlas">
-            ${ICONS['ui-tts-read']}
-          </button>
-        </div>
+        <h2 class="kid-review-title">Je toto ${escapeHtml(machineName)}?</h2>
 
         ${
           d.retryHint
@@ -1018,12 +979,7 @@ function renderKidRetryScreen(d) {
           <div class="kid-retry-badge" aria-hidden="true">${badgeIconHtml}</div>
         </div>
 
-        <div class="kid-title-with-tts">
-          <h2 class="kid-review-title">${escapeHtml(title)}</h2>
-          <button id="btn-kid-replay-tts" class="tts-mini-btn" type="button" aria-label="Prečítať nápovedu nahlas" title="Prečítať nahlas">
-            ${ICONS['ui-tts-read']}
-          </button>
-        </div>
+        <h2 class="kid-review-title">${escapeHtml(title)}</h2>
         <p class="kid-review-hint" id="kid-retry-hint-text">${escapeHtml(hintText)}</p>
 
         <div class="kid-review-actions">
@@ -2086,8 +2042,6 @@ function renderNicknameModal() {
 function bindEvents() {
   document.getElementById('btn-hardhat-home')?.addEventListener('click', () => {
     triggerHaptic(15);
-    stopSpeaking();
-    state.speakingMachineId = null;
     state.activeGroup = '';
     state.activeSubcategory = '';
     state.activeMachineId = null;
@@ -2188,8 +2142,6 @@ function bindEvents() {
   document.querySelectorAll('[data-open-machine]').forEach((tile) => {
     tile.addEventListener('click', () => {
       triggerHaptic(20);
-      stopSpeaking();
-      state.speakingMachineId = null;
       const id = tile.getAttribute('data-open-machine');
       if (!id) return;
       const m = state.machines.find((item) => item.id === id);
@@ -2212,8 +2164,6 @@ function bindEvents() {
   // Späť z detailu stroja -> Hračky (ak ide o hračku) alebo zoznam strojov danej podkategórie
   document.getElementById('btn-back-to-category')?.addEventListener('click', () => {
     triggerHaptic(15);
-    stopSpeaking();
-    state.speakingMachineId = null;
     const m = state.machines.find((item) => item.id === state.activeMachineId);
     if (m && isToyRecord(m)) {
       state.activeGroup = TOYS_GROUP.id;
@@ -2229,65 +2179,6 @@ function bindEvents() {
     }
     state.screen = state.activeSubcategory ? 'subcategory' : state.activeGroup ? 'group' : 'home';
     render();
-  });
-
-  // Herné tlačidlo: Zatrúbiť / zvuk stroja (ui-horn-sound)
-  document.getElementById('btn-play-machine-sound')?.addEventListener('click', () => {
-    const m = state.machines.find((item) => item.id === state.activeMachineId);
-    if (!m) return;
-    triggerHaptic(28);
-    state.speakingMachineId = null;
-    playMachineSound(m);
-    state.hornActiveId = m.id;
-    render();
-    setTimeout(() => {
-      if (state.hornActiveId === m.id) {
-        state.hornActiveId = null;
-        const btn = document.getElementById('btn-play-machine-sound');
-        btn?.classList.remove('is-playing');
-      }
-    }, 820);
-  });
-
-  // Herné tlačidlo: Čítanie rozprávky / popisu stroja (ui-tts-read)
-  document.getElementById('btn-read-machine-story')?.addEventListener('click', () => {
-    const m = state.machines.find((item) => item.id === state.activeMachineId);
-    if (!m) return;
-    triggerHaptic(18);
-    if (state.speakingMachineId === m.id && isSpeaking()) {
-      stopSpeaking();
-      state.speakingMachineId = null;
-      render();
-      return;
-    }
-    state.speakingMachineId = m.id;
-    render();
-    const ok = speakMachineStory(m, {
-      onEnd: () => {
-        if (state.speakingMachineId === m.id) {
-          state.speakingMachineId = null;
-          render();
-        }
-      },
-    });
-    if (!ok) {
-      state.speakingMachineId = null;
-      showToast('Hlasové čítanie nie je v tomto prehliadači dostupné');
-      render();
-    }
-  });
-
-  // Detské prehratie otázky / pokynu na kartách potvrdenia a opakovania
-  document.getElementById('btn-kid-replay-tts')?.addEventListener('click', () => {
-    triggerHaptic(15);
-    const d = state.draft;
-    if (!d) return;
-    if (d.reviewMode === 'confirm') {
-      speakSlovakHint(`Je toto ${d.exactName || 'pracovný stroj'}?`);
-    } else {
-      const textEl = document.getElementById('kid-retry-hint-text');
-      speakSlovakHint(textEl?.textContent || d.retryHint || 'Skúsime to odfotiť ešte raz!');
-    }
   });
 
   // Open Interactive Map Modal on Position click
@@ -2332,8 +2223,6 @@ function bindEvents() {
       const id = btn.getAttribute('data-edit-machine');
       const m = state.machines.find((item) => item.id === id);
       if (!m) return;
-      stopSpeaking();
-      state.speakingMachineId = null;
       const isToy = isToyRecord(m);
       const resolved = normalizeTaxonomyPair(m.group, m.category, m.exactName);
       state.activeMachineId = m.id;
@@ -2379,8 +2268,6 @@ function bindEvents() {
       if (!m) return;
       const label = m.exactName || m.name;
       if (!window.confirm(`Naozaj chceš vymazať „${label}“ z garáže?`)) return;
-      stopSpeaking();
-      state.speakingMachineId = null;
       try {
         await deleteMachineFromDB(
           m.id,
@@ -2418,7 +2305,6 @@ function bindEvents() {
 
   // Screen 2 (Analysis / Editor) handlers
   document.getElementById('btn-analysis-back')?.addEventListener('click', () => {
-    stopSpeaking();
     const backScreen = state.draft?.isEditingExisting ? 'detail' : 'home';
     state.draft = null;
     state.screen = backScreen;
@@ -2594,7 +2480,6 @@ function bindEvents() {
   });
 
   document.getElementById('btn-retake-photo')?.addEventListener('click', () => {
-    stopSpeaking();
     state.draft = null;
     state.screen = 'home';
     openCameraExperience();
@@ -2607,7 +2492,6 @@ function bindEvents() {
 
   document.getElementById('btn-kid-retake')?.addEventListener('click', () => {
     triggerHaptic(22);
-    stopSpeaking();
     state.draft = null;
     state.screen = 'home';
     if (!state.hasDeviceCamera) {
@@ -2620,7 +2504,6 @@ function bindEvents() {
 
   document.getElementById('btn-kid-close')?.addEventListener('click', () => {
     triggerHaptic(15);
-    stopSpeaking();
     state.draft = null;
     state.screen = 'home';
     render();
@@ -2628,7 +2511,6 @@ function bindEvents() {
 
   document.getElementById('btn-cancel-draft')?.addEventListener('click', () => {
     triggerHaptic(15);
-    stopSpeaking();
     state.draft = null;
     state.screen = 'home';
     render();
@@ -2956,8 +2838,6 @@ function bindEvents() {
     ) {
       return;
     }
-    stopSpeaking();
-    state.speakingMachineId = null;
     try {
       state.machines = await clearAllMachinesFromDB(
         (auth.currentUser || state.currentUser)?.uid || null
@@ -3001,15 +2881,12 @@ async function persistDraftMachineAndOpenDetail(draft) {
     draft.status !== 'blurry' &&
     draft.isMachine !== false;
   if (!draft.isEditingExisting && !isValidMachineResult) {
-    stopSpeaking();
     state.draft = null;
     state.screen = 'home';
     render();
     return;
   }
   triggerHaptic(30);
-  stopSpeaking();
-  state.speakingMachineId = null;
 
   const isToy = isToyRecord(draft);
   const recordId = draft.existingId || `machine-${Date.now()}`;
@@ -3048,7 +2925,6 @@ async function persistDraftMachineAndOpenDetail(draft) {
     group: resolvedTaxonomy.group,
     category: resolvedTaxonomy.category,
     subcategoryIcon: resolvedTaxonomy.subcategoryIcon,
-    soundType: resolvedTaxonomy.soundType,
     categoryEmoji: isToy ? '🧸' : (draft.categoryEmoji || '').trim() || subMeta.emoji || '🚜',
     isToyOrModel: isToy,
     isExactReplica: isReplica,
@@ -3134,25 +3010,16 @@ async function applyIdentificationOutcome(draft, aiResult) {
   if (status === 'ok' && confidence >= 0.45) {
     draft.reviewMode = 'confirm';
     render();
-    const spokenPrompt = `Je toto ${draft.exactName || 'tento pracovný stroj'}?`;
-    speakSlovakHint(spokenPrompt);
     return;
   }
 
   draft.reviewMode = 'retry';
   draft.status = status === 'ok' ? 'blurry' : status;
   render();
-  const hintToSpeak =
-    (draft.retryHint || '').trim() ||
-    (draft.status === 'not_a_machine'
-      ? 'Hmm, tu nevidím žiadny pracovný stroj! Skúsme spolu nájsť bager, traktor, žeriav alebo nákladiak.'
-      : 'Jejda, táto fotka sa rozmazala! Podrž telefón chvíľku nehybne a cvakni stroj znova.');
-  speakSlovakHint(hintToSpeak);
 }
 
 async function retryDraftIdentification() {
   if (!state.draft || !state.draft.aiBase64) return;
-  stopSpeaking();
   state.draft.analyzing = true;
   state.draft.reviewMode = null;
   state.draft.errorMessage = '';
@@ -3202,8 +3069,6 @@ async function detectDeviceCameraAvailability() {
 }
 
 function openCameraExperience() {
-  stopSpeaking();
-  state.speakingMachineId = null;
   if (!state.hasDeviceCamera) {
     galleryFileInput?.click();
     return;
@@ -3213,9 +3078,6 @@ function openCameraExperience() {
 }
 
 async function handleCapturedFileOrBlob(fileOrBlob) {
-  stopSpeaking();
-  state.speakingMachineId = null;
-
   const [qualityCheck, compressed] = await Promise.all([
     checkImageQuality(fileOrBlob),
     compressImageFile(fileOrBlob),
@@ -3239,7 +3101,6 @@ async function handleCapturedFileOrBlob(fileOrBlob) {
     };
     state.screen = 'analysis';
     render();
-    speakSlovakHint(qualityCheck.retryHint);
     return;
   }
 

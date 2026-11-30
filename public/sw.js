@@ -1,4 +1,4 @@
-const CACHE_NAME = 'garaz-strojov-v7';
+const CACHE_NAME = 'garaz-strojov-v8';
 const PRECACHE_URLS = [
   '/',
   '/index.html',

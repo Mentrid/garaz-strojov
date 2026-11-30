@@ -477,7 +477,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
 
   const resolvedTaxonomy = isMachine
     ? normalizeTaxonomyPair(rawGroup, rawCategory, hintText)
-    : { group: '', category: '', subcategoryIcon: '', soundType: '' };
+    : { group: '', category: '', subcategoryIcon: '' };
   const subMeta = isMachine ? getSubcategoryMeta(resolvedTaxonomy.category) : null;
 
   const cleanEmoji = isToyOrModel
@@ -507,7 +507,6 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     group: isMachine ? resolvedTaxonomy.group : '',
     category: isMachine ? resolvedTaxonomy.category : '',
     subcategoryIcon: isMachine ? resolvedTaxonomy.subcategoryIcon : '',
-    soundType: isMachine ? resolvedTaxonomy.soundType : '',
     isToyOrModel,
     isExactReplica,
     originalMachineName,
@@ -549,7 +548,6 @@ function buildEmptyErrorResult(mode, errorMessage, extra = {}) {
     group: 'stavba',
     category: 'Špeciálne stroje',
     subcategoryIcon: 'sub-specialne-stroje',
-    soundType: 'special',
     isToyOrModel: false,
     isExactReplica: false,
     originalMachineName: '',

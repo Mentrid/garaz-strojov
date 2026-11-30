@@ -322,21 +322,6 @@ export const FIGMA_ICONS = {
   <path d="M46.3 27.6C47.957 27.6 49.3 26.257 49.3 24.6C49.3 22.943 47.957 21.6 46.3 21.6C44.643 21.6 43.3 22.943 43.3 24.6C43.3 26.257 44.643 27.6 46.3 27.6Z" fill="#FF5500" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`,
 
-  'ui-horn-sound': `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" data-icon="ui-horn-sound">
-  <path d="M16.5 31V25H26.5L39.5 14V40L26.5 30H22.5V37H16.5V31Z" fill="#FFB800" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M19.5 32C11.5 32 6.5 36 6.5 42C6.5 48 11.5 52 19.5 52C27.5 52 31.5 48 31.5 42C31.5 36 27.5 32 19.5 32Z" fill="#FF5500" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M36.5 14C36.5 12.667 37.5 12 39.5 12H41.5V42H39.5C37.5 42 36.5 41.333 36.5 40V14Z" fill="#FFB800" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M47.5 20C50.833 24.667 50.833 29.333 47.5 34M53.5 14C58.833 22.667 58.833 31.333 53.5 40" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M47.5 20C50.833 24.667 50.833 29.333 47.5 34M53.5 14C58.833 22.667 58.833 31.333 53.5 40" stroke="#00D8F1" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`,
-
-  'ui-tts-read': `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" data-icon="ui-tts-read">
-  <path d="M7 27C15.667 25 24 26.667 32 32C40 26.667 48.333 25 57 27V54C48.333 52 40 53 32 57C24 53 15.667 52 7 54V27Z" fill="#FF5500" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M32 33V56M14 37C18 37 21.667 38 25 40M39 40C42.333 38 46 37 50 37" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M25 7H49C53 7 55 9 55 13V22C55 26 53 28 49 28H37L28 34V28H25C21 28 19 26 19 22V13C19 9 21 7 25 7Z" fill="#00D8F1" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M27 17H46" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`,
-
   'ui-map-pin': `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" data-icon="ui-map-pin">
   <path d="M32 57C25 49 12 36 12 26C12 14 20 7 32 7C44 7 52 14 52 26C52 36 39 49 32 57Z" fill="#FF5500" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M32 36C37.523 36 42 31.523 42 26C42 20.477 37.523 16 32 16C26.477 16 22 20.477 22 26C22 31.523 26.477 36 32 36Z" fill="#00D8F1" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
@@ -405,8 +390,6 @@ export const ICONS = {
   hardhat: FIGMA_ICONS['ui-hardhat'],
   camera: FIGMA_ICONS['ui-camera'],
   photoLibrary: FIGMA_ICONS['ui-photo-library'],
-  hornSound: FIGMA_ICONS['ui-horn-sound'],
-  ttsRead: FIGMA_ICONS['ui-tts-read'],
   pin: FIGMA_ICONS['ui-map-pin'],
   retryBlurry: FIGMA_ICONS['ui-retry-blurry'],
   notMachine: FIGMA_ICONS['ui-not-machine'],
@@ -474,7 +457,6 @@ export function getCategoryVisual(categoryName) {
     groupLabel: sub.groupLabel,
     iconName: sub.icon,
     iconHtml,
-    soundType: sub.soundType,
     bg: sub.bg,
     ledge: sub.ledge,
     text: sub.text,

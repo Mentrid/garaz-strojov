@@ -16,49 +16,42 @@ export const CATEGORY_GROUPS = [
       {
         name: 'Bagre',
         icon: 'sub-bagre',
-        soundType: 'excavator',
         rankTitle: 'Bagrista',
         emoji: '🚜',
       },
       {
         name: 'Nakladače',
         icon: 'sub-nakladace',
-        soundType: 'loader',
         rankTitle: 'Strojník nakladača',
         emoji: '🚜',
       },
       {
         name: 'Buldozéry',
         icon: 'sub-buldozery',
-        soundType: 'bulldozer',
         rankTitle: 'Buldozerista',
         emoji: '🚧',
       },
       {
         name: 'Žeriavy a plošiny',
         icon: 'sub-zeriavy-plosiny',
-        soundType: 'crane',
         rankTitle: 'Žeriavnik',
         emoji: '🏗️',
       },
       {
         name: 'Miešačky a betón',
         icon: 'sub-miesacky-beton',
-        soundType: 'mixer',
         rankTitle: 'Betonár',
         emoji: '🚛',
       },
       {
         name: 'Valce a cestári',
         icon: 'sub-valce-cestari',
-        soundType: 'roller',
         rankTitle: 'Cestár',
         emoji: '🚧',
       },
       {
         name: 'Špeciálne stroje',
         icon: 'sub-specialne-stroje',
-        soundType: 'special',
         rankTitle: 'Majster špeciálov',
         emoji: '⚙️',
       },
@@ -75,35 +68,30 @@ export const CATEGORY_GROUPS = [
       {
         name: 'Sklápače',
         icon: 'sub-sklapace',
-        soundType: 'dump-truck',
         rankTitle: 'Vodič sklápača',
         emoji: '🚛',
       },
       {
         name: 'Kamióny a valníky',
         icon: 'sub-kamiony-valniky',
-        soundType: 'highway-truck',
         rankTitle: 'Kamionista',
         emoji: '🚚',
       },
       {
         name: 'Cisterny',
         icon: 'sub-cisterny',
-        soundType: 'tanker',
         rankTitle: 'Cisternár',
         emoji: '🚛',
       },
       {
         name: 'Odťahovky a prepravníky',
         icon: 'sub-odtahovky',
-        soundType: 'tow-truck',
         rankTitle: 'Odťahovkár',
         emoji: '🛻',
       },
       {
         name: 'Vysokozdvižné vozíky',
         icon: 'sub-voziky',
-        soundType: 'forklift',
         rankTitle: 'Skladník',
         emoji: '🏗️',
       },
@@ -120,28 +108,24 @@ export const CATEGORY_GROUPS = [
       {
         name: 'Traktory',
         icon: 'sub-traktory',
-        soundType: 'tractor',
         rankTitle: 'Traktorista',
         emoji: '🚜',
       },
       {
         name: 'Kombajny a zberače',
         icon: 'sub-kombajny',
-        soundType: 'combine',
         rankTitle: 'Kombajnista',
         emoji: '🌾',
       },
       {
         name: 'Lesné stroje',
         icon: 'sub-lesne-stroje',
-        soundType: 'forestry',
         rankTitle: 'Lesník',
         emoji: '🌲',
       },
       {
         name: 'Kosačky a záhrada',
         icon: 'sub-kosacky',
-        soundType: 'mower',
         rankTitle: 'Záhradník',
         emoji: '🌿',
       },
@@ -158,28 +142,24 @@ export const CATEGORY_GROUPS = [
       {
         name: 'Smetiari',
         icon: 'sub-smetiari',
-        soundType: 'garbage-truck',
         rankTitle: 'Smetiar',
         emoji: '♻️',
       },
       {
         name: 'Zametacie a čistiace autá',
         icon: 'sub-zametacie',
-        soundType: 'sweeper',
         rankTitle: 'Mestský čistič',
         emoji: '🧹',
       },
       {
         name: 'Snežné pluhy a sypače',
         icon: 'sub-snezne-pluhy',
-        soundType: 'snowplow',
         rankTitle: 'Zimný cestár',
         emoji: '❄️',
       },
       {
         name: 'Ratraky a horské stroje',
         icon: 'sub-ratraky',
-        soundType: 'snowcat',
         rankTitle: 'Ratrakár',
         emoji: '🏔️',
       },
@@ -383,7 +363,6 @@ export function normalizeTaxonomyPair(rawGroup, rawCategory, hintText = '') {
       category: sub.name,
       subcategoryIcon: sub.icon,
       groupIcon: sub.groupIcon,
-      soundType: sub.soundType,
     };
   }
 
@@ -405,7 +384,6 @@ export function normalizeTaxonomyPair(rawGroup, rawCategory, hintText = '') {
         category: sub.name,
         subcategoryIcon: sub.icon,
         groupIcon: sub.groupIcon,
-        soundType: sub.soundType,
       };
     }
   }
@@ -422,7 +400,6 @@ export function normalizeTaxonomyPair(rawGroup, rawCategory, hintText = '') {
             category: sub.name,
             subcategoryIcon: sub.icon,
             groupIcon: sub.groupIcon,
-            soundType: sub.soundType,
           };
         }
       }
@@ -437,7 +414,6 @@ export function normalizeTaxonomyPair(rawGroup, rawCategory, hintText = '') {
       category: sub.name,
       subcategoryIcon: sub.icon,
       groupIcon: sub.groupIcon,
-      soundType: sub.soundType,
     };
   }
 
@@ -457,7 +433,6 @@ export function normalizeTaxonomyPair(rawGroup, rawCategory, hintText = '') {
       category: enriched.name,
       subcategoryIcon: enriched.icon,
       groupIcon: enriched.groupIcon,
-      soundType: enriched.soundType,
     };
   }
 
@@ -468,7 +443,6 @@ export function normalizeTaxonomyPair(rawGroup, rawCategory, hintText = '') {
     category: special.name,
     subcategoryIcon: special.icon,
     groupIcon: special.groupIcon,
-    soundType: special.soundType,
   };
 }
 
@@ -506,7 +480,6 @@ export function normalizeMachineRecord(record) {
     group: resolved.group,
     category: resolved.category,
     subcategoryIcon: resolved.subcategoryIcon,
-    soundType: resolved.soundType,
     isToyOrModel: inferredToy,
     categoryEmoji: inferredToy ? '🧸' : record.categoryEmoji || subMeta.emoji || '🚜',
   };
