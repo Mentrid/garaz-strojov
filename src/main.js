@@ -65,10 +65,10 @@ const COLOR_PRESETS = [
 
 const state = {
   theme: localStorage.getItem('garaz_theme') || 'dark',
-  screen: 'home', // 'home' | 'detail' | 'analysis'
+  screen: 'home', // 'home' (4 kategórie) | 'group' (podkategórie) | 'subcategory' (zoznam strojov) | 'detail' | 'analysis'
   machines: [],
-  activeGroup: 'all', // 'all' | 'stavba' | 'nakladiaky' | 'pole-les' | 'mesto-zima'
-  activeSubcategory: '', // '' (celá skupina) alebo presný názov jednej z 20 podkategórií
+  activeGroup: '', // 'stavba' | 'nakladiaky' | 'pole-les' | 'mesto-zima'
+  activeSubcategory: '', // presný názov jednej z 20 podkategórií
   activeMachineId: null,
   speakingMachineId: null,
   hornActiveId: null,
@@ -265,19 +265,9 @@ function computeTaxonomyCounts(machines = []) {
   };
 }
 
-function getFilteredMachines() {
-  if (state.activeGroup === 'all') {
-    return state.machines;
-  }
-  return state.machines.filter((m) => {
-    const subMeta = getSubcategoryMeta(m.category);
-    const groupId = m.group || subMeta.groupId;
-    if (groupId !== state.activeGroup) return false;
-    if (state.activeSubcategory && subMeta.name !== state.activeSubcategory) {
-      return false;
-    }
-    return true;
-  });
+function getMachinesInSubcategory(subcategoryName) {
+  if (!subcategoryName) return [];
+  return state.machines.filter((m) => getSubcategoryMeta(m.category).name === subcategoryName);
 }
 
 function buildSwatchStyle(m) {
@@ -325,7 +315,7 @@ function renderHeader() {
   return `
     <header class="garage-header">
       <div class="brand-group">
-        <button id="btn-hardhat-home" class="hardhat-btn" type="button" title="Domov – všetky stroje">
+        <button id="btn-hardhat-home" class="hardhat-btn" type="button" title="Domov – hlavné kategórie">
           ${ICONS['ui-hardhat']}
         </button>
         ${brandTitlesHtml}
@@ -357,23 +347,24 @@ function renderHeader() {
 }
 
 function render() {
-  const prevGroupScroll = document.getElementById('group-filter-row')?.scrollLeft || 0;
-  const prevSubScroll = document.getElementById('sub-filter-row')?.scrollLeft || 0;
-
   if (!state.mapModalMachine) {
     destroyDetailMap();
   }
 
   let bodyHtml = '';
   if (state.screen === 'home') {
-    bodyHtml = renderHomeGarageScreen();
+    bodyHtml = renderHomeGroupsScreen();
+  } else if (state.screen === 'group') {
+    bodyHtml = renderGroupSubcategoriesScreen();
+  } else if (state.screen === 'subcategory') {
+    bodyHtml = renderSubcategoryMachinesScreen();
   } else if (state.screen === 'detail') {
     bodyHtml = renderMachineDetailScreen();
   } else if (state.screen === 'analysis') {
     bodyHtml = renderAnalysisScreen();
   } else {
     state.screen = 'home';
-    bodyHtml = renderHomeGarageScreen();
+    bodyHtml = renderHomeGroupsScreen();
   }
 
   const modalsHtml = `
@@ -385,16 +376,6 @@ function render() {
   `;
 
   appEl.innerHTML = renderHeader() + bodyHtml + modalsHtml;
-
-  const nextGroupRow = document.getElementById('group-filter-row');
-  if (nextGroupRow && prevGroupScroll > 0) {
-    nextGroupRow.scrollLeft = prevGroupScroll;
-  }
-  const nextSubRow = document.getElementById('sub-filter-row');
-  if (nextSubRow && prevSubScroll > 0) {
-    nextSubRow.scrollLeft = prevSubScroll;
-  }
-
   bindEvents();
 
   if (state.mapModalMachine) {
@@ -406,167 +387,144 @@ function render() {
 }
 
 /* =========================================================
-   HLAVNÁ OBRAZOVKA GARÁŽE: 2-ÚROVŇOVÉ FILTROVANIE + KARTY STROJOV
+   1. HLAVNÁ OBRAZOVKA: IBA IKONY 4 HLAVNÝCH KATEGÓRIÍ
    ========================================================= */
-function renderTwoLevelFilterBar(counts) {
-  const isAllActive = state.activeGroup === 'all';
-  const groupButtonsHtml = [
-    `
-      <button
-        type="button"
-        class="group-filter-btn ${isAllActive ? 'is-active' : ''}"
-        data-filter-group="all"
-        aria-pressed="${isAllActive ? 'true' : 'false'}"
-        style="${
-          isAllActive
-            ? '--active-bg:#FFB800;--active-ledge:#9E7200;--active-text:#1F1600;'
-            : ''
-        }"
-      >
-        <span class="group-filter-icon">${ICONS['ui-all']}</span>
-        <span class="group-filter-label">Všetky</span>
-        ${counts.total > 0 ? `<span class="filter-count-pill">${counts.total}</span>` : ''}
-      </button>
-    `,
-    ...CATEGORY_GROUPS.map((g) => {
-      const isSelected = state.activeGroup === g.id;
-      const groupCount = counts.byGroup.get(g.id) || 0;
-      return `
-        <button
-          type="button"
-          class="group-filter-btn ${isSelected ? 'is-active' : ''}"
-          data-filter-group="${escapeHtml(g.id)}"
-          aria-pressed="${isSelected ? 'true' : 'false'}"
-          style="${
-            isSelected
-              ? `--active-bg:${g.bg};--active-ledge:${g.ledge};--active-text:${g.text};`
-              : ''
-          }"
-        >
-          <span class="group-filter-icon">${ICONS[g.icon]}</span>
-          <span class="group-filter-label">${escapeHtml(g.label)}</span>
-          ${groupCount > 0 ? `<span class="filter-count-pill">${groupCount}</span>` : ''}
-        </button>
-      `;
-    }),
-  ].join('');
+function renderHomeGroupsScreen() {
+  const counts = computeTaxonomyCounts(state.machines);
 
-  const selectedGroup = getGroupById(state.activeGroup);
-  let subButtonsHtml = '';
-  if (selectedGroup) {
-    const groupCount = counts.byGroup.get(selectedGroup.id) || 0;
-    const isWholeGroup = !state.activeSubcategory;
-
-    const wholeGroupBtn = `
+  const tilesHtml = CATEGORY_GROUPS.map((g) => {
+    const groupCount = counts.byGroup.get(g.id) || 0;
+    return `
       <button
+        id="group-tile-${escapeHtml(g.id)}"
+        class="cat-window-tile"
+        data-open-group="${escapeHtml(g.id)}"
         type="button"
-        class="sub-filter-btn ${isWholeGroup ? 'is-active' : ''}"
-        data-filter-sub=""
-        aria-pressed="${isWholeGroup ? 'true' : 'false'}"
-        style="${
-          isWholeGroup
-            ? `--sub-bg:${selectedGroup.bg};--sub-ledge:${selectedGroup.ledge};--sub-text:${selectedGroup.text};`
-            : ''
-        }"
+        aria-label="Otvoriť kategóriu ${escapeHtml(g.label)} (${groupCount})"
+        style="background-color:${g.bg};color:${g.text};box-shadow:0 7px 0 ${g.ledge}, 0 12px 24px rgba(0,0,0,0.22);"
       >
-        <span class="sub-filter-icon">${ICONS[selectedGroup.icon]}</span>
-        <span class="sub-filter-label">Celá skupina</span>
-        ${groupCount > 0 ? `<span class="sub-count-pill">${groupCount}</span>` : ''}
+        ${groupCount > 0 ? `<span class="cat-window-count">${groupCount}</span>` : ''}
+        <span class="cat-window-icon">${ICONS[g.icon]}</span>
+        <span class="cat-window-label">${escapeHtml(g.label)}</span>
       </button>
     `;
-
-    const subPills = selectedGroup.subcategories
-      .map((sub) => {
-        const isSubActive = state.activeSubcategory === sub.name;
-        const subCount = counts.bySubcategory.get(sub.name) || 0;
-        return `
-          <button
-            type="button"
-            class="sub-filter-btn ${isSubActive ? 'is-active' : ''}"
-            data-filter-sub="${escapeHtml(sub.name)}"
-            aria-pressed="${isSubActive ? 'true' : 'false'}"
-            style="${
-              isSubActive
-                ? `--sub-bg:${selectedGroup.bg};--sub-ledge:${selectedGroup.ledge};--sub-text:${selectedGroup.text};`
-                : ''
-            }"
-          >
-            <span class="sub-filter-icon">${ICONS[sub.icon]}</span>
-            <span class="sub-filter-label">${escapeHtml(sub.name)}</span>
-            ${subCount > 0 ? `<span class="sub-count-pill">${subCount}</span>` : ''}
-          </button>
-        `;
-      })
-      .join('');
-
-    subButtonsHtml = wholeGroupBtn + subPills;
-  }
+  }).join('');
 
   return `
-    <section class="taxonomy-filter-bar" aria-label="Filtrovanie kategórií strojov">
-      <div class="group-filter-row" id="group-filter-row" role="toolbar" aria-label="Hlavné skupiny strojov">
-        ${groupButtonsHtml}
-      </div>
+    <main class="category-windows-grid" aria-label="Hlavné kategórie strojov">
+      ${tilesHtml}
+    </main>
 
-      <div class="subfilter-collapse ${selectedGroup ? 'is-open' : ''}" aria-hidden="${selectedGroup ? 'false' : 'true'}">
-        <div class="subfilter-inner">
-          <div class="sub-filter-row" id="sub-filter-row" role="toolbar" aria-label="Podkategórie strojov">
-            ${subButtonsHtml}
-          </div>
-        </div>
-      </div>
-    </section>
+    <div class="bottom-camera-dock">
+      <button id="btn-open-camera" class="btn-orange-giant" type="button">
+        ${ICONS['ui-camera']}
+        <span>Pridať stroj</span>
+      </button>
+    </div>
   `;
 }
 
-function renderHomeGarageScreen() {
-  const counts = computeTaxonomyCounts(state.machines);
-  const filterBarHtml = renderTwoLevelFilterBar(counts);
-  const filtered = getFilteredMachines();
-
-  // Prázdna celá garáž (0 strojov a filter "Všetky")
-  if (state.machines.length === 0 && state.activeGroup === 'all') {
-    return `
-      ${filterBarHtml}
-      <main class="empty-garage-screen" aria-label="Prázdna garáž strojov">
-        <div class="empty-garage-card">
-          <div class="empty-garage-hero" aria-hidden="true">
-            ${ICONS['ui-hardhat']}
-          </div>
-          <h2 class="empty-garage-title">Vitaj v Garáži strojov!</h2>
-          <p class="empty-garage-desc">
-            Odfoť bager, sklápač, traktor, smetiarske auto alebo ratrak z prechádzky.
-            Umelá inteligencia ho rozpozná, priradí do správnej skupiny a podkategórie
-            a odomkne jeho zvuk aj rozprávanie!
-          </p>
-          <button id="btn-add-first-machine" class="btn-orange-giant empty-garage-cta" type="button">
-            ${ICONS['ui-camera']}
-            <span>Pridaj svoj prvý stroj</span>
-          </button>
-        </div>
-      </main>
-    `;
+/* =========================================================
+   2. OBRAZOVKA PODKATEGÓRIÍ PO KLIKNUTÍ NA HLAVNÚ KATEGÓRIU
+   ========================================================= */
+function renderGroupSubcategoriesScreen() {
+  const group = getGroupById(state.activeGroup);
+  if (!group) {
+    state.screen = 'home';
+    return renderHomeGroupsScreen();
   }
 
-  // Prázdna vybraná skupina alebo podkategória
-  if (filtered.length === 0) {
-    const activeSubMeta = state.activeSubcategory
-      ? getCategoryVisual(state.activeSubcategory)
-      : null;
-    const activeGroupVis = getGroupVisual(state.activeGroup);
-    const emptyHeroIcon = activeSubMeta ? activeSubMeta.iconHtml : activeGroupVis.iconHtml;
-    const emptyTargetName = activeSubMeta ? activeSubMeta.label : activeGroupVis.label;
+  const counts = computeTaxonomyCounts(state.machines);
+  const groupCount = counts.byGroup.get(group.id) || 0;
 
+  const subTilesHtml = group.subcategories
+    .map((sub) => {
+      const subCount = counts.bySubcategory.get(sub.name) || 0;
+      return `
+        <button
+          id="sub-tile-${escapeHtml(sub.icon)}"
+          class="subcat-window-tile ${subCount > 0 ? 'has-machines' : ''}"
+          data-open-subcategory="${escapeHtml(sub.name)}"
+          type="button"
+          aria-label="Otvoriť podkategóriu ${escapeHtml(sub.name)} (${subCount})"
+          style="--sub-accent:${group.bg};--sub-ledge:${group.ledge};"
+        >
+          ${subCount > 0 ? `<span class="subcat-window-count">${subCount}</span>` : ''}
+          <span class="subcat-window-icon">${ICONS[sub.icon]}</span>
+          <span class="subcat-window-label">${escapeHtml(sub.name)}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="category-top-nav">
+      <button id="btn-back-to-groups" class="back-pill-3d" type="button">
+        <span class="btn-inline-icon">${ICONS['ui-back']}</span>
+        <span>Kategórie</span>
+      </button>
+      <span
+        class="category-header-badge"
+        style="background:${group.bg};color:${group.text};box-shadow:0 3px 0 ${group.ledge};"
+      >
+        <span class="badge-subcat-icon">${ICONS[group.icon]}</span>
+        <span>${escapeHtml(group.label)}${groupCount > 0 ? ` (${groupCount})` : ''}</span>
+      </span>
+    </div>
+
+    <main class="subcategories-grid" aria-label="Podkategórie v skupine ${escapeHtml(group.label)}">
+      ${subTilesHtml}
+    </main>
+
+    <div class="bottom-camera-dock">
+      <button id="btn-open-camera" class="btn-orange-giant" type="button">
+        ${ICONS['ui-camera']}
+        <span>Pridať stroj</span>
+      </button>
+    </div>
+  `;
+}
+
+/* =========================================================
+   3. ZOZNAM STROJOV PATRIACICH DO VYBRANEJ PODKATEGÓRIE
+   ========================================================= */
+function renderSubcategoryMachinesScreen() {
+  const subVis = getCategoryVisual(state.activeSubcategory);
+  const group = getGroupById(state.activeGroup || subVis.groupId);
+  if (!state.activeSubcategory || !group) {
+    state.screen = group ? 'group' : 'home';
+    return group ? renderGroupSubcategoriesScreen() : renderHomeGroupsScreen();
+  }
+
+  const list = getMachinesInSubcategory(subVis.label);
+
+  const topNavHtml = `
+    <div class="category-top-nav">
+      <button id="btn-back-to-subcategories" class="back-pill-3d" type="button">
+        <span class="btn-inline-icon">${ICONS['ui-back']}</span>
+        <span>${escapeHtml(group.label)}</span>
+      </button>
+      <span
+        class="category-header-badge"
+        style="background:${subVis.bg};color:${subVis.text};box-shadow:0 3px 0 ${subVis.ledge};"
+      >
+        <span class="badge-subcat-icon">${subVis.iconHtml}</span>
+        <span>${escapeHtml(subVis.label)}${list.length > 0 ? ` (${list.length})` : ''}</span>
+      </span>
+    </div>
+  `;
+
+  if (list.length === 0) {
     return `
-      ${filterBarHtml}
-      <main class="empty-garage-screen" aria-label="Žiadne stroje vo vybranom filtri">
+      ${topNavHtml}
+      <main class="empty-garage-screen" aria-label="Prázdna podkategória ${escapeHtml(subVis.label)}">
         <div class="empty-garage-card">
           <div class="empty-garage-hero is-category-hero" aria-hidden="true">
-            ${emptyHeroIcon}
+            ${subVis.iconHtml}
           </div>
-          <h2 class="empty-garage-title">${escapeHtml(emptyTargetName)}</h2>
+          <h2 class="empty-garage-title">${escapeHtml(subVis.label)}</h2>
           <p class="empty-garage-desc">
-            V tejto kategórii zatiaľ nemáš žiadny odfotený stroj. Poďme nejaký uloviť na prechádzke!
+            V tejto podkategórii zatiaľ nemáš žiadny stroj. Odfoť prvý a pridaj ho do zbierky!
           </p>
           <button id="btn-add-first-machine" class="btn-orange-giant empty-garage-cta" type="button">
             ${ICONS['ui-camera']}
@@ -577,10 +535,9 @@ function renderHomeGarageScreen() {
     `;
   }
 
-  const tilesHtml = filtered
+  const tilesHtml = list
     .map((m) => {
       const exactName = m.exactName || m.name || 'Pracovný stroj';
-      const subVis = getCategoryVisual(m.category);
       const isToy = isToyRecord(m);
       return `
         <button
@@ -605,8 +562,8 @@ function renderHomeGarageScreen() {
     .join('');
 
   return `
-    ${filterBarHtml}
-    <main class="category-machines-grid" aria-label="Zoznam strojov v garáži">
+    ${topNavHtml}
+    <main class="category-machines-grid" aria-label="Stroje v podkategórii ${escapeHtml(subVis.label)}">
       ${tilesHtml}
     </main>
 
@@ -626,7 +583,7 @@ function renderMachineDetailScreen() {
   const m = state.machines.find((item) => item.id === state.activeMachineId);
   if (!m) {
     state.screen = 'home';
-    return renderHomeGarageScreen();
+    return renderHomeGroupsScreen();
   }
 
   const isToy = isToyRecord(m);
@@ -969,7 +926,7 @@ function renderKidRetryScreen(d) {
    ========================================================= */
 function renderAnalysisScreen() {
   const d = state.draft;
-  if (!d) return renderHomeGarageScreen();
+  if (!d) return renderHomeGroupsScreen();
 
   if (!d.isEditingExisting && !d.analyzing) {
     if (d.reviewMode === 'confirm') {
@@ -1986,7 +1943,7 @@ function bindEvents() {
     triggerHaptic(15);
     stopSpeaking();
     state.speakingMachineId = null;
-    state.activeGroup = 'all';
+    state.activeGroup = '';
     state.activeSubcategory = '';
     state.activeMachineId = null;
     state.screen = 'home';
@@ -2022,37 +1979,55 @@ function bindEvents() {
   document.getElementById('btn-account-quick')?.addEventListener('click', openSettingsSheet);
   document.getElementById('btn-open-settings')?.addEventListener('click', openSettingsSheet);
 
-  // 1. riadok filtra: Všetky + 4 hlavné skupiny
-  document.querySelectorAll('[data-filter-group]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+  // 1. Hlavná obrazovka -> klik na hlavnú kategóriu otvorí obrazovku podkategórií
+  document.querySelectorAll('[data-open-group]').forEach((tile) => {
+    tile.addEventListener('click', () => {
       triggerHaptic(20);
-      const groupId = btn.getAttribute('data-filter-group') || 'all';
-      if (groupId === 'all') {
-        state.activeGroup = 'all';
-        state.activeSubcategory = '';
-      } else if (state.activeGroup === groupId && !state.activeSubcategory) {
-        // Opätovné kliknutie na aktívnu skupinu bez podfiltra vráti na "Všetky"
-        state.activeGroup = 'all';
-        state.activeSubcategory = '';
-      } else {
-        state.activeGroup = groupId;
-        state.activeSubcategory = '';
-      }
+      const groupId = tile.getAttribute('data-open-group') || '';
+      if (!groupId) return;
+      state.activeGroup = groupId;
+      state.activeSubcategory = '';
+      state.activeMachineId = null;
+      state.screen = 'group';
       render();
     });
   });
 
-  // 2. riadok filtra: podkategórie vybranej hlavnej skupiny
-  document.querySelectorAll('[data-filter-sub]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      triggerHaptic(18);
-      const subName = btn.getAttribute('data-filter-sub') || '';
-      state.activeSubcategory = state.activeSubcategory === subName ? '' : subName;
+  // 2. Obrazovka podkategórií -> klik na podkategóriu otvorí zoznam strojov
+  document.querySelectorAll('[data-open-subcategory]').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      triggerHaptic(20);
+      const subName = tile.getAttribute('data-open-subcategory') || '';
+      if (!subName) return;
+      const subMeta = getSubcategoryMeta(subName);
+      state.activeGroup = subMeta.groupId;
+      state.activeSubcategory = subMeta.name;
+      state.activeMachineId = null;
+      state.screen = 'subcategory';
       render();
     });
   });
 
-  // Klik na kartu stroja v mriežke -> detail stroja
+  // Späť z podkategórií -> hlavné kategórie
+  document.getElementById('btn-back-to-groups')?.addEventListener('click', () => {
+    triggerHaptic(15);
+    state.activeGroup = '';
+    state.activeSubcategory = '';
+    state.activeMachineId = null;
+    state.screen = 'home';
+    render();
+  });
+
+  // Späť zo zoznamu strojov -> podkategórie vybranej skupiny
+  document.getElementById('btn-back-to-subcategories')?.addEventListener('click', () => {
+    triggerHaptic(15);
+    state.activeSubcategory = '';
+    state.activeMachineId = null;
+    state.screen = state.activeGroup ? 'group' : 'home';
+    render();
+  });
+
+  // 3. Klik na kartu stroja v mriežke -> detail stroja
   document.querySelectorAll('[data-open-machine]').forEach((tile) => {
     tile.addEventListener('click', () => {
       triggerHaptic(20);
@@ -2060,18 +2035,30 @@ function bindEvents() {
       state.speakingMachineId = null;
       const id = tile.getAttribute('data-open-machine');
       if (!id) return;
+      const m = state.machines.find((item) => item.id === id);
+      if (m) {
+        const subMeta = getSubcategoryMeta(m.category);
+        state.activeGroup = m.group || subMeta.groupId;
+        state.activeSubcategory = subMeta.name;
+      }
       state.activeMachineId = id;
       state.screen = 'detail';
       render();
     });
   });
 
-  // Späť z detailu stroja do garáže (zachová zvolený filter)
+  // Späť z detailu stroja -> zoznam strojov danej podkategórie
   document.getElementById('btn-back-to-category')?.addEventListener('click', () => {
     triggerHaptic(15);
     stopSpeaking();
     state.speakingMachineId = null;
-    state.screen = 'home';
+    const m = state.machines.find((item) => item.id === state.activeMachineId);
+    if (m) {
+      const subMeta = getSubcategoryMeta(m.category);
+      state.activeGroup = m.group || subMeta.groupId;
+      state.activeSubcategory = subMeta.name;
+    }
+    state.screen = state.activeSubcategory ? 'subcategory' : state.activeGroup ? 'group' : 'home';
     render();
   });
 
@@ -2789,7 +2776,7 @@ function bindEvents() {
         message: err?.message || 'Vymazanie v cloude zlyhalo, vymazané lokálne.',
       };
     }
-    state.activeGroup = 'all';
+    state.activeGroup = '';
     state.activeSubcategory = '';
     state.activeMachineId = null;
     state.settingsModalOpen = false;
@@ -2908,11 +2895,8 @@ async function persistDraftMachineAndOpenDetail(draft) {
     state.machines.unshift(machineRecord);
   }
 
-  // Ak bol používateľ v inom filtri než 'all', prepni ho na skupinu a podkategóriu práve uloženého stroja
-  if (state.activeGroup !== 'all') {
-    state.activeGroup = machineRecord.group;
-    state.activeSubcategory = machineRecord.category;
-  }
+  state.activeGroup = machineRecord.group;
+  state.activeSubcategory = machineRecord.category;
   state.activeMachineId = recordId;
   state.draft = null;
   state.screen = 'detail';
