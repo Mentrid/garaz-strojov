@@ -25,6 +25,44 @@ const SERVER_MODEL_CHAIN = [
 ];
 const PRIMARY_RETRY_DELAY_MS = 600;
 
+const FALLBACK_GROUP_IDS = ['stavba', 'nakladiaky', 'pole-les', 'mesto-zima'];
+const FALLBACK_SUBCATEGORY_NAMES = [
+  'Bagre',
+  'Nakladače',
+  'Buldozéry',
+  'Žeriavy a plošiny',
+  'Miešačky a betón',
+  'Valce a cestári',
+  'Špeciálne stroje',
+  'Sklápače',
+  'Kamióny a valníky',
+  'Cisterny',
+  'Odťahovky a prepravníky',
+  'Vysokozdvižné vozíky',
+  'Traktory',
+  'Kombajny a zberače',
+  'Lesné stroje',
+  'Kosačky a záhrada',
+  'Smetiari',
+  'Zametacie a čistiace autá',
+  'Snežné pluhy a sypače',
+  'Ratraky a horské stroje',
+];
+
+const SCHEMA_GROUP_ENUM = (
+  Array.isArray(GROUP_IDS) && GROUP_IDS.length > 0 ? GROUP_IDS : FALLBACK_GROUP_IDS
+)
+  .map((v) => String(v || '').trim())
+  .filter(Boolean);
+
+const SCHEMA_CATEGORY_ENUM = (
+  Array.isArray(ALL_SUBCATEGORY_NAMES) && ALL_SUBCATEGORY_NAMES.length > 0
+    ? ALL_SUBCATEGORY_NAMES
+    : FALLBACK_SUBCATEGORY_NAMES
+)
+  .map((v) => String(v || '').trim())
+  .filter(Boolean);
+
 function buildDefaultMachinePrompt() {
   return `Si špičkový znalec stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských, komunálnych a zimných pracovných strojov, ako aj ich hračiek a zberateľských makiet (napr. Bruder, SIKU, LEGO Technic, Dickie Toys, Lena, Wader, Majorette), a zároveň milý sprievodca pre 3-ročné dieťa.
 Dôkladne preskúmaj priloženú fotografiu (tvar karosérie, materiál – plast/kov/drevo vs. reálny stroj v exteriéri, typ podvozku, kolesá/pásy, rameno/lyžicu/bubon/výložník/radlicu/valec/kefy/vidly, farbu laku, logá výrobcu stroja aj výrobcu hračky, mierku a typové štítky).
@@ -68,17 +106,17 @@ Pravidlá klasifikácie ("status", "group", "category", "isToyOrModel" a "confid
    - Ak ide o OSTATNÚ / BEŽNÚ HRAČKU stroja:
      * Nastav "isExactReplica": false, "originalMachineName": "", "exactName": krátky hravý názov hračky, "shortDescription": 1 jednoduchá veta, "detailedDescription": "".
    - Pri všetkých hračkách ("isToyOrModel": true) nechaj "chassis": "", "weight": "", "capacityOrReach": "".
-3. Ak je fotka príliš rozmazaná, príliš tmavá alebo je objekt príliš ďaleko na spoľahlivé rozpoznanie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": "", "category": "", nízku "confidence" (pod 0.45) a do "retryHint" napíš krátku veselú 1–2 vetnú hlášku pre 3-ročné dieťa.
-4. Ak na fotke NIE JE pracovný stroj ani hračka pracovného stroja (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, stena, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": "", "category": "", nízku "confidence" a do "retryHint" napíš hravú 1–2 vetnú hlášku pre 3-ročné dieťa (že hľadáme bager, traktor, žeriav alebo nákladiak).
-5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": "", "category": "", prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
+3. Ak je fotka príliš rozmazaná, príliš tmavá alebo je objekt príliš ďaleko na spoľahlivé rozpoznanie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, nízku "confidence" (pod 0.45) a do "retryHint" napíš krátku veselú 1–2 vetnú hlášku pre 3-ročné dieťa.
+4. Ak na fotke NIE JE pracovný stroj ani hračka pracovného stroja (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, stena, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, nízku "confidence" a do "retryHint" napíš hravú 1–2 vetnú hlášku pre 3-ročné dieťa (že hľadáme bager, traktor, žeriav alebo nákladiak).
+5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
 
 Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
 - "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine".
 - "confidence": číslo od 0.0 do 1.0 vyjadrujúce mieru istoty rozpoznania.
 - "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine" alebo nízkej istote; pri jasnom stroji "").
 - "isMachine": boolean (true iba keď "status" === "ok"; inak false).
-- "group": pri "status" === "ok" presne jedna z hodnôt "stavba", "nakladiaky", "pole-les", "mesto-zima"; inak "".
-- "category": pri "status" === "ok" presne jedna z 20 podkategórií uvedených vyššie; inak "".
+- "group": pri "status" === "ok" presne jedna z hodnôt "stavba", "nakladiaky", "pole-les", "mesto-zima"; inak null.
+- "category": pri "status" === "ok" presne jedna z 20 podkategórií uvedených vyššie; inak null.
 - "isToyOrModel": boolean (true ak ide o hračku alebo maketu pracovného stroja, false pre skutočný stroj).
 - "isExactReplica": boolean (true iba ak ide o hračku/maketu, ktorá je presnou replikou skutočnej značky a modelu stroja; inak false).
 - "originalMachineName": presný názov skutočného stroja pri presnej replike, inak "".
@@ -108,11 +146,13 @@ const RESPONSE_SCHEMA = {
     isMachine: { type: 'BOOLEAN' },
     group: {
       type: 'STRING',
-      enum: [...GROUP_IDS, ''],
+      enum: SCHEMA_GROUP_ENUM,
+      nullable: true,
     },
     category: {
       type: 'STRING',
-      enum: [...ALL_SUBCATEGORY_NAMES, ''],
+      enum: SCHEMA_CATEGORY_ENUM,
+      nullable: true,
     },
     isToyOrModel: { type: 'BOOLEAN' },
     isExactReplica: { type: 'BOOLEAN' },
@@ -135,8 +175,6 @@ const RESPONSE_SCHEMA = {
     'confidence',
     'retryHint',
     'isMachine',
-    'group',
-    'category',
     'isToyOrModel',
     'isExactReplica',
     'originalMachineName',

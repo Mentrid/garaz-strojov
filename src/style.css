@@ -1382,6 +1382,8 @@ select {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
   box-shadow: var(--surface-shadow);
 }
 
@@ -1598,6 +1600,10 @@ select {
   gap: 9px;
   background: var(--bg-elevated);
   border: 2px solid rgba(255, 184, 0, 0.5);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ai-alert-box.is-error {
@@ -1617,6 +1623,9 @@ select {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ai-alert-desc {
@@ -1626,6 +1635,10 @@ select {
   line-height: 1.38;
   color: var(--text-primary);
   user-select: text;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .inline-key-row {
@@ -2016,6 +2029,10 @@ select {
   line-height: 1.35;
   background: var(--bg-elevated);
   color: var(--text-primary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .key-test-feedback.is-ok {
@@ -2146,6 +2163,10 @@ select {
   font-weight: 800;
   line-height: 1.35;
   color: var(--text-secondary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .sync-status-line.is-synced {
