@@ -41,6 +41,7 @@ import {
 } from './gemini.js';
 import { mountDetailMap, destroyDetailMap } from './map.js';
 import { checkImageQuality } from './image-quality.js';
+import { precheckMachineLocally, warmupLocalDetector } from './local-detector.js';
 
 const MAX_NICKNAME_LENGTH = 14;
 const NICKNAME_STORAGE_PREFIX = 'garaz_user_nickname_';
@@ -988,7 +989,7 @@ function renderKidRetryScreen(d) {
             <span>Odfotiť znova</span>
           </button>
           <button id="btn-kid-close" class="kid-review-close-btn" type="button">
-            Zrušiť
+            Zavrieť
           </button>
         </div>
       </div>
@@ -3078,6 +3079,7 @@ function openCameraExperience() {
 }
 
 async function handleCapturedFileOrBlob(fileOrBlob) {
+  // 1. Lokálna kontrola ostrosti a jasu (src/image-quality.js)
   const [qualityCheck, compressed] = await Promise.all([
     checkImageQuality(fileOrBlob),
     compressImageFile(fileOrBlob),
@@ -3135,13 +3137,36 @@ async function handleCapturedFileOrBlob(fileOrBlob) {
     lat: 49.0512,
     lng: 20.2967,
     gpsSource: 'GPS',
-    mode: 'pending',
+    mode: 'local-precheck',
     errorMessage: '',
   };
   state.draft = draft;
   state.screen = 'analysis';
   render();
 
+  // 2. Lokálne on-device predtriedenie cez MediaPipe ObjectDetector (pred volaním Gemini API)
+  const localPrecheck = await precheckMachineLocally(photoDataUrl);
+  if (state.draft !== draft) return;
+
+  if (localPrecheck.decision === 'reject') {
+    Object.assign(draft, {
+      aiBase64: '',
+      analyzing: false,
+      mode: 'local-precheck',
+      reviewMode: 'retry',
+      status: 'not_a_machine',
+      localRejectReason: localPrecheck.reason || 'not_a_machine',
+      confidence: 0,
+      retryHint: localPrecheck.retryHint || '',
+      isMachine: false,
+      errorMessage: '',
+    });
+    render();
+    return;
+  }
+
+  // 3. Až po úspešnom lokálnom predtriedení odošli fotku na Gemini API
+  draft.mode = 'pending';
   const [locInfo, aiResult] = await Promise.all([
     resolvePhotoLocation(fileOrBlob),
     analyzeMachineWithGemini(
@@ -3329,6 +3354,9 @@ async function bootstrap() {
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   }
+
+  // Potichu prednačítaj lokálny MediaPipe detektor na pozadí bez blokovania prvého vykreslenia
+  warmupLocalDetector();
 }
 
 bootstrap();
