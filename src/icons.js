@@ -382,6 +382,19 @@ export const FIGMA_ICONS = {
   <path d="M12 15H52C54 15 55 16 55 18V23H9V18C9 16 10 15 12 15Z" fill="#FF5500" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M24 32H28V47H24V32ZM36 32H40V47H36V32Z" fill="#272A2F" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`,
+  'group-hracky': `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" data-icon="group-hracky">
+  <path d="M12 19H24V31H12V19Z" fill="#00D8F1" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M24 14H36V31H24V14Z" fill="#2ECC71" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M18 11L24 19H12L18 11Z" fill="#FF5500" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M9 28H39V44H9V28Z" fill="#FFB800" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M39 22H49C51.5 22 53 23.5 54 26L57 34V44H39V22Z" fill="#FF5500" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M43 26H49.5L52.5 34H43V26Z" fill="#00D8F1" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7 42H57V46H7V42Z" fill="#FFB800" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M19 54C23.4183 54 27 50.4183 27 46C27 41.5817 23.4183 38 19 38C14.5817 38 11 41.5817 11 46C11 50.4183 14.5817 54 19 54Z" fill="#272A2F" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M19 49C20.6569 49 22 47.6569 22 46C22 44.3431 20.6569 43 19 43C17.3431 43 16 44.3431 16 46C16 47.6569 17.3431 49 19 49Z" fill="#FFB800"/>
+  <path d="M46 54C50.4183 54 54 50.4183 54 46C54 41.5817 50.4183 38 46 38C41.5817 38 38 41.5817 38 46C38 50.4183 41.5817 54 46 54Z" fill="#272A2F" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 49C47.6569 49 49 47.6569 49 46C49 44.3431 47.6569 43 46 43C44.3431 43 43 44.3431 43 46C43 47.6569 44.3431 49 46 49Z" fill="#FFB800"/>
+  </svg>`,
 };
 
 export const ICONS = {
@@ -417,13 +430,24 @@ export function renderIcon(name, extraClass = '') {
 }
 
 export function getGroupVisual(groupId) {
+  if (groupId === 'hracky') {
+    return {
+      id: 'hracky',
+      label: 'Hračky',
+      iconName: 'group-hracky',
+      iconHtml: FIGMA_ICONS['group-hracky'],
+      bg: '#8B5CF6',
+      ledge: '#5B21B6',
+      text: '#FFFFFF',
+    };
+  }
   const group = getGroupById(groupId);
   if (!group) {
     return {
-      id: 'all',
-      label: 'Všetky',
-      iconName: 'ui-all',
-      iconHtml: FIGMA_ICONS['ui-all'],
+      id: 'stavba',
+      label: 'Stavba',
+      iconName: 'group-stavba',
+      iconHtml: FIGMA_ICONS['group-stavba'],
       bg: '#FFB800',
       ledge: '#9E7200',
       text: '#1F1600',

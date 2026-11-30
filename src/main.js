@@ -2,6 +2,7 @@ import './style.css';
 import { ICONS, getGroupVisual, getCategoryVisual } from './icons.js';
 import {
   CATEGORY_GROUPS,
+  TOYS_GROUP,
   getGroupById,
   getSubcategoryMeta,
   normalizeTaxonomyPair,
@@ -249,9 +250,14 @@ function getTopCategoryRankTitle(machines = []) {
 function computeTaxonomyCounts(machines = []) {
   const byGroup = new Map(CATEGORY_GROUPS.map((g) => [g.id, 0]));
   const bySubcategory = new Map();
+  let toysCount = 0;
 
   for (const raw of machines) {
     if (!raw) continue;
+    if (isToyRecord(raw)) {
+      toysCount += 1;
+      continue;
+    }
     const subMeta = getSubcategoryMeta(raw.category);
     const groupId = raw.group && byGroup.has(raw.group) ? raw.group : subMeta.groupId;
     byGroup.set(groupId, (byGroup.get(groupId) || 0) + 1);
@@ -260,14 +266,21 @@ function computeTaxonomyCounts(machines = []) {
 
   return {
     total: machines.length,
+    toysCount,
     byGroup,
     bySubcategory,
   };
 }
 
+function getToyMachines() {
+  return state.machines.filter((m) => isToyRecord(m));
+}
+
 function getMachinesInSubcategory(subcategoryName) {
   if (!subcategoryName) return [];
-  return state.machines.filter((m) => getSubcategoryMeta(m.category).name === subcategoryName);
+  return state.machines.filter(
+    (m) => !isToyRecord(m) && getSubcategoryMeta(m.category).name === subcategoryName
+  );
 }
 
 function buildSwatchStyle(m) {
@@ -354,6 +367,8 @@ function render() {
   let bodyHtml = '';
   if (state.screen === 'home') {
     bodyHtml = renderHomeGroupsScreen();
+  } else if (state.screen === 'toys') {
+    bodyHtml = renderToysMachinesScreen();
   } else if (state.screen === 'group') {
     bodyHtml = renderGroupSubcategoriesScreen();
   } else if (state.screen === 'subcategory') {
@@ -387,7 +402,7 @@ function render() {
 }
 
 /* =========================================================
-   1. HLAVNÁ OBRAZOVKA: IBA IKONY 4 HLAVNÝCH KATEGÓRIÍ
+   1. HLAVNÁ OBRAZOVKA: IKONY KATEGÓRIÍ (4 PRACOVNÉ + HRAČKY)
    ========================================================= */
 function renderHomeGroupsScreen() {
   const counts = computeTaxonomyCounts(state.machines);
@@ -410,8 +425,112 @@ function renderHomeGroupsScreen() {
     `;
   }).join('');
 
+  const toysTileHtml = `
+    <button
+      id="group-tile-${escapeHtml(TOYS_GROUP.id)}"
+      class="cat-window-tile is-toys-tile"
+      data-open-toys="1"
+      type="button"
+      aria-label="Otvoriť kategóriu ${escapeHtml(TOYS_GROUP.label)} (${counts.toysCount})"
+      style="background-color:${TOYS_GROUP.bg};color:${TOYS_GROUP.text};box-shadow:0 7px 0 ${TOYS_GROUP.ledge}, 0 12px 24px rgba(0,0,0,0.22);"
+    >
+      ${counts.toysCount > 0 ? `<span class="cat-window-count">${counts.toysCount}</span>` : ''}
+      <span class="cat-window-icon">${ICONS[TOYS_GROUP.icon]}</span>
+      <span class="toys-tile-texts">
+        <span class="cat-window-label">${escapeHtml(TOYS_GROUP.label)}</span>
+        <span class="toys-tile-sub">Modely, makety a hračkárske stroje</span>
+      </span>
+    </button>
+  `;
+
   return `
     <main class="category-windows-grid" aria-label="Hlavné kategórie strojov">
+      ${tilesHtml}
+      ${toysTileHtml}
+    </main>
+
+    <div class="bottom-camera-dock">
+      <button id="btn-open-camera" class="btn-orange-giant" type="button">
+        ${ICONS['ui-camera']}
+        <span>Pridať stroj</span>
+      </button>
+    </div>
+  `;
+}
+
+/* =========================================================
+   1B. KATEGÓRIA HRAČKY: VŠETKY HRAČKY A MODELY ZO VŠETKÝCH KATEGÓRIÍ
+   ========================================================= */
+function renderToysMachinesScreen() {
+  const toys = getToyMachines();
+
+  const topNavHtml = `
+    <div class="category-top-nav">
+      <button id="btn-back-to-groups" class="back-pill-3d" type="button">
+        <span class="btn-inline-icon">${ICONS['ui-back']}</span>
+        <span>Kategórie</span>
+      </button>
+      <span
+        class="category-header-badge"
+        style="background:${TOYS_GROUP.bg};color:${TOYS_GROUP.text};box-shadow:0 3px 0 ${TOYS_GROUP.ledge};"
+      >
+        <span class="badge-subcat-icon">${ICONS[TOYS_GROUP.icon]}</span>
+        <span>${escapeHtml(TOYS_GROUP.label)}${toys.length > 0 ? ` (${toys.length})` : ''}</span>
+      </span>
+    </div>
+  `;
+
+  if (toys.length === 0) {
+    return `
+      ${topNavHtml}
+      <main class="empty-garage-screen" aria-label="Prázdna kategória Hračky">
+        <div class="empty-garage-card">
+          <div class="empty-garage-hero is-category-hero" aria-hidden="true">
+            ${ICONS[TOYS_GROUP.icon]}
+          </div>
+          <h2 class="empty-garage-title">Hračky a modely</h2>
+          <p class="empty-garage-desc">
+            Odfoť akýkoľvek hračkársky bager, traktor, žeriav alebo model (napr. Bruder, SIKU, LEGO).
+            AI ho automaticky rozpozná ako hračku a uloží sem!
+          </p>
+          <button id="btn-add-first-machine" class="btn-orange-giant empty-garage-cta" type="button">
+            ${ICONS['ui-camera']}
+            <span>Pridať hračku</span>
+          </button>
+        </div>
+      </main>
+    `;
+  }
+
+  const tilesHtml = toys
+    .map((m) => {
+      const exactName = m.exactName || m.name || 'Hračkársky stroj';
+      const subVis = getCategoryVisual(m.category);
+      return `
+        <button
+          class="cat-machine-tile"
+          id="tile-${escapeHtml(m.id)}"
+          data-open-machine="${escapeHtml(m.id)}"
+          type="button"
+          aria-label="Otvoriť kartu hračky ${escapeHtml(exactName)} (${escapeHtml(subVis.label)})"
+        >
+          <div class="cat-machine-thumb-wrap">
+            <img class="cat-machine-thumb" src="${escapeHtml(m.photo)}" alt="${escapeHtml(exactName)}" loading="lazy" />
+            <span class="tile-toy-corner" title="Hračka / maketa">🧸</span>
+          </div>
+          <div class="tile-subcat-row">
+            <span class="tile-subcat-icon">${subVis.iconHtml}</span>
+            <span class="tile-subcat-label">${escapeHtml(subVis.label)}</span>
+          </div>
+          <h2 class="cat-machine-name">${escapeHtml(exactName)}</h2>
+        </button>
+      `;
+    })
+    .join('');
+
+  return `
+    ${topNavHtml}
+    <main class="category-machines-grid" aria-label="Hračky a modely strojov">
       ${tilesHtml}
     </main>
 
@@ -709,11 +828,11 @@ function renderMachineDetailScreen() {
     <div class="category-top-nav">
       <button id="btn-back-to-category" class="back-pill-3d" type="button">
         <span class="btn-inline-icon">${ICONS['ui-back']}</span>
-        <span>Späť</span>
+        <span>${isToy ? escapeHtml(TOYS_GROUP.label) : 'Späť'}</span>
       </button>
       <span
         class="category-header-badge"
-        style="background:${meta.bg};color:${meta.text};box-shadow:0 3px 0 ${meta.ledge};"
+        style="background:${isToy ? TOYS_GROUP.bg : meta.bg};color:${isToy ? TOYS_GROUP.text : meta.text};box-shadow:0 3px 0 ${isToy ? TOYS_GROUP.ledge : meta.ledge};"
       >
         <span class="badge-subcat-icon">${meta.iconHtml}</span>
         <span>${escapeHtml(meta.label)}</span>
@@ -1257,12 +1376,38 @@ function renderAnalysisScreen() {
           );
           return `
         <div class="field-group">
-          <label class="field-label">1. Hlavná skupina stroja</label>
+          <label class="field-label">Zaradenie v garáži</label>
+          <div class="toy-mode-toggle" role="radiogroup">
+            <button
+              type="button"
+              class="toy-mode-btn ${!isToyDraft ? 'is-selected' : ''}"
+              data-draft-toy-mode="real"
+            >
+              Skutočný stroj
+            </button>
+            <button
+              type="button"
+              class="toy-mode-btn is-toy ${isToyDraft ? 'is-selected' : ''}"
+              data-draft-toy-mode="toy"
+            >
+              🧸 Hračka / model
+            </button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">${
+            isToyDraft ? 'Typ stroja (hlavná skupina)' : '1. Hlavná skupina stroja'
+          }</label>
           <div class="cat-selector-row" role="radiogroup">${draftGroupChipsHtml}</div>
         </div>
 
         <div class="field-group">
-          <label class="field-label">2. Podkategória (${escapeHtml(selectedGroupObj.label)})</label>
+          <label class="field-label">${
+            isToyDraft
+              ? `Podkategória hračky (${escapeHtml(selectedGroupObj.label)})`
+              : `2. Podkategória (${escapeHtml(selectedGroupObj.label)})`
+          }</label>
           <div class="cat-selector-row" role="radiogroup">${draftSubChipsHtml}</div>
         </div>
 
@@ -1993,6 +2138,18 @@ function bindEvents() {
     });
   });
 
+  // 1B. Hlavná obrazovka -> klik na kategóriu Hračky otvorí všetky hračky a modely
+  document.querySelectorAll('[data-open-toys]').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      triggerHaptic(20);
+      state.activeGroup = TOYS_GROUP.id;
+      state.activeSubcategory = '';
+      state.activeMachineId = null;
+      state.screen = 'toys';
+      render();
+    });
+  });
+
   // 2. Obrazovka podkategórií -> klik na podkategóriu otvorí zoznam strojov
   document.querySelectorAll('[data-open-subcategory]').forEach((tile) => {
     tile.addEventListener('click', () => {
@@ -2008,7 +2165,7 @@ function bindEvents() {
     });
   });
 
-  // Späť z podkategórií -> hlavné kategórie
+  // Späť z podkategórií alebo z Hračiek -> hlavné kategórie
   document.getElementById('btn-back-to-groups')?.addEventListener('click', () => {
     triggerHaptic(15);
     state.activeGroup = '';
@@ -2037,9 +2194,14 @@ function bindEvents() {
       if (!id) return;
       const m = state.machines.find((item) => item.id === id);
       if (m) {
-        const subMeta = getSubcategoryMeta(m.category);
-        state.activeGroup = m.group || subMeta.groupId;
-        state.activeSubcategory = subMeta.name;
+        if (isToyRecord(m)) {
+          state.activeGroup = TOYS_GROUP.id;
+          state.activeSubcategory = '';
+        } else {
+          const subMeta = getSubcategoryMeta(m.category);
+          state.activeGroup = m.group || subMeta.groupId;
+          state.activeSubcategory = subMeta.name;
+        }
       }
       state.activeMachineId = id;
       state.screen = 'detail';
@@ -2047,12 +2209,19 @@ function bindEvents() {
     });
   });
 
-  // Späť z detailu stroja -> zoznam strojov danej podkategórie
+  // Späť z detailu stroja -> Hračky (ak ide o hračku) alebo zoznam strojov danej podkategórie
   document.getElementById('btn-back-to-category')?.addEventListener('click', () => {
     triggerHaptic(15);
     stopSpeaking();
     state.speakingMachineId = null;
     const m = state.machines.find((item) => item.id === state.activeMachineId);
+    if (m && isToyRecord(m)) {
+      state.activeGroup = TOYS_GROUP.id;
+      state.activeSubcategory = '';
+      state.screen = 'toys';
+      render();
+      return;
+    }
     if (m) {
       const subMeta = getSubcategoryMeta(m.category);
       state.activeGroup = m.group || subMeta.groupId;
@@ -2225,7 +2394,18 @@ function bindEvents() {
       }
       state.machines = state.machines.filter((item) => item.id !== m.id);
       state.activeMachineId = null;
-      state.screen = 'home';
+      if (isToyRecord(m)) {
+        const remainingToys = getToyMachines().length > 0;
+        state.activeGroup = remainingToys ? TOYS_GROUP.id : '';
+        state.activeSubcategory = '';
+        state.screen = remainingToys ? 'toys' : 'home';
+      } else {
+        const subMeta = getSubcategoryMeta(m.category);
+        const remainingInSub = getMachinesInSubcategory(subMeta.name).length > 0;
+        state.activeGroup = m.group || subMeta.groupId;
+        state.activeSubcategory = remainingInSub ? subMeta.name : '';
+        state.screen = remainingInSub ? 'subcategory' : 'group';
+      }
       render();
       showToast('Stroj bol odstránený');
     });
@@ -2243,6 +2423,18 @@ function bindEvents() {
     state.draft = null;
     state.screen = backScreen;
     render();
+  });
+
+  document.querySelectorAll('[data-draft-toy-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!state.draft || state.draft.analyzing) return;
+      const mode = btn.getAttribute('data-draft-toy-mode');
+      state.draft.isToyOrModel = mode === 'toy';
+      if (!state.draft.isToyOrModel) {
+        state.draft.isExactReplica = false;
+      }
+      render();
+    });
   });
 
   document.querySelectorAll('[data-draft-group]').forEach((chip) => {
@@ -2895,14 +3087,23 @@ async function persistDraftMachineAndOpenDetail(draft) {
     state.machines.unshift(machineRecord);
   }
 
-  state.activeGroup = machineRecord.group;
-  state.activeSubcategory = machineRecord.category;
+  if (isToy) {
+    state.activeGroup = TOYS_GROUP.id;
+    state.activeSubcategory = '';
+  } else {
+    state.activeGroup = machineRecord.group;
+    state.activeSubcategory = machineRecord.category;
+  }
   state.activeMachineId = recordId;
   state.draft = null;
   state.screen = 'detail';
   render();
   showToast(
-    activeUser
+    isToy
+      ? activeUser
+        ? 'Uložené do Hračiek! 🧸☁️'
+        : 'Uložené do Hračiek! 🧸'
+      : activeUser
       ? `Uložené do ${machineRecord.category}! ☁️⭐`
       : `Uložené do ${machineRecord.category}! ⭐`
   );

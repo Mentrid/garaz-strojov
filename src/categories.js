@@ -187,6 +187,15 @@ export const CATEGORY_GROUPS = [
   },
 ];
 
+export const TOYS_GROUP = {
+  id: 'hracky',
+  label: 'Hračky',
+  icon: 'group-hracky',
+  bg: '#8B5CF6',
+  ledge: '#5B21B6',
+  text: '#FFFFFF',
+};
+
 export const GROUP_IDS = CATEGORY_GROUPS.map((g) => g.id);
 
 export const ALL_SUBCATEGORIES = CATEGORY_GROUPS.flatMap((group) =>
