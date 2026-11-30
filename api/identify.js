@@ -1,5 +1,11 @@
 import { SignJWT, importPKCS8 } from 'jose';
 import { firebaseConfig } from '../src/firebase-config.js';
+import {
+  GROUP_IDS,
+  ALL_SUBCATEGORY_NAMES,
+  normalizeTaxonomyPair,
+  getSubcategoryMeta,
+} from '../src/categories.js';
 
 const DAILY_LIMIT = 10;
 const UNLIMITED_EMAIL = 'ipistej@gmail.com';
@@ -19,62 +25,72 @@ const SERVER_MODEL_CHAIN = [
 ];
 const PRIMARY_RETRY_DELAY_MS = 600;
 
-function buildDefaultMachinePrompt(existingCategories = []) {
-  const cleanExisting = Array.isArray(existingCategories)
-    ? existingCategories.map((c) => String(c || '').trim()).filter(Boolean)
-    : [];
-  const existingHint =
-    cleanExisting.length > 0
-      ? `\n  * V garáži používateľa už existujú tieto kategórie: ${cleanExisting
-          .map((c) => `"${c}"`)
-          .join(', ')}. Pri skutočných strojoch: ak stroj logicky patrí do niektorej z nich, POUŽI PRESNE jej názov (nevytváraj duplicitnú synonymnú kategóriu ako "Rýpadlá", ak už existuje "Bagre"). Pri maketách a hračkách strojov VŽDY použi presne kategóriu "Moje hračky".`
-      : '';
+function buildDefaultMachinePrompt() {
+  return `Si špičkový znalec stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských, komunálnych a zimných pracovných strojov, ako aj ich hračiek a zberateľských makiet (napr. Bruder, SIKU, LEGO Technic, Dickie Toys, Lena, Wader, Majorette), a zároveň milý sprievodca pre 3-ročné dieťa.
+Dôkladne preskúmaj priloženú fotografiu (tvar karosérie, materiál – plast/kov/drevo vs. reálny stroj v exteriéri, typ podvozku, kolesá/pásy, rameno/lyžicu/bubon/výložník/radlicu/valec/kefy/vidly, farbu laku, logá výrobcu stroja aj výrobcu hračky, mierku a typové štítky).
 
-  return `Si špičkový znalec stavebných, cestných, komunálnych, lesných, záchranárskych a poľnohospodárskych strojov, ako aj ich hračiek a zberateľských makiet (napr. Bruder, SIKU, LEGO Technic, Dickie Toys, Lena, Wader, Majorette), a zároveň milý sprievodca pre 3-ročné dieťa.
-Dôkladne preskúmaj priloženú fotografiu (tvar karosérie, materiál – plast/kov/drevo vs. reálny stroj v exteriéri, typ podvozku, kolesá/pásy, rameno/lyžicu/bubon/výložník/radlicu/valec, farbu laku, logá výrobcu stroja aj výrobcu hračky, mierku a typové štítky).
+DVOJÚROVŇOVÁ STROMOVÁ TAXONÓMIA STROJOV (4 skupiny → 20 podkategórií):
+1. "group": "stavba" (Stavba) → povolené "category":
+   - "Bagre" (pásové a kolesové rýpadlá, minibagre, traktorbagre)
+   - "Nakladače" (čelné nakladače, šmykom riadené nakladače, teleskopické manipulátory)
+   - "Buldozéry" (pásové buldozéry a hŕňače s radlicou)
+   - "Žeriavy a plošiny" (autožeriavy, vežové žeriavy, montážne a zdvíhacie plošiny)
+   - "Miešačky a betón" (autodomiešavače, betónpumpy, miešačky betónu)
+   - "Valce a cestári" (cestné valce, asfaltové finišery, cestné frézy, grejdre)
+   - "Špeciálne stroje" (vrtné a pilótovacie súpravy, drviče, koľajové, letiskové, hasičské či iné netypické pracovné stroje)
+2. "group": "nakladiaky" (Nákladiaky) → povolené "category":
+   - "Sklápače" (stavebné sklápače, vyklápače, kĺbové dampery)
+   - "Kamióny a valníky" (ťahače s návesom, plachtové a skriňové kamióny, valníky, kontajnerové nosiče)
+   - "Cisterny" (palivové, potravinárske, vodné a silocisterny)
+   - "Odťahovky a prepravníky" (odťahové vozidlá, autoprepravníky, podvalníky na prepravu strojov)
+   - "Vysokozdvižné vozíky" (skladové a terénne vysokozdvižné vozíky, retraky, paletové vozíky)
+3. "group": "pole-les" (Pole a les) → povolené "category":
+   - "Traktory" (poľnohospodárske traktory s vlečkou, pluhom či bránami)
+   - "Kombajny a zberače" (obilné kombajny, silážne rezačky, zberače úrody, lisy na balíky)
+   - "Lesné stroje" (harvestery, vyvážačky dreva, lesné kolesové traktory LKT)
+   - "Kosačky a záhrada" (záhradné traktory, ridery, komunálne a parkové kosačky, malotraktory)
+4. "group": "mesto-zima" (Mesto a zima) → povolené "category":
+   - "Smetiari" (smetiarske a zberové vozidlá na odpad)
+   - "Zametacie a čistiace autá" (mestské zametacie vozidlá, polievacie a kanalizačné autá)
+   - "Snežné pluhy a sypače" (zimné cestárske autá s radlicou a posypom, snežné frézy)
+   - "Ratraky a horské stroje" (pásové ratraky na úpravu zjazdoviek a horské snežné pracovné stroje)
 
-Pravidlá klasifikácie ("status", "isToyOrModel" a "confidence"):
-1. SKUTOČNÝ PRACOVNÝ STROJ (stavebný, poľnohospodársky, komunálny, lesný, cestný, záchranársky) → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" od 0.0 do 1.0 a vyplň všetky štandardné polia skutočného stroja ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "").
-2. MAKETA ALEBO HRAČKA PRACOVNÉHO STROJA / VOZIDLA (napr. Bruder bager, SIKU traktor, LEGO Technic žeriav, plastový sklápač na piesok, kovový model domiešavača, drevený vláčik/bager):
+Pravidlá klasifikácie ("status", "group", "category", "isToyOrModel" a "confidence"):
+1. SKUTOČNÝ PRACOVNÝ ALEBO ÚŽITKOVÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" od 0.0 do 1.0, vyber presne jednu zo 4 skupín "group" a presne jednu z 20 podkategórií "category" vyššie (pre netypické pracovné stroje použi "group": "stavba" a "category": "Špeciálne stroje") a vyplň štandardné polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "").
+2. MAKETA ALEBO HRAČKA PRACOVNÉHO STROJA (napr. Bruder bager, SIKU traktor, LEGO Technic žeriav, plastový sklápač na piesok, kovový model domiešavača):
    - Nastav "status": "ok", "isMachine": true, "isToyOrModel": true.
-   - Nastav "category": PRESNE "Moje hračky" a "categoryEmoji": "🧸".
+   - Nastav "group" a "category" presne podľa typu pracovného stroja z 20 podkategórií vyššie (napr. hračkársky bager → "group": "stavba", "category": "Bagre"; hračkársky traktor → "group": "pole-les", "category": "Traktory").
+   - Nastav "categoryEmoji": "🧸".
    - Nastav "toyManufacturer": výrobca hračky/makety (napr. "Bruder", "SIKU", "LEGO Technic", "Dickie Toys", "Lena", "Wader", "Majorette"), ak je viditeľný alebo spoľahlivo rozpoznateľný; inak "".
-   - Nastav "toyDimensions": rozmery (a prípadne mierku) hračky, napr. "1:16 • 41 × 17 × 25 cm" alebo "1:50 • 18 × 7 × 9 cm", IBA vtedy, ak konkrétny model hračky spoľahlivo poznáš a vieš uviesť reálne rozmery; ak rozmery nevieš spoľahlivo určiť (napr. bežná neznačková hračka), nechaj "" (NEVYMÝŠĽAJ odhady!).
-   - Ak ide o PRESNÚ REPLIKU / LICENCOVANÚ MAKETU skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion, LEGO Volvo L350F, CAT, Liebherr, John Deere, Mercedes-Benz Arocs):
-     * Nastav "isExactReplica": true.
-     * Nastav "originalMachineName": presný názov skutočného originálneho stroja (napr. "JCB 3CX Eco", "Claas Xerion 5000", "Caterpillar 320").
-     * Nastav "exactName": zrozumiteľný slovenský názov repliky s názvom originálu (napr. "Traktorbager JCB 3CX Eco").
-     * Nastav "shortDescription": 1 výstižná slovenská veta o tejto hračke/makete.
-     * Nastav "detailedDescription": 1 až 2 krátke zaujímavé vety o tom, čo dokáže skutočná predloha tohto stroja.
-   - Ak ide o OSTATNÚ / BEŽNÚ HRAČKU stroja (nie je presnou replikou konkrétneho modelu, napr. obyčajný žltý plastový bager na piesok, drevený nákladiak):
-     * Nastav "isExactReplica": false.
-     * Nastav "originalMachineName": "".
-     * Nastav "exactName": krátky hravý slovenský názov hračky (napr. "Plastový bager na piesok", "Žltý hračkársky sklápač").
-     * Nastav "shortDescription": IBA 1 krátky opis hračky (1 jednoduchá veta).
-     * Nastav "detailedDescription": "" (nechaj prázdne!).
+   - Nastav "toyDimensions": rozmery (a prípadne mierku) hračky, napr. "1:16 • 41 × 17 × 25 cm", IBA vtedy, ak konkrétny model hračky spoľahlivo poznáš; inak "" (NEVYMÝŠĽAJ odhady!).
+   - Ak ide o PRESNÚ REPLIKU / LICENCOVANÚ MAKETU skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion, LEGO Volvo L350F):
+     * Nastav "isExactReplica": true, "originalMachineName": presný názov skutočného stroja, "exactName": slovenský názov s názvom originálu, "shortDescription": 1 výstižná veta o hračke, "detailedDescription": 1–2 zaujímavé vety o skutočnej predlohe.
+   - Ak ide o OSTATNÚ / BEŽNÚ HRAČKU stroja:
+     * Nastav "isExactReplica": false, "originalMachineName": "", "exactName": krátky hravý názov hračky, "shortDescription": 1 jednoduchá veta, "detailedDescription": "".
    - Pri všetkých hračkách ("isToyOrModel": true) nechaj "chassis": "", "weight": "", "capacityOrReach": "".
-3. Ak je fotka príliš rozmazaná, príliš tmavá alebo je objekt príliš ďaleko na spoľahlivé rozpoznanie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, nízku "confidence" (pod 0.45) a do "retryHint" napíš krátku veselú 1–2 vetnú hlášku pre 3-ročné dieťa (napr. aby telefón chvíľku nehybne podržal a cvakol stroj znova).
-4. Ak na fotke NIE JE pracovný stroj ani hračka/maketa pracovného stroja (napr. nábytok, stena, jedlo, zviera, plyšák, bábika, bežné osobné auto) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, nízku "confidence" a do "retryHint" napíš hravú 1–2 vetnú hlášku pre 3-ročné dieťa (môže priateľsky naznačiť, že hľadáme bager, traktor, žeriav alebo hračkársky nákladiak).
-5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
+3. Ak je fotka príliš rozmazaná, príliš tmavá alebo je objekt príliš ďaleko na spoľahlivé rozpoznanie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": "", "category": "", nízku "confidence" (pod 0.45) a do "retryHint" napíš krátku veselú 1–2 vetnú hlášku pre 3-ročné dieťa.
+4. Ak na fotke NIE JE pracovný stroj ani hračka pracovného stroja (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, stena, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": "", "category": "", nízku "confidence" a do "retryHint" napíš hravú 1–2 vetnú hlášku pre 3-ročné dieťa (že hľadáme bager, traktor, žeriav alebo nákladiak).
+5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": "", "category": "", prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
 
 Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
 - "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine".
 - "confidence": číslo od 0.0 do 1.0 vyjadrujúce mieru istoty rozpoznania.
-- "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine" alebo nízkej istote; pri jasnom stroji/hračke "").
+- "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine" alebo nízkej istote; pri jasnom stroji "").
 - "isMachine": boolean (true iba keď "status" === "ok"; inak false).
+- "group": pri "status" === "ok" presne jedna z hodnôt "stavba", "nakladiaky", "pole-les", "mesto-zima"; inak "".
+- "category": pri "status" === "ok" presne jedna z 20 podkategórií uvedených vyššie; inak "".
 - "isToyOrModel": boolean (true ak ide o hračku alebo maketu pracovného stroja, false pre skutočný stroj).
 - "isExactReplica": boolean (true iba ak ide o hračku/maketu, ktorá je presnou replikou skutočnej značky a modelu stroja; inak false).
-- "originalMachineName": presný názov skutočného stroja pri presnej replike (napr. "JCB 3CX Eco", "Volvo L120H"), inak "".
-- "toyManufacturer": výrobca hračky/makety (napr. "Bruder", "SIKU", "LEGO Technic", "Lena", "Dickie Toys"), ak je rozpoznateľný; inak "".
-- "toyDimensions": mierka a/alebo rozmery hračky (napr. "1:16 • 41 × 17 × 25 cm"), iba ak ich spoľahlivo poznáš pre daný model; inak "".
+- "originalMachineName": presný názov skutočného stroja pri presnej replike, inak "".
+- "toyManufacturer": výrobca hračky/makety, ak je rozpoznateľný; inak "".
+- "toyDimensions": mierka a/alebo rozmery hračky, iba ak ich spoľahlivo poznáš; inak "".
 - "detectedObjectLabel": krátky slovenský názov objektu na fotke (pri ľuďoch/tvárach nechaj "").
-- "category": pri hračkách a maketách VŽDY presne "Moje hračky"; pri skutočných strojoch stručný slovenský názov kategórie stroja v množnom čísle (1 až 2 slová s veľkým začiatočným písmenom, napr. "Bagre", "Domiešavače", "Žeriavy", "Traktory", "Nákladiaky", "Cestné valce", "Hasičské autá", "Kombajny").${existingHint}
-- "categoryEmoji": pri "Moje hračky" vždy "🧸"; pri skutočných strojoch presne jedno najvýstižnejšie emoji (napr. "🚜", "🚒", "🏗️", "🚛", "🚑", "🚧").
-- "exactName": čo najpresnejší slovenský názov stroja (pri skutočnom stroji aj značka a model; pri replike typ + názov originálu; pri bežnej hračke krátky názov hračky).
+- "categoryEmoji": pri hračkách "🧸", pri skutočných strojoch jedno výstižné emoji (napr. "🚜", "🏗️", "🚛", "❄️").
+- "exactName": čo najpresnejší slovenský názov stroja (pri skutočnom stroji aj značka a model).
 - "colorName": skutočná farba stroja/hračky z fotky po slovensky.
 - "colorHex": platný 6-miestny HEX kód hlavnej farby na fotke (napr. "#FFB800", "#DC2626", "#16A34A").
 - "shortDescription": 1 výstižná slovenská veta opisujúca stroj alebo hračku.
-- "detailedDescription": pri skutočnom stroji 2–3 vety o častiach a práci stroja; pri presnej replike 1–2 zaujímavé vety o skutočnej predlohe; pri ostatných bežných hračkách prázdny reťazec "".
+- "detailedDescription": pri skutočnom stroji 2–3 vety o častiach a práci stroja; pri presnej replike 1–2 vety o skutočnej predlohe; pri bežných hračkách "".
 - "chassis": typ podvozku pri skutočnom stroji (pri hračkách "").
 - "weight": odhadovaná hmotnosť pri skutočnom stroji (pri hračkách "").
 - "capacityOrReach": hlavný technický údaj pri skutočnom stroji (pri hračkách "").`;
@@ -90,13 +106,20 @@ const RESPONSE_SCHEMA = {
     confidence: { type: 'NUMBER' },
     retryHint: { type: 'STRING' },
     isMachine: { type: 'BOOLEAN' },
+    group: {
+      type: 'STRING',
+      enum: [...GROUP_IDS, ''],
+    },
+    category: {
+      type: 'STRING',
+      enum: [...ALL_SUBCATEGORY_NAMES, ''],
+    },
     isToyOrModel: { type: 'BOOLEAN' },
     isExactReplica: { type: 'BOOLEAN' },
     originalMachineName: { type: 'STRING' },
     toyManufacturer: { type: 'STRING' },
     toyDimensions: { type: 'STRING' },
     detectedObjectLabel: { type: 'STRING' },
-    category: { type: 'STRING' },
     categoryEmoji: { type: 'STRING' },
     exactName: { type: 'STRING' },
     colorName: { type: 'STRING' },
@@ -112,13 +135,14 @@ const RESPONSE_SCHEMA = {
     'confidence',
     'retryHint',
     'isMachine',
+    'group',
+    'category',
     'isToyOrModel',
     'isExactReplica',
     'originalMachineName',
     'toyManufacturer',
     'toyDimensions',
     'detectedObjectLabel',
-    'category',
     'categoryEmoji',
     'exactName',
     'colorName',
@@ -470,11 +494,12 @@ export default async function handler(req, res) {
 
   const imageBase64 = (body?.imageBase64 || '').trim();
   const mimeType = (body?.mimeType || 'image/jpeg').trim();
-  const existingCategories = Array.isArray(body?.existingCategories)
-    ? body.existingCategories
-    : [];
+  // Always enforce the authoritative server-side 2-level taxonomy prompt unless custom prompt already specifies "group"
+  const clientPrompt = (body?.prompt || '').trim();
   const promptText =
-    (body?.prompt || '').trim() || buildDefaultMachinePrompt(existingCategories);
+    clientPrompt && clientPrompt.includes('"group"') && clientPrompt.includes('mesto-zima')
+      ? clientPrompt
+      : buildDefaultMachinePrompt();
 
   if (!imageBase64) {
     return res.status(400).json({ error: 'Chýba obrázok stroja (imageBase64).' });
@@ -556,7 +581,6 @@ export default async function handler(req, res) {
             geminiRes.status === 502 ||
             geminiRes.status === 504;
 
-          // Brief retry on primary model if 503/5xx, otherwise immediately switch to fallback model
           if (isServerOverload && attempt < maxAttempts) {
             if (retryDelayMs > 0) {
               await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
@@ -629,24 +653,33 @@ export default async function handler(req, res) {
     }
   }
 
-  // Enforce consistent toy/model structure before returning to client
+  // 7. Enforce strict 2-level taxonomy (group + 20 subcategories) & toy consistency
   if (parsedResult && parsedResult.status === 'ok') {
-    const rawCatNorm = String(parsedResult.category || '')
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim();
-    const isToy =
-      Boolean(parsedResult.isToyOrModel) ||
-      rawCatNorm === 'moje hracky' ||
-      rawCatNorm === 'hracky';
+    const hintText = [
+      parsedResult.exactName,
+      parsedResult.originalMachineName,
+      parsedResult.shortDescription,
+      parsedResult.detectedObjectLabel,
+    ]
+      .filter(Boolean)
+      .join(' ');
 
+    const resolved = normalizeTaxonomyPair(
+      parsedResult.group,
+      parsedResult.category,
+      hintText
+    );
+    const subMeta = getSubcategoryMeta(resolved.category);
+
+    parsedResult.group = resolved.group;
+    parsedResult.category = resolved.category;
+
+    const isToy = Boolean(parsedResult.isToyOrModel);
     if (isToy) {
       const originalName = String(parsedResult.originalMachineName || '').trim();
       const isReplica = Boolean(parsedResult.isExactReplica && originalName);
       parsedResult.isToyOrModel = true;
       parsedResult.isExactReplica = isReplica;
-      parsedResult.category = 'Moje hračky';
       parsedResult.categoryEmoji = '🧸';
       parsedResult.originalMachineName = isReplica ? originalName : '';
       parsedResult.toyManufacturer = String(parsedResult.toyManufacturer || '').trim();
@@ -663,7 +696,13 @@ export default async function handler(req, res) {
       parsedResult.originalMachineName = '';
       parsedResult.toyManufacturer = '';
       parsedResult.toyDimensions = '';
+      parsedResult.categoryEmoji =
+        String(parsedResult.categoryEmoji || '').trim() || subMeta.emoji || '🚜';
     }
+  } else if (parsedResult) {
+    parsedResult.group = '';
+    parsedResult.category = '';
+    parsedResult.isMachine = false;
   }
 
   return res.status(200).json({

@@ -1,0 +1,509 @@
+/**
+ * Centrálna 2-úrovňová stromová taxonómia strojov pre Garáž strojov:
+ * 4 hlavné skupiny (group-*) -> 20 podkategórií (sub-*)
+ * + spätná kompatibilita pre staršie záznamy z Firestore, IndexedDB a SEED_MACHINES.
+ */
+
+export const CATEGORY_GROUPS = [
+  {
+    id: 'stavba',
+    label: 'Stavba',
+    icon: 'group-stavba',
+    bg: '#FFB800',
+    ledge: '#9E7200',
+    text: '#1F1600',
+    subcategories: [
+      {
+        name: 'Bagre',
+        icon: 'sub-bagre',
+        soundType: 'excavator',
+        rankTitle: 'Bagrista',
+        emoji: '🚜',
+      },
+      {
+        name: 'Nakladače',
+        icon: 'sub-nakladace',
+        soundType: 'loader',
+        rankTitle: 'Strojník nakladača',
+        emoji: '🚜',
+      },
+      {
+        name: 'Buldozéry',
+        icon: 'sub-buldozery',
+        soundType: 'bulldozer',
+        rankTitle: 'Buldozerista',
+        emoji: '🚧',
+      },
+      {
+        name: 'Žeriavy a plošiny',
+        icon: 'sub-zeriavy-plosiny',
+        soundType: 'crane',
+        rankTitle: 'Žeriavnik',
+        emoji: '🏗️',
+      },
+      {
+        name: 'Miešačky a betón',
+        icon: 'sub-miesacky-beton',
+        soundType: 'mixer',
+        rankTitle: 'Betonár',
+        emoji: '🚛',
+      },
+      {
+        name: 'Valce a cestári',
+        icon: 'sub-valce-cestari',
+        soundType: 'roller',
+        rankTitle: 'Cestár',
+        emoji: '🚧',
+      },
+      {
+        name: 'Špeciálne stroje',
+        icon: 'sub-specialne-stroje',
+        soundType: 'special',
+        rankTitle: 'Majster špeciálov',
+        emoji: '⚙️',
+      },
+    ],
+  },
+  {
+    id: 'nakladiaky',
+    label: 'Nákladiaky',
+    icon: 'group-nakladiaky',
+    bg: '#FF5500',
+    ledge: '#822700',
+    text: '#FFFFFF',
+    subcategories: [
+      {
+        name: 'Sklápače',
+        icon: 'sub-sklapace',
+        soundType: 'dump-truck',
+        rankTitle: 'Vodič sklápača',
+        emoji: '🚛',
+      },
+      {
+        name: 'Kamióny a valníky',
+        icon: 'sub-kamiony-valniky',
+        soundType: 'highway-truck',
+        rankTitle: 'Kamionista',
+        emoji: '🚚',
+      },
+      {
+        name: 'Cisterny',
+        icon: 'sub-cisterny',
+        soundType: 'tanker',
+        rankTitle: 'Cisternár',
+        emoji: '🚛',
+      },
+      {
+        name: 'Odťahovky a prepravníky',
+        icon: 'sub-odtahovky',
+        soundType: 'tow-truck',
+        rankTitle: 'Odťahovkár',
+        emoji: '🛻',
+      },
+      {
+        name: 'Vysokozdvižné vozíky',
+        icon: 'sub-voziky',
+        soundType: 'forklift',
+        rankTitle: 'Skladník',
+        emoji: '🏗️',
+      },
+    ],
+  },
+  {
+    id: 'pole-les',
+    label: 'Pole a les',
+    icon: 'group-pole-les',
+    bg: '#2ECC71',
+    ledge: '#188A48',
+    text: '#052E16',
+    subcategories: [
+      {
+        name: 'Traktory',
+        icon: 'sub-traktory',
+        soundType: 'tractor',
+        rankTitle: 'Traktorista',
+        emoji: '🚜',
+      },
+      {
+        name: 'Kombajny a zberače',
+        icon: 'sub-kombajny',
+        soundType: 'combine',
+        rankTitle: 'Kombajnista',
+        emoji: '🌾',
+      },
+      {
+        name: 'Lesné stroje',
+        icon: 'sub-lesne-stroje',
+        soundType: 'forestry',
+        rankTitle: 'Lesník',
+        emoji: '🌲',
+      },
+      {
+        name: 'Kosačky a záhrada',
+        icon: 'sub-kosacky',
+        soundType: 'mower',
+        rankTitle: 'Záhradník',
+        emoji: '🌿',
+      },
+    ],
+  },
+  {
+    id: 'mesto-zima',
+    label: 'Mesto a zima',
+    icon: 'group-mesto-zima',
+    bg: '#00D8F1',
+    ledge: '#007A89',
+    text: '#04252E',
+    subcategories: [
+      {
+        name: 'Smetiari',
+        icon: 'sub-smetiari',
+        soundType: 'garbage-truck',
+        rankTitle: 'Smetiar',
+        emoji: '♻️',
+      },
+      {
+        name: 'Zametacie a čistiace autá',
+        icon: 'sub-zametacie',
+        soundType: 'sweeper',
+        rankTitle: 'Mestský čistič',
+        emoji: '🧹',
+      },
+      {
+        name: 'Snežné pluhy a sypače',
+        icon: 'sub-snezne-pluhy',
+        soundType: 'snowplow',
+        rankTitle: 'Zimný cestár',
+        emoji: '❄️',
+      },
+      {
+        name: 'Ratraky a horské stroje',
+        icon: 'sub-ratraky',
+        soundType: 'snowcat',
+        rankTitle: 'Ratrakár',
+        emoji: '🏔️',
+      },
+    ],
+  },
+];
+
+export const GROUP_IDS = CATEGORY_GROUPS.map((g) => g.id);
+
+export const ALL_SUBCATEGORIES = CATEGORY_GROUPS.flatMap((group) =>
+  group.subcategories.map((sub) => ({
+    ...sub,
+    groupId: group.id,
+    groupLabel: group.label,
+    groupIcon: group.icon,
+    bg: group.bg,
+    ledge: group.ledge,
+    text: group.text,
+  }))
+);
+
+export const ALL_SUBCATEGORY_NAMES = ALL_SUBCATEGORIES.map((s) => s.name);
+
+export function normalizeSlovakKey(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const GROUP_BY_ID = new Map(CATEGORY_GROUPS.map((g) => [g.id, g]));
+const GROUP_BY_NORM = new Map();
+for (const g of CATEGORY_GROUPS) {
+  GROUP_BY_NORM.set(normalizeSlovakKey(g.id), g);
+  GROUP_BY_NORM.set(normalizeSlovakKey(g.label), g);
+  GROUP_BY_NORM.set(normalizeSlovakKey(g.icon.replace(/^group-/, '')), g);
+}
+
+const SUB_BY_NAME = new Map(ALL_SUBCATEGORIES.map((s) => [s.name, s]));
+const SUB_BY_NORM = new Map(
+  ALL_SUBCATEGORIES.map((s) => [normalizeSlovakKey(s.name), s])
+);
+for (const s of ALL_SUBCATEGORIES) {
+  SUB_BY_NORM.set(normalizeSlovakKey(s.icon), s);
+  SUB_BY_NORM.set(normalizeSlovakKey(s.icon.replace(/^sub-/, '')), s);
+}
+
+// Explicitné aliasy pre staré jednovrstvové kategórie z predchádzajúcich verzií aplikácie
+const LEGACY_CATEGORY_EXACT_MAP = new Map([
+  ['bagre', 'Bagre'],
+  ['bager', 'Bagre'],
+  ['rypadla', 'Bagre'],
+  ['rypadlo', 'Bagre'],
+  ['minibagre', 'Bagre'],
+  ['traktorbagre', 'Bagre'],
+  ['nakladace', 'Nakladače'],
+  ['nakladac', 'Nakladače'],
+  ['celne nakladace', 'Nakladače'],
+  ['smykom riadene nakladace', 'Nakladače'],
+  ['teleskopicke manipulatory', 'Nakladače'],
+  ['manipulatory', 'Nakladače'],
+  ['buldozery', 'Buldozéry'],
+  ['buldozer', 'Buldozéry'],
+  ['hrnace', 'Buldozéry'],
+  ['zeriavy', 'Žeriavy a plošiny'],
+  ['zeriav', 'Žeriavy a plošiny'],
+  ['autozeriavy', 'Žeriavy a plošiny'],
+  ['plosiny', 'Žeriavy a plošiny'],
+  ['montazne plosiny', 'Žeriavy a plošiny'],
+  ['zdvihacie plosiny', 'Žeriavy a plošiny'],
+  ['domiesavace', 'Miešačky a betón'],
+  ['domiesavac', 'Miešačky a betón'],
+  ['miesacky', 'Miešačky a betón'],
+  ['miesacka', 'Miešačky a betón'],
+  ['betonpumpy', 'Miešačky a betón'],
+  ['cerpadla betonu', 'Miešačky a betón'],
+  ['valce', 'Valce a cestári'],
+  ['valec', 'Valce a cestári'],
+  ['cestne valce', 'Valce a cestári'],
+  ['finisery', 'Valce a cestári'],
+  ['cestne frezy', 'Valce a cestári'],
+  ['grejdre', 'Valce a cestári'],
+  ['cestari', 'Valce a cestári'],
+  ['specialne stroje', 'Špeciálne stroje'],
+  ['vrtne supravy', 'Špeciálne stroje'],
+  ['hasicske auta', 'Špeciálne stroje'],
+  ['zachranarske stroje', 'Špeciálne stroje'],
+  ['zeleznicne stroje', 'Špeciálne stroje'],
+  ['sklapace', 'Sklápače'],
+  ['sklapac', 'Sklápače'],
+  ['dampery', 'Sklápače'],
+  ['vyklapace', 'Sklápače'],
+  ['kamiony', 'Kamióny a valníky'],
+  ['kamion', 'Kamióny a valníky'],
+  ['tahace', 'Kamióny a valníky'],
+  ['valniky', 'Kamióny a valníky'],
+  ['kamiony a tahace', 'Kamióny a valníky'],
+  ['cisterny', 'Cisterny'],
+  ['cisterna', 'Cisterny'],
+  ['odtahovky', 'Odťahovky a prepravníky'],
+  ['odtahovka', 'Odťahovky a prepravníky'],
+  ['prepravniky', 'Odťahovky a prepravníky'],
+  ['podvalniky', 'Odťahovky a prepravníky'],
+  ['vysokozdvizne voziky', 'Vysokozdvižné vozíky'],
+  ['voziky', 'Vysokozdvižné vozíky'],
+  ['paletove voziky', 'Vysokozdvižné vozíky'],
+  ['jasterice', 'Vysokozdvižné vozíky'],
+  ['traktory', 'Traktory'],
+  ['traktor', 'Traktory'],
+  ['kombajny', 'Kombajny a zberače'],
+  ['kombajn', 'Kombajny a zberače'],
+  ['rezacky', 'Kombajny a zberače'],
+  ['zberace', 'Kombajny a zberače'],
+  ['lesne stroje', 'Lesné stroje'],
+  ['harvestery', 'Lesné stroje'],
+  ['vyvazacky', 'Lesné stroje'],
+  ['lesne traktory', 'Lesné stroje'],
+  ['kosacky', 'Kosačky a záhrada'],
+  ['kosacka', 'Kosačky a záhrada'],
+  ['zahradne traktory', 'Kosačky a záhrada'],
+  ['malotraktory', 'Kosačky a záhrada'],
+  ['smetiari', 'Smetiari'],
+  ['smetiarske auta', 'Smetiari'],
+  ['smetiarske auto', 'Smetiari'],
+  ['odpadove vozidla', 'Smetiari'],
+  ['zametacie auta', 'Zametacie a čistiace autá'],
+  ['cistiace auta', 'Zametacie a čistiace autá'],
+  ['polievacie auta', 'Zametacie a čistiace autá'],
+  ['komunalne auta', 'Zametacie a čistiace autá'],
+  ['snezne pluhy', 'Snežné pluhy a sypače'],
+  ['sypace', 'Snežné pluhy a sypače'],
+  ['snezne frezy', 'Snežné pluhy a sypače'],
+  ['zimna udrzba', 'Snežné pluhy a sypače'],
+  ['ratraky', 'Ratraky a horské stroje'],
+  ['ratrak', 'Ratraky a horské stroje'],
+  ['horske stroje', 'Ratraky a horské stroje'],
+]);
+
+const KEYWORD_RULES = [
+  { pattern: /\b(ratrak|snezn[ey]\s*pas|svahov|pistenbully|prinoth)\b/, target: 'Ratraky a horské stroje' },
+  { pattern: /\b(snezn\w*\s*pluh|sypac|snezn\w*\s*frez|odhrnac|posyp)\b/, target: 'Snežné pluhy a sypače' },
+  { pattern: /\b(smetiar\w*|odpad\w*|kuka\s*voz|kontajner\w*\s*odpad)\b/, target: 'Smetiari' },
+  { pattern: /\b(zametac\w*|cistiac\w*|polievac\w*|kanalizac\w*|kropiac\w*)\b/, target: 'Zametacie a čistiace autá' },
+  { pattern: /\b(domiesavac\w*|miesack\w*|beton\w*|autodomiesavac\w*|mix\b)/, target: 'Miešačky a betón' },
+  { pattern: /\b(zeriav\w*|autozeriav\w*|plosin\w*|zdvihac\w*\s*plosin)\b/, target: 'Žeriavy a plošiny' },
+  { pattern: /\b(valec|valce|valcov\w*|finiser\w*|asfalt\w*|cestn\w*\s*frez\w*|grejder\w*|grader)\b/, target: 'Valce a cestári' },
+  { pattern: /\b(buldozer\w*|dozer\w*|hrnac\w*)\b/, target: 'Buldozéry' },
+  { pattern: /\b(traktorbager\w*|bager\w*|bagr\w*|rypadl\w*|minibag\w*|kracajuc\w*)\b/, target: 'Bagre' },
+  { pattern: /\b(nakladac\w*|manipulator\w*|telehandler|smykom\s*riaden\w*|bobcat|unc\b)/, target: 'Nakladače' },
+  { pattern: /\b(kombajn\w*|rezack\w*|zberac\w*|obiln\w*|lexion|claas\s*jaguar)\b/, target: 'Kombajny a zberače' },
+  { pattern: /\b(lesn\w*|harvest\w*|vyvazac\w*|forwarder|skidder|lkt\b|ukt\b|drevorub\w*)\b/, target: 'Lesné stroje' },
+  { pattern: /\b(kosack\w*|krovinorez\w*|zahradn\w*\s*traktor\w*|mulcovac\w*|malotraktor\w*|rider\b)/, target: 'Kosačky a záhrada' },
+  { pattern: /\b(traktor\w*|zetor\w*|fendt\w*|john\s*deere|new\s*holland|massey|valtra)\b/, target: 'Traktory' },
+  { pattern: /\b(cistern\w*|fekal\w*|palivov\w*)\b/, target: 'Cisterny' },
+  { pattern: /\b(odtahov\w*|prepravnik\w*|podvalnik\w*|autopreprav\w*)\b/, target: 'Odťahovky a prepravníky' },
+  { pattern: /\b(vysokozdviz\w*|vozik\w*|jasteric\w*|paletov\w*|retrak\w*|jungheinrich|linde\s*h)\b/, target: 'Vysokozdvižné vozíky' },
+  { pattern: /\b(kamion\w*|valnik\w*|tahac\w*|naves\w*|suprav\w*|plachtov\w*|kontajnerov\w*)\b/, target: 'Kamióny a valníky' },
+  { pattern: /\b(sklapac\w*|damper\w*|dumper\w*|vyklapac\w*|korb\w*|tatra\b|arocs\b|kipper)\b/, target: 'Sklápače' },
+  { pattern: /\b(nakladiak\w*|nakladn\w*\s*aut\w*)\b/, target: 'Sklápače' },
+];
+
+export function getGroupById(groupId) {
+  if (!groupId) return null;
+  return GROUP_BY_ID.get(groupId) || GROUP_BY_NORM.get(normalizeSlovakKey(groupId)) || null;
+}
+
+export function getSubcategoryMeta(categoryName) {
+  if (!categoryName) return SUB_BY_NAME.get('Špeciálne stroje');
+  const direct = SUB_BY_NAME.get(categoryName);
+  if (direct) return direct;
+  const byNorm = SUB_BY_NORM.get(normalizeSlovakKey(categoryName));
+  if (byNorm) return byNorm;
+  const resolved = normalizeTaxonomyPair('', categoryName);
+  return SUB_BY_NAME.get(resolved.category) || SUB_BY_NAME.get('Špeciálne stroje');
+}
+
+/**
+ * Normalizuje ľubovoľnú dvojicu (group, category) + doplnkový kontext názvu/popisu
+ * na platnú dvojicu z novej 2-úrovňovej stromovej štruktúry (4 skupiny -> 20 podkategórií).
+ */
+export function normalizeTaxonomyPair(rawGroup, rawCategory, hintText = '') {
+  const catNorm = normalizeSlovakKey(rawCategory);
+  const groupObj = getGroupById(rawGroup);
+
+  // 1. Ak je category už presne jedna z 20 podkategórií, vráť ju a jej nadradenú skupinu
+  if (catNorm && SUB_BY_NORM.has(catNorm)) {
+    const sub = SUB_BY_NORM.get(catNorm);
+    return {
+      group: sub.groupId,
+      category: sub.name,
+      subcategoryIcon: sub.icon,
+      groupIcon: sub.groupIcon,
+      soundType: sub.soundType,
+    };
+  }
+
+  // 2. Špecifické staré kategórie ("Nákladiaky" najskôr spresníme podľa názvu stroja, ak je k dispozícii)
+  const isGenericLegacy =
+    !catNorm ||
+    catNorm === 'nakladiaky' ||
+    catNorm === 'moje hracky' ||
+    catNorm === 'hracky' ||
+    catNorm === 'pracovne stroje' ||
+    catNorm === 'stavebne stroje';
+
+  if (!isGenericLegacy && LEGACY_CATEGORY_EXACT_MAP.has(catNorm)) {
+    const mappedName = LEGACY_CATEGORY_EXACT_MAP.get(catNorm);
+    const sub = SUB_BY_NAME.get(mappedName);
+    if (sub) {
+      return {
+        group: sub.groupId,
+        category: sub.name,
+        subcategoryIcon: sub.icon,
+        groupIcon: sub.groupIcon,
+        soundType: sub.soundType,
+      };
+    }
+  }
+
+  // 3. Analýza kľúčových slov z názvu, originálneho modelu, popisu aj starého názvu kategórie
+  const combinedNorm = normalizeSlovakKey(`${rawCategory || ''} ${hintText || ''}`);
+  if (combinedNorm) {
+    for (const rule of KEYWORD_RULES) {
+      if (rule.pattern.test(combinedNorm)) {
+        const sub = SUB_BY_NAME.get(rule.target);
+        if (sub) {
+          return {
+            group: sub.groupId,
+            category: sub.name,
+            subcategoryIcon: sub.icon,
+            groupIcon: sub.groupIcon,
+            soundType: sub.soundType,
+          };
+        }
+      }
+    }
+  }
+
+  // 4. Ak bola stará kategória všeobecne "Nákladiaky" bez bližšieho kľúčového slova -> Sklápače
+  if (catNorm === 'nakladiaky') {
+    const sub = SUB_BY_NAME.get('Sklápače');
+    return {
+      group: sub.groupId,
+      category: sub.name,
+      subcategoryIcon: sub.icon,
+      groupIcon: sub.groupIcon,
+      soundType: sub.soundType,
+    };
+  }
+
+  // 5. Ak máme platnú skupinu, vyber vhodnú predvolenú podkategóriu danej skupiny
+  if (groupObj) {
+    const fallbackByGroup = {
+      stavba: 'Špeciálne stroje',
+      nakladiaky: 'Sklápače',
+      'pole-les': 'Traktory',
+      'mesto-zima': 'Zametacie a čistiace autá',
+    };
+    const sub =
+      SUB_BY_NAME.get(fallbackByGroup[groupObj.id]) || groupObj.subcategories[0];
+    const enriched = SUB_BY_NAME.get(sub.name);
+    return {
+      group: enriched.groupId,
+      category: enriched.name,
+      subcategoryIcon: enriched.icon,
+      groupIcon: enriched.groupIcon,
+      soundType: enriched.soundType,
+    };
+  }
+
+  // 6. Bezpečný fallback pre netypické pracovné stroje
+  const special = SUB_BY_NAME.get('Špeciálne stroje');
+  return {
+    group: special.groupId,
+    category: special.name,
+    subcategoryIcon: special.icon,
+    groupIcon: special.groupIcon,
+    soundType: special.soundType,
+  };
+}
+
+/**
+ * Normalizuje celý objekt stroja zo staršej verzie DB (Firestore, IndexedDB, SEED_MACHINES)
+ * bez straty akýchkoľvek používateľských dát (vrátane príznakov hračiek/makiet).
+ */
+export function normalizeMachineRecord(record) {
+  if (!record || typeof record !== 'object') return record;
+
+  const oldCatNorm = normalizeSlovakKey(record.category);
+  const inferredToy =
+    Boolean(record.isToyOrModel) ||
+    oldCatNorm === 'moje hracky' ||
+    oldCatNorm === 'hracky';
+
+  const hintText = [
+    record.exactName,
+    record.name,
+    record.originalMachineName,
+    record.shortDescription,
+    record.subtitle,
+    record.detailedDescription,
+    record.funFact,
+    record.detectedObjectLabel,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const resolved = normalizeTaxonomyPair(record.group, record.category, hintText);
+  const subMeta = getSubcategoryMeta(resolved.category);
+
+  return {
+    ...record,
+    group: resolved.group,
+    category: resolved.category,
+    subcategoryIcon: resolved.subcategoryIcon,
+    soundType: resolved.soundType,
+    isToyOrModel: inferredToy,
+    categoryEmoji: inferredToy ? '🧸' : record.categoryEmoji || subMeta.emoji || '🚜',
+  };
+}
+
+export function getRankTitleForCategory(categoryName) {
+  const sub = getSubcategoryMeta(categoryName);
+  return sub?.rankTitle || 'Strojník';
+}

@@ -1,4 +1,5 @@
 import L from 'leaflet';
+import { ICONS } from './icons.js';
 
 let activeMapInstance = null;
 
@@ -15,7 +16,7 @@ export function mountDetailMap(containerEl, machine) {
 
   const lat = typeof machine.lat === 'number' ? machine.lat : 49.0594;
   const lng = typeof machine.lng === 'number' ? machine.lng : 20.2952;
-  const displayName = machine.exactName || machine.name || 'Stavebný stroj';
+  const displayName = machine.exactName || machine.name || 'Pracovný stroj';
 
   containerEl.innerHTML = `
     <svg viewBox="0 0 360 280" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;" aria-hidden="true">
@@ -50,30 +51,28 @@ export function mountDetailMap(containerEl, machine) {
 
     tileLayer.addTo(map);
 
-    const pinColor = machine.colorHex || '#FF5500';
     const pinHtml = `
-      <div style="position:relative;width:48px;height:48px;display:flex;align-items:center;justify-content:center;">
-        <span style="position:absolute;width:44px;height:44px;border-radius:50%;background:rgba(255,85,0,0.34);animation:pulseRing 1.8s infinite ease-in-out;"></span>
-        <svg viewBox="0 0 38 46" width="40" height="46" style="position:relative;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.55));">
-          <path d="M19 2C9.6 2 2 9.6 2 19c0 11.8 17 25 17 25s17-13.2 17-25C36 9.6 28.4 2 19 2z" fill="#FF5500" stroke="#FFFFFF" stroke-width="3"/>
-          <circle cx="19" cy="18" r="7.5" fill="${escapeHtml(pinColor)}"/>
-        </svg>
+      <div style="position:relative;width:54px;height:54px;display:flex;align-items:center;justify-content:center;">
+        <span style="position:absolute;width:46px;height:46px;border-radius:50%;background:rgba(255,85,0,0.34);animation:pulseRing 1.8s infinite ease-in-out;"></span>
+        <span style="position:relative;width:48px;height:48px;display:inline-flex;filter:drop-shadow(0 5px 10px rgba(0,0,0,0.5));">
+          ${ICONS['ui-map-pin']}
+        </span>
       </div>
     `;
 
     const icon = L.divIcon({
       className: 'custom-machine-pin',
       html: pinHtml,
-      iconSize: [48, 48],
-      iconAnchor: [24, 44],
-      popupAnchor: [0, -40],
+      iconSize: [54, 54],
+      iconAnchor: [27, 46],
+      popupAnchor: [0, -42],
     });
 
     const marker = L.marker([lat, lng], { icon }).addTo(map);
     marker.bindPopup(
       `<div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:13px;color:#14171c;line-height:1.35;">
         <div>${escapeHtml(displayName)}</div>
-        <div style="color:#64748b;font-weight:700;font-size:12px;margin-top:2px;">📍 ${escapeHtml(
+        <div style="color:#64748b;font-weight:700;font-size:12px;margin-top:2px;">${escapeHtml(
           machine.location || 'Poprad'
         )}</div>
       </div>`

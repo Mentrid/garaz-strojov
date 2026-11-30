@@ -1,5 +1,14 @@
 import './style.css';
-import { ICONS, getCategoryVisual } from './icons.js';
+import { ICONS, getGroupVisual, getCategoryVisual } from './icons.js';
+import {
+  CATEGORY_GROUPS,
+  getGroupById,
+  getSubcategoryMeta,
+  normalizeTaxonomyPair,
+  normalizeMachineRecord,
+  getRankTitleForCategory,
+  normalizeSlovakKey,
+} from './categories.js';
 import {
   initAndLoadMachines,
   saveMachineToDB,
@@ -31,7 +40,13 @@ import {
 } from './gemini.js';
 import { mountDetailMap, destroyDetailMap } from './map.js';
 import { checkImageQuality } from './image-quality.js';
-import { speakSlovakHint, stopSpeaking } from './audio-tts.js';
+import {
+  playMachineSound,
+  speakMachineStory,
+  speakSlovakHint,
+  stopSpeaking,
+  isSpeaking,
+} from './audio-tts.js';
 
 const MAX_NICKNAME_LENGTH = 14;
 const NICKNAME_STORAGE_PREFIX = 'garaz_user_nickname_';
@@ -50,10 +65,13 @@ const COLOR_PRESETS = [
 
 const state = {
   theme: localStorage.getItem('garaz_theme') || 'dark',
-  screen: 'home', // 'home' | 'category' | 'detail' | 'analysis'
+  screen: 'home', // 'home' | 'detail' | 'analysis'
   machines: [],
-  activeCategory: 'Bagre',
+  activeGroup: 'all', // 'all' | 'stavba' | 'nakladiaky' | 'pole-les' | 'mesto-zima'
+  activeSubcategory: '', // '' (celá skupina) alebo presný názov jednej z 20 podkategórií
   activeMachineId: null,
+  speakingMachineId: null,
+  hornActiveId: null,
   mapModalMachine: null,
   lightboxMachine: null,
   cameraModalOpen: false,
@@ -65,8 +83,12 @@ const state = {
   inlineDraftKey: null,
   keyTestStatus: null,
   currentUser: null,
-  userNickname: (localStorage.getItem(LOCAL_NICKNAME_STORAGE) || '').trim().slice(0, MAX_NICKNAME_LENGTH),
-  pendingNickname: (localStorage.getItem(PENDING_NICKNAME_STORAGE) || '').trim().slice(0, MAX_NICKNAME_LENGTH),
+  userNickname: (localStorage.getItem(LOCAL_NICKNAME_STORAGE) || '')
+    .trim()
+    .slice(0, MAX_NICKNAME_LENGTH),
+  pendingNickname: (localStorage.getItem(PENDING_NICKNAME_STORAGE) || '')
+    .trim()
+    .slice(0, MAX_NICKNAME_LENGTH),
   nicknameModalOpen: false,
   nicknameModalDraft: '',
   settingsNicknameDraft: null,
@@ -127,11 +149,7 @@ function escapeHtml(str) {
 function isToyRecord(item) {
   if (!item) return false;
   if (item.isToyOrModel) return true;
-  const norm = String(item.category || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim();
+  const norm = normalizeSlovakKey(item.category);
   return norm === 'moje hracky' || norm === 'hracky';
 }
 
@@ -190,61 +208,25 @@ function writePendingNickname(nickname) {
   return clean;
 }
 
-function categoryToSlovakRankTitle(categoryName) {
-  const clean = String(categoryName || '').trim();
-  const norm = clean
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim();
-
-  if (!norm) return 'Strojník';
-  if (norm.includes('bager') || norm.includes('bagr') || norm.includes('rypadl')) return 'Bagrista';
-  if (norm.includes('traktor')) return 'Traktorista';
-  if (norm.includes('zeriav')) return 'Žeriavnik';
-  if (norm.includes('nakladiak') || norm.includes('sklapac') || norm.includes('tahac') || norm.includes('kamion')) return 'Kamionista';
-  if (norm.includes('domiesavac') || norm.includes('beton')) return 'Betonár';
-  if (norm.includes('valec') || norm.includes('valc') || norm.includes('finiser')) return 'Cestár';
-  if (norm.includes('buldozer') || norm.includes('grejder')) return 'Buldozerista';
-  if (norm.includes('nakladac') || norm.includes('manipulator')) return 'Strojník';
-  if (norm.includes('hasic') || norm.includes('poziar')) return 'Hasič';
-  if (norm.includes('sanit') || norm.includes('zachran')) return 'Záchranár';
-  if (norm.includes('polic')) return 'Policajt';
-  if (norm.includes('kombajn')) return 'Kombajnista';
-  if (norm.includes('vlak') || norm.includes('rusen') || norm.includes('lokomotiv')) return 'Rušňovodič';
-  if (norm.includes('smetiar') || norm.includes('komunal')) return 'Smetiar';
-  if (norm.includes('vysokozdviz') || norm.includes('jasteric')) return 'Skladník';
-  if (norm.includes('lesn') || norm.includes('harvester') || norm.includes('vyvazack')) return 'Lesník';
-  if (norm.includes('snez') || norm.includes('pluh') || norm.includes('ratrak')) return 'Ratrakár';
-  return `Majster • ${clean}`;
-}
-
 /**
- * Computes the user's dynamic Slovak rank title based on the category with the highest
- * number of real machines. Strictly ignores the toys category ("Moje hračky").
+ * Computes the user's dynamic Slovak rank title based on the subcategory with the highest
+ * number of real machines. Strictly ignores toys ("isToyOrModel").
  */
 function getTopCategoryRankTitle(machines = []) {
   const counts = new Map();
   for (const m of machines) {
     if (!m || isToyRecord(m)) continue;
-    const label = String(m.category || '').trim() || 'Pracovné stroje';
-    const norm = label
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim();
-    if (!norm || norm === 'moje hracky' || norm === 'hracky') continue;
-
+    const subMeta = getSubcategoryMeta(m.category);
+    const label = subMeta.name;
     const ts = Number(m.createdAt) || 0;
-    const prev = counts.get(norm);
+    const prev = counts.get(label);
     if (prev) {
       prev.count += 1;
       if (ts > prev.latest) {
         prev.latest = ts;
-        prev.label = label;
       }
     } else {
-      counts.set(norm, { label, count: 1, latest: ts });
+      counts.set(label, { label, count: 1, latest: ts });
     }
   }
 
@@ -261,35 +243,41 @@ function getTopCategoryRankTitle(machines = []) {
     }
   }
 
-  return winner ? categoryToSlovakRankTitle(winner.label) : null;
+  return winner ? getRankTitleForCategory(winner.label) : null;
 }
 
-function getDynamicCategories() {
-  const byCategory = new Map();
-  for (const m of state.machines) {
-    const cat = String(m?.category || '').trim() || 'Pracovné stroje';
-    const existing = byCategory.get(cat);
-    if (existing) {
-      existing.count += 1;
-      if (!existing.emoji && m.categoryEmoji) {
-        existing.emoji = m.categoryEmoji;
-      }
-    } else {
-      byCategory.set(cat, {
-        id: cat,
-        count: 1,
-        emoji: m.categoryEmoji || '',
-      });
-    }
+function computeTaxonomyCounts(machines = []) {
+  const byGroup = new Map(CATEGORY_GROUPS.map((g) => [g.id, 0]));
+  const bySubcategory = new Map();
+
+  for (const raw of machines) {
+    if (!raw) continue;
+    const subMeta = getSubcategoryMeta(raw.category);
+    const groupId = raw.group && byGroup.has(raw.group) ? raw.group : subMeta.groupId;
+    byGroup.set(groupId, (byGroup.get(groupId) || 0) + 1);
+    bySubcategory.set(subMeta.name, (bySubcategory.get(subMeta.name) || 0) + 1);
   }
-  return Array.from(byCategory.values()).map((entry) => ({
-    ...getCategoryVisual(entry.id, entry.emoji),
-    count: entry.count,
-  }));
+
+  return {
+    total: machines.length,
+    byGroup,
+    bySubcategory,
+  };
 }
 
-function getExistingCategoryNames() {
-  return getDynamicCategories().map((c) => c.id);
+function getFilteredMachines() {
+  if (state.activeGroup === 'all') {
+    return state.machines;
+  }
+  return state.machines.filter((m) => {
+    const subMeta = getSubcategoryMeta(m.category);
+    const groupId = m.group || subMeta.groupId;
+    if (groupId !== state.activeGroup) return false;
+    if (state.activeSubcategory && subMeta.name !== state.activeSubcategory) {
+      return false;
+    }
+    return true;
+  });
 }
 
 function buildSwatchStyle(m) {
@@ -302,7 +290,7 @@ function buildSwatchStyle(m) {
 }
 
 function renderHeader() {
-  const kicker = state.theme === 'light' ? 'Ahojček! 👋' : 'GARÁŽ';
+  const kicker = state.theme === 'light' ? 'Ahojček!' : 'GARÁŽ';
   const u = auth.currentUser || state.currentUser;
   const nickname = sanitizeNickname(state.userNickname);
   const rankTitle = getTopCategoryRankTitle(state.machines);
@@ -337,14 +325,19 @@ function renderHeader() {
   return `
     <header class="garage-header">
       <div class="brand-group">
-        <button id="btn-hardhat-home" class="hardhat-btn" type="button" title="Úvodná obrazovka kategórií">
-          ${ICONS.hardhat}
+        <button id="btn-hardhat-home" class="hardhat-btn" type="button" title="Domov – všetky stroje">
+          ${ICONS['ui-hardhat']}
         </button>
         ${brandTitlesHtml}
       </div>
       <div class="header-actions">
-        <button id="btn-header-camera" class="header-record-btn" type="button" aria-label="Nahrať stroj" title="Nahrať nový stroj">
-          ${ICONS.record}
+        <button id="btn-header-camera" class="header-icon-btn is-camera-action" type="button" aria-label="Pridať stroj" title="Pridať nový stroj">
+          ${ICONS['ui-camera']}
+        </button>
+        <button id="btn-header-theme" class="header-icon-btn" type="button" aria-label="Prepnúť tému" title="${
+          state.theme === 'dark' ? 'Prepnúť na hravú svetlú tému' : 'Prepnúť na tmavú industriálnu tému'
+        }">
+          ${ICONS['ui-theme-toggle']}
         </button>
         <button
           id="btn-account-quick"
@@ -355,8 +348,8 @@ function renderHeader() {
         >
           ${accountBtnInner}
         </button>
-        <button id="btn-open-settings" class="parent-btn" type="button" aria-label="Rodičovské nastavenia" title="Rodičovské nastavenia a Gemini API">
-          ${ICONS.settings}
+        <button id="btn-open-settings" class="header-icon-btn" type="button" aria-label="Rodičovské nastavenia" title="Rodičovské nastavenia a Gemini API">
+          ${ICONS['ui-settings']}
         </button>
       </div>
     </header>
@@ -364,19 +357,23 @@ function renderHeader() {
 }
 
 function render() {
+  const prevGroupScroll = document.getElementById('group-filter-row')?.scrollLeft || 0;
+  const prevSubScroll = document.getElementById('sub-filter-row')?.scrollLeft || 0;
+
   if (!state.mapModalMachine) {
     destroyDetailMap();
   }
 
   let bodyHtml = '';
   if (state.screen === 'home') {
-    bodyHtml = renderHomeWindowsScreen();
-  } else if (state.screen === 'category') {
-    bodyHtml = renderCategoryMachinesScreen();
+    bodyHtml = renderHomeGarageScreen();
   } else if (state.screen === 'detail') {
     bodyHtml = renderMachineDetailScreen();
   } else if (state.screen === 'analysis') {
     bodyHtml = renderAnalysisScreen();
+  } else {
+    state.screen = 'home';
+    bodyHtml = renderHomeGarageScreen();
   }
 
   const modalsHtml = `
@@ -388,6 +385,16 @@ function render() {
   `;
 
   appEl.innerHTML = renderHeader() + bodyHtml + modalsHtml;
+
+  const nextGroupRow = document.getElementById('group-filter-row');
+  if (nextGroupRow && prevGroupScroll > 0) {
+    nextGroupRow.scrollLeft = prevGroupScroll;
+  }
+  const nextSubRow = document.getElementById('sub-filter-row');
+  if (nextSubRow && prevSubScroll > 0) {
+    nextSubRow.scrollLeft = prevSubScroll;
+  }
+
   bindEvents();
 
   if (state.mapModalMachine) {
@@ -399,26 +406,141 @@ function render() {
 }
 
 /* =========================================================
-   ÚVODNÁ OBRAZOVKA: PRÁZDNA GARÁŽ ALEBO NEPRÁZDNE KATEGÓRIE
+   HLAVNÁ OBRAZOVKA GARÁŽE: 2-ÚROVŇOVÉ FILTROVANIE + KARTY STROJOV
    ========================================================= */
-function renderHomeWindowsScreen() {
-  const categories = getDynamicCategories();
+function renderTwoLevelFilterBar(counts) {
+  const isAllActive = state.activeGroup === 'all';
+  const groupButtonsHtml = [
+    `
+      <button
+        type="button"
+        class="group-filter-btn ${isAllActive ? 'is-active' : ''}"
+        data-filter-group="all"
+        aria-pressed="${isAllActive ? 'true' : 'false'}"
+        style="${
+          isAllActive
+            ? '--active-bg:#FFB800;--active-ledge:#9E7200;--active-text:#1F1600;'
+            : ''
+        }"
+      >
+        <span class="group-filter-icon">${ICONS['ui-all']}</span>
+        <span class="group-filter-label">Všetky</span>
+        ${counts.total > 0 ? `<span class="filter-count-pill">${counts.total}</span>` : ''}
+      </button>
+    `,
+    ...CATEGORY_GROUPS.map((g) => {
+      const isSelected = state.activeGroup === g.id;
+      const groupCount = counts.byGroup.get(g.id) || 0;
+      return `
+        <button
+          type="button"
+          class="group-filter-btn ${isSelected ? 'is-active' : ''}"
+          data-filter-group="${escapeHtml(g.id)}"
+          aria-pressed="${isSelected ? 'true' : 'false'}"
+          style="${
+            isSelected
+              ? `--active-bg:${g.bg};--active-ledge:${g.ledge};--active-text:${g.text};`
+              : ''
+          }"
+        >
+          <span class="group-filter-icon">${ICONS[g.icon]}</span>
+          <span class="group-filter-label">${escapeHtml(g.label)}</span>
+          ${groupCount > 0 ? `<span class="filter-count-pill">${groupCount}</span>` : ''}
+        </button>
+      `;
+    }),
+  ].join('');
 
-  if (categories.length === 0) {
+  const selectedGroup = getGroupById(state.activeGroup);
+  let subButtonsHtml = '';
+  if (selectedGroup) {
+    const groupCount = counts.byGroup.get(selectedGroup.id) || 0;
+    const isWholeGroup = !state.activeSubcategory;
+
+    const wholeGroupBtn = `
+      <button
+        type="button"
+        class="sub-filter-btn ${isWholeGroup ? 'is-active' : ''}"
+        data-filter-sub=""
+        aria-pressed="${isWholeGroup ? 'true' : 'false'}"
+        style="${
+          isWholeGroup
+            ? `--sub-bg:${selectedGroup.bg};--sub-ledge:${selectedGroup.ledge};--sub-text:${selectedGroup.text};`
+            : ''
+        }"
+      >
+        <span class="sub-filter-icon">${ICONS[selectedGroup.icon]}</span>
+        <span class="sub-filter-label">Celá skupina</span>
+        ${groupCount > 0 ? `<span class="sub-count-pill">${groupCount}</span>` : ''}
+      </button>
+    `;
+
+    const subPills = selectedGroup.subcategories
+      .map((sub) => {
+        const isSubActive = state.activeSubcategory === sub.name;
+        const subCount = counts.bySubcategory.get(sub.name) || 0;
+        return `
+          <button
+            type="button"
+            class="sub-filter-btn ${isSubActive ? 'is-active' : ''}"
+            data-filter-sub="${escapeHtml(sub.name)}"
+            aria-pressed="${isSubActive ? 'true' : 'false'}"
+            style="${
+              isSubActive
+                ? `--sub-bg:${selectedGroup.bg};--sub-ledge:${selectedGroup.ledge};--sub-text:${selectedGroup.text};`
+                : ''
+            }"
+          >
+            <span class="sub-filter-icon">${ICONS[sub.icon]}</span>
+            <span class="sub-filter-label">${escapeHtml(sub.name)}</span>
+            ${subCount > 0 ? `<span class="sub-count-pill">${subCount}</span>` : ''}
+          </button>
+        `;
+      })
+      .join('');
+
+    subButtonsHtml = wholeGroupBtn + subPills;
+  }
+
+  return `
+    <section class="taxonomy-filter-bar" aria-label="Filtrovanie kategórií strojov">
+      <div class="group-filter-row" id="group-filter-row" role="toolbar" aria-label="Hlavné skupiny strojov">
+        ${groupButtonsHtml}
+      </div>
+
+      <div class="subfilter-collapse ${selectedGroup ? 'is-open' : ''}" aria-hidden="${selectedGroup ? 'false' : 'true'}">
+        <div class="subfilter-inner">
+          <div class="sub-filter-row" id="sub-filter-row" role="toolbar" aria-label="Podkategórie strojov">
+            ${subButtonsHtml}
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderHomeGarageScreen() {
+  const counts = computeTaxonomyCounts(state.machines);
+  const filterBarHtml = renderTwoLevelFilterBar(counts);
+  const filtered = getFilteredMachines();
+
+  // Prázdna celá garáž (0 strojov a filter "Všetky")
+  if (state.machines.length === 0 && state.activeGroup === 'all') {
     return `
+      ${filterBarHtml}
       <main class="empty-garage-screen" aria-label="Prázdna garáž strojov">
         <div class="empty-garage-card">
           <div class="empty-garage-hero" aria-hidden="true">
-            ${ICONS.hardhat}
+            ${ICONS['ui-hardhat']}
           </div>
           <h2 class="empty-garage-title">Vitaj v Garáži strojov!</h2>
           <p class="empty-garage-desc">
-            Odfoť bager, traktor, žeriav, hasičské auto alebo akýkoľvek stroj z prechádzky.
-            Umelá inteligencia ho rozpozná, zistí presný názov, farbu, polohu a automaticky
-            vytvorí kategóriu do tvojej zbierky.
+            Odfoť bager, sklápač, traktor, smetiarske auto alebo ratrak z prechádzky.
+            Umelá inteligencia ho rozpozná, priradí do správnej skupiny a podkategórie
+            a odomkne jeho zvuk aj rozprávanie!
           </p>
           <button id="btn-add-first-machine" class="btn-orange-giant empty-garage-cta" type="button">
-            ${ICONS.camera}
+            ${ICONS['ui-camera']}
             <span>Pridaj svoj prvý stroj</span>
           </button>
         </div>
@@ -426,83 +548,71 @@ function renderHomeWindowsScreen() {
     `;
   }
 
-  const tilesHtml = categories
-    .map((cw) => {
-      return `
-      <button
-        id="window-${escapeHtml(cw.id)}"
-        class="cat-window-tile"
-        data-open-category="${escapeHtml(cw.id)}"
-        type="button"
-        style="background-color:${cw.bg};color:${cw.text};box-shadow:0 7px 0 ${cw.ledge}, 0 12px 24px rgba(0,0,0,0.22);"
-      >
-        <span class="cat-window-count">${cw.count}</span>
-        <span class="cat-window-icon">${cw.iconHtml}</span>
-        <span class="cat-window-label">${escapeHtml(cw.label)}</span>
-      </button>
+  // Prázdna vybraná skupina alebo podkategória
+  if (filtered.length === 0) {
+    const activeSubMeta = state.activeSubcategory
+      ? getCategoryVisual(state.activeSubcategory)
+      : null;
+    const activeGroupVis = getGroupVisual(state.activeGroup);
+    const emptyHeroIcon = activeSubMeta ? activeSubMeta.iconHtml : activeGroupVis.iconHtml;
+    const emptyTargetName = activeSubMeta ? activeSubMeta.label : activeGroupVis.label;
+
+    return `
+      ${filterBarHtml}
+      <main class="empty-garage-screen" aria-label="Žiadne stroje vo vybranom filtri">
+        <div class="empty-garage-card">
+          <div class="empty-garage-hero is-category-hero" aria-hidden="true">
+            ${emptyHeroIcon}
+          </div>
+          <h2 class="empty-garage-title">${escapeHtml(emptyTargetName)}</h2>
+          <p class="empty-garage-desc">
+            V tejto kategórii zatiaľ nemáš žiadny odfotený stroj. Poďme nejaký uloviť na prechádzke!
+          </p>
+          <button id="btn-add-first-machine" class="btn-orange-giant empty-garage-cta" type="button">
+            ${ICONS['ui-camera']}
+            <span>Pridať stroj</span>
+          </button>
+        </div>
+      </main>
     `;
-    })
-    .join('');
-
-  return `
-    <main class="category-windows-grid" aria-label="Kategórie strojov">
-      ${tilesHtml}
-    </main>
-  `;
-}
-
-/* =========================================================
-   KATEGÓRIA: 2-STĹPCOVÁ MRIEŽKA (LEN OBRÁZOK A NÁZOV STROJA)
-   ========================================================= */
-function renderCategoryMachinesScreen() {
-  const list = state.machines.filter((m) => m.category === state.activeCategory);
-  if (list.length === 0) {
-    state.screen = 'home';
-    return renderHomeWindowsScreen();
   }
 
-  const meta = getCategoryVisual(state.activeCategory, list[0]?.categoryEmoji || '');
-
-  const tilesHtml = list
+  const tilesHtml = filtered
     .map((m) => {
-      const exactName = m.exactName || m.name || 'Stavebný stroj';
+      const exactName = m.exactName || m.name || 'Pracovný stroj';
+      const subVis = getCategoryVisual(m.category);
+      const isToy = isToyRecord(m);
       return `
-          <button
-            class="cat-machine-tile"
-            id="tile-${escapeHtml(m.id)}"
-            data-open-machine="${escapeHtml(m.id)}"
-            type="button"
-            aria-label="Otvoriť kartu stroja ${escapeHtml(exactName)}"
-          >
-            <div class="cat-machine-thumb-wrap">
-              <img class="cat-machine-thumb" src="${escapeHtml(m.photo)}" alt="${escapeHtml(exactName)}" loading="lazy" />
-            </div>
-            <h2 class="cat-machine-name">${escapeHtml(exactName)}</h2>
-          </button>
-        `;
+        <button
+          class="cat-machine-tile"
+          id="tile-${escapeHtml(m.id)}"
+          data-open-machine="${escapeHtml(m.id)}"
+          type="button"
+          aria-label="Otvoriť kartu stroja ${escapeHtml(exactName)} (${escapeHtml(subVis.label)})"
+        >
+          <div class="cat-machine-thumb-wrap">
+            <img class="cat-machine-thumb" src="${escapeHtml(m.photo)}" alt="${escapeHtml(exactName)}" loading="lazy" />
+            ${isToy ? '<span class="tile-toy-corner" title="Hračka / maketa">🧸</span>' : ''}
+          </div>
+          <div class="tile-subcat-row">
+            <span class="tile-subcat-icon">${subVis.iconHtml}</span>
+            <span class="tile-subcat-label">${escapeHtml(subVis.label)}</span>
+          </div>
+          <h2 class="cat-machine-name">${escapeHtml(exactName)}</h2>
+        </button>
+      `;
     })
     .join('');
 
   return `
-    <div class="category-top-nav">
-      <button id="btn-back-to-home" class="back-pill-3d" type="button">
-        <span>← Kategórie</span>
-      </button>
-      <span
-        class="category-header-badge"
-        style="background:${meta.bg};color:${meta.text};box-shadow:0 3px 0 ${meta.ledge};"
-      >
-        ${escapeHtml(meta.label)} (${list.length})
-      </span>
-    </div>
-
-    <main class="category-machines-grid" aria-label="Stroje v kategórii ${escapeHtml(meta.label)}">
+    ${filterBarHtml}
+    <main class="category-machines-grid" aria-label="Zoznam strojov v garáži">
       ${tilesHtml}
     </main>
 
     <div class="bottom-camera-dock">
       <button id="btn-open-camera" class="btn-orange-giant" type="button">
-        ${ICONS.camera}
+        ${ICONS['ui-camera']}
         <span>Pridať stroj</span>
       </button>
     </div>
@@ -510,32 +620,32 @@ function renderCategoryMachinesScreen() {
 }
 
 /* =========================================================
-   DETAIL STROJA: CELÁ KARTA S VŠETKÝMI VLASTNOSŤAMI NARAZ
+   DETAIL STROJA: PODKATEGÓRIA (sub-*), ZVUK, ČÍTANIE A MAPA
    ========================================================= */
 function renderMachineDetailScreen() {
   const m = state.machines.find((item) => item.id === state.activeMachineId);
   if (!m) {
     state.screen = 'home';
-    return renderHomeWindowsScreen();
+    return renderHomeGarageScreen();
   }
 
   const isToy = isToyRecord(m);
-  const meta = getCategoryVisual(
-    isToy ? 'Moje hračky' : m.category,
-    isToy ? '🧸' : m.categoryEmoji || ''
-  );
+  const meta = getCategoryVisual(m.category);
+  const groupVis = getGroupVisual(m.group || meta.groupId);
   const exactName =
-    m.exactName || m.name || (isToy ? 'Hračkársky stroj' : 'Stavebný stroj');
+    m.exactName || m.name || (isToy ? 'Hračkársky stroj' : 'Pracovný stroj');
   const colorName = m.colorName || 'Stavebná žltá';
   const shortDesc =
     m.shortDescription ||
     m.subtitle ||
-    (isToy ? 'Hračkársky pracovný stroj z mojej zbierky.' : 'Pracovný stroj zo staveniska.');
+    (isToy ? 'Hračkársky pracovný stroj z mojej zbierky.' : 'Pracovný stroj v akcii.');
   const detailedDesc = (m.detailedDescription || m.funFact || '').trim();
   const isReplica = Boolean(isToy && (m.isExactReplica || m.originalMachineName));
   const originalMachineName = String(m.originalMachineName || '').trim();
   const toyManufacturer = String(m.toyManufacturer || '').trim();
   const toyDimensions = String(m.toyDimensions || '').trim();
+  const readingNow = state.speakingMachineId === m.id;
+  const hornAnimating = state.hornActiveId === m.id;
 
   let detailPropsHtml = '';
   if (isToy) {
@@ -566,8 +676,11 @@ function renderMachineDetailScreen() {
     }
     toyCells.push(`
       <div class="spec-cell">
-        <span class="spec-cell-label">Kategória</span>
-        <span class="spec-cell-val">${escapeHtml(meta.label)}</span>
+        <span class="spec-cell-label">Podkategória</span>
+        <span class="spec-cell-val spec-val-with-icon">
+          <span class="spec-mini-icon">${meta.iconHtml}</span>
+          <span>${escapeHtml(meta.label)}</span>
+        </span>
       </div>
     `);
 
@@ -612,8 +725,11 @@ function renderMachineDetailScreen() {
 
         <div class="specs-grid-2x2">
           <div class="spec-cell">
-            <span class="spec-cell-label">Kategória</span>
-            <span class="spec-cell-val">${escapeHtml(meta.label)}</span>
+            <span class="spec-cell-label">Podkategória</span>
+            <span class="spec-cell-val spec-val-with-icon">
+              <span class="spec-mini-icon">${meta.iconHtml}</span>
+              <span>${escapeHtml(meta.label)}</span>
+            </span>
           </div>
           <div class="spec-cell">
             <span class="spec-cell-label">Podvozok</span>
@@ -635,19 +751,20 @@ function renderMachineDetailScreen() {
   return `
     <div class="category-top-nav">
       <button id="btn-back-to-category" class="back-pill-3d" type="button">
-        <span>← Späť do ${escapeHtml(meta.label)}</span>
+        <span class="btn-inline-icon">${ICONS['ui-back']}</span>
+        <span>Späť</span>
       </button>
       <span
         class="category-header-badge"
         style="background:${meta.bg};color:${meta.text};box-shadow:0 3px 0 ${meta.ledge};"
       >
-        ${escapeHtml(meta.label)}
+        <span class="badge-subcat-icon">${meta.iconHtml}</span>
+        <span>${escapeHtml(meta.label)}</span>
       </span>
     </div>
 
     <main class="detail-scroll-area">
       <article class="machine-card ${isToy ? 'is-toy-card' : ''}" id="detail-card-${escapeHtml(m.id)}">
-        <!-- Fotka stroja (kliknutím zväčší na celú obrazovku) -->
         <div
           class="machine-photo-wrap"
           data-zoom-photo="${escapeHtml(m.id)}"
@@ -656,16 +773,19 @@ function renderMachineDetailScreen() {
           aria-label="Zväčšiť fotku ${escapeHtml(exactName)}"
         >
           <img class="machine-photo" src="${escapeHtml(m.photo)}" alt="${escapeHtml(exactName)}" />
-          <span class="zoom-hint-chip">🔍 Zväčšiť fotku</span>
+          <span class="zoom-hint-chip">Zväčšiť fotku</span>
         </div>
 
-        <!-- 1. Presný názov + 2. Farba (+ odznak repliky / hračky) -->
         <div class="machine-title-block">
           <h2 class="machine-exact-name">${escapeHtml(exactName)}</h2>
           <div class="color-info-row">
+            <span class="subcat-pill-badge">
+              <span class="subcat-pill-icon">${groupVis.iconHtml}</span>
+              <span>${escapeHtml(groupVis.label)}</span>
+            </span>
             <span class="color-pill-badge">
               <span class="color-swatch-circle" style="${buildSwatchStyle(m)}"></span>
-              <span>Farba: ${escapeHtml(colorName)}</span>
+              <span>${escapeHtml(colorName)}</span>
             </span>
             ${
               isToy
@@ -677,10 +797,31 @@ function renderMachineDetailScreen() {
           </div>
         </div>
 
-        <!-- 3. Vlastnosti a popis -->
+        <!-- Herné ovládacie tlačidlá pre dieťa: Zvuk stroja (ui-horn-sound) + Čítanie rozprávky (ui-tts-read) -->
+        <div class="detail-game-actions">
+          <button
+            id="btn-play-machine-sound"
+            class="game-action-3d is-horn ${hornAnimating ? 'is-playing' : ''}"
+            type="button"
+            data-sound-machine="${escapeHtml(m.id)}"
+          >
+            <span class="game-action-icon">${ICONS['ui-horn-sound']}</span>
+            <span>Zatrúbiť</span>
+          </button>
+
+          <button
+            id="btn-read-machine-story"
+            class="game-action-3d is-tts ${readingNow ? 'is-reading' : ''}"
+            type="button"
+            data-tts-machine="${escapeHtml(m.id)}"
+          >
+            <span class="game-action-icon">${ICONS['ui-tts-read']}</span>
+            <span>${readingNow ? 'Zastaviť' : 'Prečítať'}</span>
+          </button>
+        </div>
+
         ${detailPropsHtml}
 
-        <!-- 4. Pozícia -> len pre skutočné stroje (pri hračkách skryté) -->
         ${
           !isToy
             ? `
@@ -691,7 +832,7 @@ function renderMachineDetailScreen() {
             type="button"
           >
             <div class="position-left">
-              ${ICONS.pin}
+              <span class="position-pin-icon">${ICONS['ui-map-pin']}</span>
               <span class="position-address">${escapeHtml(m.location || 'Poprad')}</span>
             </div>
             <span class="open-map-pill">Mapa →</span>
@@ -702,10 +843,11 @@ function renderMachineDetailScreen() {
 
         <div class="card-manage-row">
           <button class="mini-action-btn" data-edit-machine="${escapeHtml(m.id)}" type="button">
-            ✎ Upraviť údaje
+            <span>✎ Upraviť údaje</span>
           </button>
           <button class="mini-action-btn is-danger" data-delete-machine="${escapeHtml(m.id)}" type="button">
-            🗑️ Vymazať
+            <span class="btn-inline-icon-sm">${ICONS['ui-trash']}</span>
+            <span>Vymazať</span>
           </button>
         </div>
       </article>
@@ -718,7 +860,7 @@ function renderMachineDetailScreen() {
    ========================================================= */
 function renderKidConfirmScreen(d) {
   const machineName = (d.exactName || 'pracovný stroj').trim();
-  const catVisual = getCategoryVisual(d.category || 'Pracovné stroje', d.categoryEmoji || '🚜');
+  const catVisual = getCategoryVisual(d.category || 'Špeciálne stroje');
 
   return `
     <main class="kid-review-screen" aria-label="Potvrdenie rozpoznaného stroja">
@@ -729,11 +871,17 @@ function renderKidConfirmScreen(d) {
             class="kid-review-cat-pill"
             style="background:${catVisual.bg};color:${catVisual.text};box-shadow:0 3px 0 ${catVisual.ledge};"
           >
-            ${escapeHtml(catVisual.label)}
+            <span class="badge-subcat-icon">${catVisual.iconHtml}</span>
+            <span>${escapeHtml(catVisual.label)}</span>
           </span>
         </div>
 
-        <h2 class="kid-review-title">Je toto ${escapeHtml(machineName)}?</h2>
+        <div class="kid-title-with-tts">
+          <h2 class="kid-review-title">Je toto ${escapeHtml(machineName)}?</h2>
+          <button id="btn-kid-replay-tts" class="tts-mini-btn" type="button" aria-label="Prečítať otázku nahlas" title="Prečítať nahlas">
+            ${ICONS['ui-tts-read']}
+          </button>
+        </div>
 
         ${
           d.retryHint
@@ -743,10 +891,11 @@ function renderKidConfirmScreen(d) {
 
         <div class="kid-review-actions">
           <button id="btn-kid-confirm-save" class="btn-yellow-giant kid-3d-btn" type="button">
-            <span>Áno, uložiť ⭐</span>
+            <span class="btn-giant-icon">${ICONS['ui-confirm-yes']}</span>
+            <span>Áno, uložiť</span>
           </button>
           <button id="btn-kid-retake" class="btn-orange-giant kid-3d-btn" type="button">
-            ${ICONS.camera}
+            <span class="btn-giant-icon">${ICONS['ui-camera']}</span>
             <span>Odfotiť znova</span>
           </button>
           <button id="btn-kid-close" class="kid-review-close-btn" type="button">
@@ -762,21 +911,18 @@ function renderKidRetryScreen(d) {
   const isNotMachine = d.status === 'not_a_machine';
   const reason = d.qualityReason || '';
 
-  let badgeEmoji = '📸✨';
   let title = 'Skúsime to ešte raz!';
   if (reason === 'too_dark') {
-    badgeEmoji = '🌙🔦';
     title = 'Je tu trošku tma!';
   } else if (reason === 'too_bright') {
-    badgeEmoji = '☀️😎';
     title = 'Príliš veľa svetla!';
   } else if (isNotMachine) {
-    badgeEmoji = '🚜🔍';
     title = 'Hľadáme pracovný stroj!';
   } else {
-    badgeEmoji = '🌫️📸';
     title = 'Fotka sa nám trošku rozmazala!';
   }
+
+  const badgeIconHtml = isNotMachine ? ICONS['ui-not-machine'] : ICONS['ui-retry-blurry'];
 
   const hintText =
     (d.retryHint || '').trim() ||
@@ -793,15 +939,20 @@ function renderKidRetryScreen(d) {
               ? `<img class="kid-retry-thumb" src="${escapeHtml(d.photoDataUrl)}" alt="" aria-hidden="true" />`
               : ''
           }
-          <div class="kid-retry-badge" aria-hidden="true">${badgeEmoji}</div>
+          <div class="kid-retry-badge" aria-hidden="true">${badgeIconHtml}</div>
         </div>
 
-        <h2 class="kid-review-title">${escapeHtml(title)}</h2>
+        <div class="kid-title-with-tts">
+          <h2 class="kid-review-title">${escapeHtml(title)}</h2>
+          <button id="btn-kid-replay-tts" class="tts-mini-btn" type="button" aria-label="Prečítať nápovedu nahlas" title="Prečítať nahlas">
+            ${ICONS['ui-tts-read']}
+          </button>
+        </div>
         <p class="kid-review-hint" id="kid-retry-hint-text">${escapeHtml(hintText)}</p>
 
         <div class="kid-review-actions">
           <button id="btn-kid-retake" class="btn-orange-giant kid-3d-btn" type="button">
-            ${ICONS.camera}
+            <span class="btn-giant-icon">${ICONS['ui-camera']}</span>
             <span>Odfotiť znova</span>
           </button>
           <button id="btn-kid-close" class="kid-review-close-btn" type="button">
@@ -818,7 +969,7 @@ function renderKidRetryScreen(d) {
    ========================================================= */
 function renderAnalysisScreen() {
   const d = state.draft;
-  if (!d) return renderHomeWindowsScreen();
+  if (!d) return renderHomeGarageScreen();
 
   if (!d.isEditingExisting && !d.analyzing) {
     if (d.reviewMode === 'confirm') {
@@ -829,19 +980,38 @@ function renderAnalysisScreen() {
     }
   }
 
-  const existingCats = getDynamicCategories();
-  const catChipsHtml = existingCats
-    .map(
-      (cw) => `
+  const resolvedTax = normalizeTaxonomyPair(d.group, d.category, d.exactName);
+  const selectedGroupObj = getGroupById(resolvedTax.group) || CATEGORY_GROUPS[0];
+  const selectedSubName = resolvedTax.category;
+
+  const draftGroupChipsHtml = CATEGORY_GROUPS.map((g) => {
+    const isSel = selectedGroupObj.id === g.id;
+    return `
       <button
         type="button"
-        class="cat-select-chip ${d.category === cw.id ? 'is-selected' : ''}"
-        data-draft-cat="${escapeHtml(cw.id)}"
+        class="cat-select-chip ${isSel ? 'is-selected' : ''}"
+        data-draft-group="${escapeHtml(g.id)}"
       >
-        ${escapeHtml(cw.label)}
+        <span class="chip-mini-icon">${ICONS[g.icon]}</span>
+        <span>${escapeHtml(g.label)}</span>
       </button>
-    `
-    )
+    `;
+  }).join('');
+
+  const draftSubChipsHtml = selectedGroupObj.subcategories
+    .map((sub) => {
+      const isSel = selectedSubName === sub.name;
+      return `
+        <button
+          type="button"
+          class="cat-select-chip ${isSel ? 'is-selected' : ''}"
+          data-draft-cat="${escapeHtml(sub.name)}"
+        >
+          <span class="chip-mini-icon">${ICONS[sub.icon]}</span>
+          <span>${escapeHtml(sub.name)}</span>
+        </button>
+      `;
+    })
     .join('');
 
   const colorPresetsHtml = COLOR_PRESETS.map(
@@ -862,9 +1032,12 @@ function renderAnalysisScreen() {
   const hasCustomKey = Boolean(getGeminiApiKey());
   const canAutoIdentify = isSignedIn || hasCustomKey;
 
-  // If auth resolved after draft was created in missing-key state, auto-start identification immediately
   const shouldAutoKickoff =
-    !d.isEditingExisting && !d.analyzing && d.mode === 'missing-key' && canAutoIdentify && Boolean(d.aiBase64);
+    !d.isEditingExisting &&
+    !d.analyzing &&
+    d.mode === 'missing-key' &&
+    canAutoIdentify &&
+    Boolean(d.aiBase64);
   if (shouldAutoKickoff) {
     queueMicrotask(() => {
       if (state.draft === d && !d.analyzing && d.mode === 'missing-key') {
@@ -887,12 +1060,12 @@ function renderAnalysisScreen() {
       ? { remaining: d.remaining, limit: d.limit || 10, unlimited: Boolean(d.unlimited) }
       : cachedUserQuota;
 
-  let statusLabel = '🔍 AI rozpoznáva stroj...';
+  let statusLabel = 'AI rozpoznáva stroj...';
   let statusClass = '';
   if (d.isEditingExisting) {
     statusLabel = '✎ Úprava údajov stroja';
   } else if (isAnalyzingNow) {
-    statusLabel = '🔍 AI rozpoznáva stroj...';
+    statusLabel = 'AI rozpoznáva stroj...';
   } else if (d.mode === 'gemini' && d.isMachine !== false) {
     if (d.viaServer && activeQuota) {
       statusLabel = activeQuota.unlimited
@@ -903,29 +1076,28 @@ function renderAnalysisScreen() {
     }
     statusClass = 'is-ok';
   } else if (d.mode === 'gemini' && d.isMachine === false) {
-    statusLabel = '⚠️ Nerozpoznaný stroj';
+    statusLabel = 'Nerozpoznaný stroj';
     statusClass = 'is-warning';
   } else if (d.mode === 'rate-limit') {
-    statusLabel = `⏳ Denný limit vyčerpaný (0 / ${d.limit || 10})`;
+    statusLabel = `Denný limit vyčerpaný (0 / ${d.limit || 10})`;
     statusClass = 'is-error';
   } else if (d.mode === 'missing-key' && !canAutoIdentify) {
-    statusLabel = '🔑 Prihlás sa cez Google';
+    statusLabel = 'Prihlás sa cez Google';
     statusClass = 'is-warning';
   } else if (d.mode === 'api-error') {
-    statusLabel = '⚠️ Chyba AI identifikácie';
+    statusLabel = 'Chyba AI identifikácie';
     statusClass = 'is-error';
   }
 
   const inlineKeyVal =
     state.inlineDraftKey !== null ? state.inlineDraftKey : getGeminiApiKey();
 
-  // Displayed directly under the photo ("pod fotkou") during and after analysis
   let underPhotoQuotaHtml = '';
   if (!d.isEditingExisting) {
     if (hasCustomKey) {
       underPhotoQuotaHtml = `
         <div class="quota-pill-row" id="daily-quota-pill">
-          <span>🔑 AI limit: Vlastný API kľúč (∞)</span>
+          <span>AI limit: Vlastný API kľúč (∞)</span>
           <span class="quota-pill-count">Neobmedzene</span>
         </div>
       `;
@@ -938,7 +1110,7 @@ function renderAnalysisScreen() {
         : `${activeQuota.remaining ?? 10} / ${activeQuota.limit ?? 10}`;
       underPhotoQuotaHtml = `
         <div class="quota-pill-row" id="daily-quota-pill">
-          <span>🤖 ${escapeHtml(quotaLabel)}</span>
+          <span>${escapeHtml(quotaLabel)}</span>
           <span class="quota-pill-count ${
             !activeQuota.unlimited && activeQuota.remaining === 0 ? 'is-exhausted' : ''
           }">
@@ -954,7 +1126,7 @@ function renderAnalysisScreen() {
     if (d.mode === 'missing-key' && !canAutoIdentify) {
       alertBannerHtml = `
         <div class="ai-alert-box" id="ai-missing-key-box">
-          <div class="ai-alert-title">🔑 Prihlás sa pre automatické rozpoznanie stroja</div>
+          <div class="ai-alert-title">Prihlás sa pre automatické rozpoznanie stroja</div>
           <p class="ai-alert-desc">${escapeHtml(
             d.errorMessage ||
               'Prihlás sa cez Google účet (10 AI rozpoznaní denne zdarma) alebo zadaj vlastný Gemini API kľúč.'
@@ -991,7 +1163,7 @@ function renderAnalysisScreen() {
               </button>
             </div>
             <button id="btn-inline-save-retry" class="inline-action-btn" type="button">
-              Použiť kľúč 🔍
+              Použiť kľúč
             </button>
           </div>
         </div>
@@ -999,7 +1171,7 @@ function renderAnalysisScreen() {
     } else if (d.mode === 'rate-limit') {
       alertBannerHtml = `
         <div class="ai-alert-box is-error" id="ai-rate-limit-box">
-          <div class="ai-alert-title">⏳ Denný limit AI rozpoznaní vyčerpaný (0 / ${
+          <div class="ai-alert-title">Denný limit AI rozpoznaní vyčerpaný (0 / ${
             d.limit || 10
           })</div>
           <p class="ai-alert-desc">${escapeHtml(
@@ -1028,7 +1200,7 @@ function renderAnalysisScreen() {
               </button>
             </div>
             <button id="btn-inline-save-retry" class="inline-action-btn" type="button">
-              Použiť kľúč 🔍
+              Použiť kľúč
             </button>
           </div>
         </div>
@@ -1037,13 +1209,13 @@ function renderAnalysisScreen() {
       if (isSignedIn && !hasCustomKey) {
         alertBannerHtml = `
           <div class="ai-alert-box is-error" id="ai-error-box">
-            <div class="ai-alert-title">⚠️ Nepodarilo sa dokončiť AI rozpoznanie</div>
+            <div class="ai-alert-title">Nepodarilo sa dokončiť AI rozpoznanie</div>
             <p class="ai-alert-desc">${escapeHtml(
               d.errorMessage || 'Na serveri nastala chyba pri spracovaní fotky.'
             )}</p>
             <div>
               <button id="btn-retry-server-ai" class="inline-action-btn" type="button">
-                Skúsiť znova 🔄
+                Skúsiť znova
               </button>
             </div>
           </div>
@@ -1051,7 +1223,7 @@ function renderAnalysisScreen() {
       } else {
         alertBannerHtml = `
           <div class="ai-alert-box is-error" id="ai-error-box">
-            <div class="ai-alert-title">⚠️ Nepodarilo sa identifikovať stroj cez Gemini AI</div>
+            <div class="ai-alert-title">Nepodarilo sa identifikovať stroj cez Gemini AI</div>
             <p class="ai-alert-desc">${escapeHtml(
               d.errorMessage ||
                 'Skontroluj platnosť vlastného API kľúča (AIza... alebo AQ....) alebo pripojenie.'
@@ -1078,7 +1250,7 @@ function renderAnalysisScreen() {
                 </button>
               </div>
               <button id="btn-inline-save-retry" class="inline-action-btn" type="button">
-                Skúsiť znova 🔄
+                Skúsiť znova
               </button>
             </div>
           </div>
@@ -1087,13 +1259,17 @@ function renderAnalysisScreen() {
     } else if (d.mode === 'gemini' && d.isMachine === false) {
       alertBannerHtml = `
         <div class="ai-alert-box is-warning" id="ai-not-machine-box">
-          <div class="ai-alert-title">⚠️ Na fotke sa nepodarilo rozoznať pracovný stroj</div>
+          <div class="ai-alert-title">
+            <span class="btn-inline-icon">${ICONS['ui-not-machine']}</span>
+            <span>Na fotke sa nepodarilo rozoznať pracovný stroj</span>
+          </div>
           <p class="ai-alert-desc">AI na zábere rozpoznala: „${escapeHtml(
             d.detectedObjectLabel || 'iný objekt'
           )}“. Tento objekt nepatrí medzi pracovné stroje. Odfoť stroj znova alebo fotku zruš.</p>
           <div>
             <button id="btn-retake-photo" class="inline-action-btn" type="button">
-              📸 Odfotiť inú fotku
+              <span class="btn-inline-icon-sm">${ICONS['ui-camera']}</span>
+              <span>Odfotiť inú fotku</span>
             </button>
           </div>
         </div>
@@ -1106,7 +1282,9 @@ function renderAnalysisScreen() {
       <div class="analysis-preview-top">
         <img class="analysis-preview-img" src="${escapeHtml(d.photoDataUrl)}" alt="Stroj" />
         <div class="ai-status-pill ${statusClass}" id="ai-status-pill">${escapeHtml(statusLabel)}</div>
-        <button id="btn-analysis-back" class="close-circle-btn" type="button" aria-label="Zavrieť">✕</button>
+        <button id="btn-analysis-back" class="close-circle-btn" type="button" aria-label="Späť">
+          ${ICONS['ui-back']}
+        </button>
         ${isAnalyzingNow ? '<div class="scan-beam"></div>' : ''}
       </div>
 
@@ -1122,20 +1300,13 @@ function renderAnalysisScreen() {
           );
           return `
         <div class="field-group">
-          <label class="field-label" for="input-draft-category">Kategória (určí AI automaticky)</label>
-          <input
-            id="input-draft-category"
-            class="field-input"
-            type="text"
-            value="${escapeHtml(d.category)}"
-            placeholder="${isAnalyzingNow ? 'AI vytvára kategóriu...' : 'napr. Bagre, Moje hračky, Kombajny...'}"
-            ${isAnalyzingNow ? 'disabled' : ''}
-          />
-          ${
-            catChipsHtml
-              ? `<div class="cat-selector-row" role="radiogroup" style="margin-top:4px;">${catChipsHtml}</div>`
-              : ''
-          }
+          <label class="field-label">1. Hlavná skupina stroja</label>
+          <div class="cat-selector-row" role="radiogroup">${draftGroupChipsHtml}</div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">2. Podkategória (${escapeHtml(selectedGroupObj.label)})</label>
+          <div class="cat-selector-row" role="radiogroup">${draftSubChipsHtml}</div>
         </div>
 
         <div class="field-group">
@@ -1230,7 +1401,7 @@ function renderAnalysisScreen() {
             <label class="field-label" for="input-draft-location">Pozícia nálezu</label>
             <div class="gps-edit-row">
               <div class="gps-left">
-                ${ICONS.pin}
+                <span class="gps-pin-icon">${ICONS['ui-map-pin']}</span>
                 <input
                   id="input-draft-location"
                   class="gps-input"
@@ -1359,7 +1530,8 @@ function renderAnalysisScreen() {
 
           return `
             <button id="btn-save-machine" class="btn-orange-giant" type="button">
-              <span>${d.isEditingExisting ? 'Uložiť zmeny ✓' : 'Uložiť do garáže ⭐'}</span>
+              <span class="btn-giant-icon">${ICONS['ui-confirm-yes']}</span>
+              <span>${d.isEditingExisting ? 'Uložiť zmeny' : 'Uložiť do garáže'}</span>
             </button>
           `;
         })()}
@@ -1374,7 +1546,7 @@ function renderAnalysisScreen() {
 function renderMapModal(machine) {
   const lat = typeof machine.lat === 'number' ? machine.lat : 49.0594;
   const lng = typeof machine.lng === 'number' ? machine.lng : 20.2952;
-  const exactName = machine.exactName || machine.name || 'Stavebný stroj';
+  const exactName = machine.exactName || machine.name || 'Pracovný stroj';
   const gmapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
     `${lat},${lng}`
   )}`;
@@ -1390,13 +1562,19 @@ function renderMapModal(machine) {
               <div style="font-size:1rem;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(exactName)}</div>
             </div>
           </div>
-          <button id="btn-close-map-modal" class="secondary-pill-btn" type="button">Zavrieť ✕</button>
+          <button id="btn-close-map-modal" class="secondary-pill-btn" type="button">
+            <span class="btn-inline-icon-sm">${ICONS['ui-back']}</span>
+            <span>Späť</span>
+          </button>
         </div>
 
         <div id="modal-map-container" class="map-modal-canvas"></div>
 
         <div class="map-coords-card">
-          <div style="font-size:0.95rem;font-weight:900;">📍 ${escapeHtml(machine.location || 'Poprad')}</div>
+          <div style="font-size:0.95rem;font-weight:900;display:flex;align-items:center;gap:6px;">
+            <span class="btn-inline-icon-sm">${ICONS['ui-map-pin']}</span>
+            <span>${escapeHtml(machine.location || 'Poprad')}</span>
+          </div>
           <div style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
             <span>GPS: ${lat.toFixed(5)}° S, ${lng.toFixed(5)}° V</span>
             <span>Zdroj: ${escapeHtml(machine.gpsSource || 'GPS')}</span>
@@ -1404,7 +1582,8 @@ function renderMapModal(machine) {
         </div>
 
         <a class="gmaps-link-btn" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">
-          🗺️ Otvoriť v Google Maps ↗
+          <span class="btn-inline-icon">${ICONS['ui-map-pin']}</span>
+          <span>Otvoriť v Google Maps ↗</span>
         </a>
       </div>
     </div>
@@ -1417,20 +1596,23 @@ function renderPhotoLightboxModal(machine) {
     <div class="modal-backdrop" id="lightbox-backdrop" role="dialog" aria-modal="true" aria-label="Zväčšená fotka stroja">
       <div style="display:flex;align-items:center;justify-content:space-between;">
         <div style="font-size:1.05rem;font-weight:900;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(exactName)}</div>
-        <button id="btn-close-lightbox" class="secondary-pill-btn" type="button">Zavrieť ✕</button>
+        <button id="btn-close-lightbox" class="secondary-pill-btn" type="button">
+          <span class="btn-inline-icon-sm">${ICONS['ui-back']}</span>
+          <span>Späť</span>
+        </button>
       </div>
       <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:12px 0;">
         <img src="${escapeHtml(machine.photo)}" alt="${escapeHtml(exactName)}" style="max-width:100%;max-height:74dvh;border-radius:22px;object-fit:contain;box-shadow:0 18px 50px rgba(0,0,0,0.6);" />
       </div>
       <div style="text-align:center;color:#94a3b8;font-size:0.85rem;font-weight:700;">
-        📍 ${escapeHtml(machine.location)} • Farba: ${escapeHtml(machine.colorName || 'Stavebná žltá')}
+        ${escapeHtml(machine.location ? `${machine.location} • ` : '')}Farba: ${escapeHtml(machine.colorName || 'Stavebná žltá')}
       </div>
     </div>
   `;
 }
 
 /* =========================================================
-   SPODNÝ PANEL VÝBERU: ODFOTIŤ / PRIDAŤ Z GALÉRIE
+   SPODNÝ PANEL VÝBERU: ODFOTIŤ (ui-camera) / GALÉRIA (ui-photo-library)
    ========================================================= */
 function renderCameraModal() {
   return `
@@ -1445,7 +1627,7 @@ function renderCameraModal() {
 
         <div class="photo-chooser-actions">
           <button id="btn-choice-camera" class="photo-choice-btn is-camera" type="button">
-            <span class="photo-choice-icon">${ICONS.camera}</span>
+            <span class="photo-choice-icon">${ICONS['ui-camera']}</span>
             <span class="photo-choice-texts">
               <span class="photo-choice-label">Odfotiť</span>
               <span class="photo-choice-hint">Otvorí fotoaparát zariadenia</span>
@@ -1453,7 +1635,7 @@ function renderCameraModal() {
           </button>
 
           <button id="btn-choice-gallery" class="photo-choice-btn is-gallery" type="button">
-            <span class="photo-choice-icon">🖼️</span>
+            <span class="photo-choice-icon">${ICONS['ui-photo-library']}</span>
             <span class="photo-choice-texts">
               <span class="photo-choice-label">Pridať z galérie</span>
               <span class="photo-choice-hint">Vyber uloženú fotku zo zariadenia</span>
@@ -1523,7 +1705,7 @@ function renderSettingsModal() {
   const settingsQuotaHtml = u
     ? `
       <div class="quota-pill-row" id="settings-quota-pill">
-        <span>🤖 Dnešné AI rozpoznania:</span>
+        <span>Dnešné AI rozpoznania:</span>
         <span class="quota-pill-count ${
           !hasCustomKey && !settingsQuota?.unlimited && settingsQuota?.remaining === 0
             ? 'is-exhausted'
@@ -1666,7 +1848,10 @@ function renderSettingsModal() {
     <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Rodičovské nastavenia">
       <div class="settings-sheet">
         <div style="display:flex;align-items:center;justify-content:space-between;">
-          <h2 style="margin:0;font-size:1.22rem;font-weight:900;">Rodičovské nastavenia</h2>
+          <h2 style="margin:0;font-size:1.22rem;font-weight:900;display:flex;align-items:center;gap:8px;">
+            <span class="btn-inline-icon">${ICONS['ui-settings']}</span>
+            <span>Rodičovské nastavenia</span>
+          </h2>
           <button id="btn-close-settings" class="secondary-pill-btn" type="button">Hotovo</button>
         </div>
 
@@ -1698,7 +1883,7 @@ function renderSettingsModal() {
           </div>
           <div class="settings-key-actions">
             <button id="btn-test-gemini-key" class="secondary-pill-btn" type="button">
-              🔌 Otestovať kľúč a načítať modely
+              Otestovať kľúč a načítať modely
             </button>
             <a class="inline-ext-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">
               Získať kľúč v AI Studiu ↗
@@ -1720,25 +1905,28 @@ function renderSettingsModal() {
         </div>
 
         <div>
-          <div style="font-size:0.82rem;font-weight:800;margin-bottom:8px;color:var(--text-secondary);">
-            Dizajnový variant
+          <div style="font-size:0.82rem;font-weight:800;margin-bottom:8px;color:var(--text-secondary);display:flex;align-items:center;gap:6px;">
+            <span class="btn-inline-icon-sm">${ICONS['ui-theme-toggle']}</span>
+            <span>Dizajnový variant</span>
           </div>
           <div class="theme-toggle-grid">
             <button id="btn-set-dark" type="button" class="theme-choice-btn ${state.theme === 'dark' ? 'is-active' : ''}">
-              🌑 Tmavá industriálna (#14171C)
+              Tmavá industriálna (#14171C)
             </button>
             <button id="btn-set-light" type="button" class="theme-choice-btn ${state.theme === 'light' ? 'is-active' : ''}">
-              ☀️ Hravá svetlá (Ahojček!)
+              Hravá svetlá (Ahojček!)
             </button>
           </div>
         </div>
 
         <div style="display:flex;gap:10px;flex-direction:column;">
           <button id="btn-save-settings" class="btn-yellow-giant" type="button" style="min-height:54px;font-size:1.03rem;">
-            Uložiť nastavenia
+            <span class="btn-inline-icon">${ICONS['ui-confirm-yes']}</span>
+            <span>Uložiť nastavenia</span>
           </button>
           <button id="btn-clear-garage" class="secondary-pill-btn" type="button" style="width:100%;color:#f87171;">
-            🗑️ Vymazať všetky stroje
+            <span class="btn-inline-icon-sm">${ICONS['ui-trash']}</span>
+            <span>Vymazať všetky stroje</span>
           </button>
         </div>
       </div>
@@ -1752,7 +1940,7 @@ function renderNicknameModal() {
   return `
     <div class="modal-backdrop" id="nickname-modal-backdrop" role="dialog" aria-modal="true" aria-label="Zvoľ si svoje meno">
       <div class="nickname-modal-card" id="nickname-modal">
-        <div class="nickname-modal-emoji" aria-hidden="true">👷</div>
+        <div class="nickname-modal-emoji" aria-hidden="true">${ICONS['ui-hardhat']}</div>
         <h2 class="nickname-modal-title">Ako sa voláš?</h2>
         <p class="nickname-modal-desc">
           Zvoľ si svoje meno (max. ${MAX_NICKNAME_LENGTH} znakov). Pod menom sa automaticky zobrazí tvoja hodnosť (napr. <strong>${escapeHtml(
@@ -1778,7 +1966,8 @@ function renderNicknameModal() {
 
         <div class="kid-review-actions" style="margin-top:4px;">
           <button id="btn-confirm-nickname" class="btn-yellow-giant kid-3d-btn" type="button" style="min-height:56px;">
-            <span>Uložiť meno ⭐</span>
+            <span class="btn-inline-icon">${ICONS['ui-confirm-yes']}</span>
+            <span>Uložiť meno</span>
           </button>
           <button id="btn-skip-nickname" class="kid-review-close-btn" type="button">
             Neskôr
@@ -1796,6 +1985,10 @@ function bindEvents() {
   document.getElementById('btn-hardhat-home')?.addEventListener('click', () => {
     triggerHaptic(15);
     stopSpeaking();
+    state.speakingMachineId = null;
+    state.activeGroup = 'all';
+    state.activeSubcategory = '';
+    state.activeMachineId = null;
     state.screen = 'home';
     render();
   });
@@ -1803,6 +1996,12 @@ function bindEvents() {
   document.getElementById('btn-header-camera')?.addEventListener('click', () => {
     triggerHaptic(22);
     openCameraExperience();
+  });
+
+  document.getElementById('btn-header-theme')?.addEventListener('click', () => {
+    triggerHaptic(16);
+    applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+    render();
   });
 
   document.getElementById('btn-add-first-machine')?.addEventListener('click', () => {
@@ -1823,27 +2022,42 @@ function bindEvents() {
   document.getElementById('btn-account-quick')?.addEventListener('click', openSettingsSheet);
   document.getElementById('btn-open-settings')?.addEventListener('click', openSettingsSheet);
 
-  // Home category windows -> open Category list
-  document.querySelectorAll('[data-open-category]').forEach((tile) => {
-    tile.addEventListener('click', () => {
-      triggerHaptic(22);
-      state.activeCategory = tile.getAttribute('data-open-category') || 'Bagre';
-      state.screen = 'category';
+  // 1. riadok filtra: Všetky + 4 hlavné skupiny
+  document.querySelectorAll('[data-filter-group]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      triggerHaptic(20);
+      const groupId = btn.getAttribute('data-filter-group') || 'all';
+      if (groupId === 'all') {
+        state.activeGroup = 'all';
+        state.activeSubcategory = '';
+      } else if (state.activeGroup === groupId && !state.activeSubcategory) {
+        // Opätovné kliknutie na aktívnu skupinu bez podfiltra vráti na "Všetky"
+        state.activeGroup = 'all';
+        state.activeSubcategory = '';
+      } else {
+        state.activeGroup = groupId;
+        state.activeSubcategory = '';
+      }
       render();
     });
   });
 
-  document.getElementById('btn-back-to-home')?.addEventListener('click', () => {
-    triggerHaptic(15);
-    state.activeMachineId = null;
-    state.screen = 'home';
-    render();
+  // 2. riadok filtra: podkategórie vybranej hlavnej skupiny
+  document.querySelectorAll('[data-filter-sub]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      triggerHaptic(18);
+      const subName = btn.getAttribute('data-filter-sub') || '';
+      state.activeSubcategory = state.activeSubcategory === subName ? '' : subName;
+      render();
+    });
   });
 
-  // Category 2-column grid tile -> open dedicated Machine Detail card screen
+  // Klik na kartu stroja v mriežke -> detail stroja
   document.querySelectorAll('[data-open-machine]').forEach((tile) => {
     tile.addEventListener('click', () => {
       triggerHaptic(20);
+      stopSpeaking();
+      state.speakingMachineId = null;
       const id = tile.getAttribute('data-open-machine');
       if (!id) return;
       state.activeMachineId = id;
@@ -1852,11 +2066,72 @@ function bindEvents() {
     });
   });
 
-  // Back from Machine Detail card -> Category grid
+  // Späť z detailu stroja do garáže (zachová zvolený filter)
   document.getElementById('btn-back-to-category')?.addEventListener('click', () => {
     triggerHaptic(15);
-    state.screen = 'category';
+    stopSpeaking();
+    state.speakingMachineId = null;
+    state.screen = 'home';
     render();
+  });
+
+  // Herné tlačidlo: Zatrúbiť / zvuk stroja (ui-horn-sound)
+  document.getElementById('btn-play-machine-sound')?.addEventListener('click', () => {
+    const m = state.machines.find((item) => item.id === state.activeMachineId);
+    if (!m) return;
+    triggerHaptic(28);
+    state.speakingMachineId = null;
+    playMachineSound(m);
+    state.hornActiveId = m.id;
+    render();
+    setTimeout(() => {
+      if (state.hornActiveId === m.id) {
+        state.hornActiveId = null;
+        const btn = document.getElementById('btn-play-machine-sound');
+        btn?.classList.remove('is-playing');
+      }
+    }, 820);
+  });
+
+  // Herné tlačidlo: Čítanie rozprávky / popisu stroja (ui-tts-read)
+  document.getElementById('btn-read-machine-story')?.addEventListener('click', () => {
+    const m = state.machines.find((item) => item.id === state.activeMachineId);
+    if (!m) return;
+    triggerHaptic(18);
+    if (state.speakingMachineId === m.id && isSpeaking()) {
+      stopSpeaking();
+      state.speakingMachineId = null;
+      render();
+      return;
+    }
+    state.speakingMachineId = m.id;
+    render();
+    const ok = speakMachineStory(m, {
+      onEnd: () => {
+        if (state.speakingMachineId === m.id) {
+          state.speakingMachineId = null;
+          render();
+        }
+      },
+    });
+    if (!ok) {
+      state.speakingMachineId = null;
+      showToast('Hlasové čítanie nie je v tomto prehliadači dostupné');
+      render();
+    }
+  });
+
+  // Detské prehratie otázky / pokynu na kartách potvrdenia a opakovania
+  document.getElementById('btn-kid-replay-tts')?.addEventListener('click', () => {
+    triggerHaptic(15);
+    const d = state.draft;
+    if (!d) return;
+    if (d.reviewMode === 'confirm') {
+      speakSlovakHint(`Je toto ${d.exactName || 'pracovný stroj'}?`);
+    } else {
+      const textEl = document.getElementById('kid-retry-hint-text');
+      speakSlovakHint(textEl?.textContent || d.retryHint || 'Skúsime to odfotiť ešte raz!');
+    }
   });
 
   // Open Interactive Map Modal on Position click
@@ -1901,7 +2176,10 @@ function bindEvents() {
       const id = btn.getAttribute('data-edit-machine');
       const m = state.machines.find((item) => item.id === id);
       if (!m) return;
+      stopSpeaking();
+      state.speakingMachineId = null;
       const isToy = isToyRecord(m);
+      const resolved = normalizeTaxonomyPair(m.group, m.category, m.exactName);
       state.activeMachineId = m.id;
       state.draft = {
         existingId: m.id,
@@ -1915,7 +2193,8 @@ function bindEvents() {
         aiBase64: '',
         mimeType: 'image/jpeg',
         analyzing: false,
-        category: isToy ? 'Moje hračky' : m.category,
+        group: resolved.group,
+        category: resolved.category,
         categoryEmoji: isToy ? '🧸' : m.categoryEmoji || '🚜',
         exactName: m.exactName || m.name || '',
         colorName: m.colorName || 'Stavebná žltá',
@@ -1944,6 +2223,8 @@ function bindEvents() {
       if (!m) return;
       const label = m.exactName || m.name;
       if (!window.confirm(`Naozaj chceš vymazať „${label}“ z garáže?`)) return;
+      stopSpeaking();
+      state.speakingMachineId = null;
       try {
         await deleteMachineFromDB(
           m.id,
@@ -1957,8 +2238,7 @@ function bindEvents() {
       }
       state.machines = state.machines.filter((item) => item.id !== m.id);
       state.activeMachineId = null;
-      const remainingInCategory = state.machines.some((item) => item.category === m.category);
-      state.screen = remainingInCategory ? 'category' : 'home';
+      state.screen = 'home';
       render();
       showToast('Stroj bol odstránený');
     });
@@ -1978,14 +2258,25 @@ function bindEvents() {
     render();
   });
 
-  document.getElementById('input-draft-category')?.addEventListener('input', (e) => {
-    if (state.draft) state.draft.category = e.target.value;
+  document.querySelectorAll('[data-draft-group]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      if (!state.draft || state.draft.analyzing) return;
+      const gId = chip.getAttribute('data-draft-group');
+      const gObj = getGroupById(gId);
+      if (!gObj) return;
+      state.draft.group = gObj.id;
+      state.draft.category = gObj.subcategories[0].name;
+      render();
+    });
   });
 
   document.querySelectorAll('[data-draft-cat]').forEach((chip) => {
     chip.addEventListener('click', () => {
       if (!state.draft || state.draft.analyzing) return;
-      state.draft.category = chip.getAttribute('data-draft-cat');
+      const catName = chip.getAttribute('data-draft-cat');
+      const subMeta = getSubcategoryMeta(catName);
+      state.draft.group = subMeta.groupId;
+      state.draft.category = subMeta.name;
       render();
     });
   });
@@ -2185,7 +2476,6 @@ function bindEvents() {
 
   document.getElementById('btn-choice-camera')?.addEventListener('click', () => {
     triggerHaptic(20);
-    // Open native device camera synchronously inside user tap gesture
     if (state.hasDeviceCamera && cameraCaptureInput) {
       cameraCaptureInput.click();
     } else {
@@ -2279,7 +2569,7 @@ function bindEvents() {
     triggerHaptic(22);
     state.nicknameModalOpen = false;
     state.nicknameModalDraft = '';
-    showToast(clean ? `Vitaj, ${clean}! 👷⭐` : 'Vitaj v Garáži strojov! 👷');
+    showToast(clean ? `Vitaj, ${clean}! ⭐` : 'Vitaj v Garáži strojov!');
     render();
   });
 
@@ -2292,7 +2582,6 @@ function bindEvents() {
 
   const handleGoogleSignInClick = async (event, { preferRedirect = false } = {}) => {
     if (state.authBusy) return;
-    // Capture any nickname typed into the login card right before invoking Google Sign-In
     const loginNickInput = document.getElementById('input-login-nickname');
     if (loginNickInput) {
       writePendingNickname(loginNickInput.value);
@@ -2300,9 +2589,6 @@ function bindEvents() {
     state.authBusy = true;
     state.authError = null;
 
-    // IMPORTANT on mobile: invoke signInWithGoogle() synchronously inside the tap gesture
-    // BEFORE mutating DOM / innerHTML, so iOS Safari & Android Chrome never lose user activation
-    // or crash from tearing down the active click target while spawning the OAuth flow.
     const authPromise = signInWithGoogle({ preferRedirect });
 
     const clickedBtn = event?.currentTarget;
@@ -2491,6 +2777,8 @@ function bindEvents() {
     ) {
       return;
     }
+    stopSpeaking();
+    state.speakingMachineId = null;
     try {
       state.machines = await clearAllMachinesFromDB(
         (auth.currentUser || state.currentUser)?.uid || null
@@ -2501,7 +2789,8 @@ function bindEvents() {
         message: err?.message || 'Vymazanie v cloude zlyhalo, vymazané lokálne.',
       };
     }
-    state.activeCategory = '';
+    state.activeGroup = 'all';
+    state.activeSubcategory = '';
     state.activeMachineId = null;
     state.settingsModalOpen = false;
     state.showSettingsApiKey = false;
@@ -2541,11 +2830,9 @@ async function persistDraftMachineAndOpenDetail(draft) {
   }
   triggerHaptic(30);
   stopSpeaking();
+  state.speakingMachineId = null;
 
   const isToy = isToyRecord(draft);
-  const savedCategory = isToy
-    ? 'Moje hračky'
-    : (draft.category || '').trim() || 'Pracovné stroje';
   const recordId = draft.existingId || `machine-${Date.now()}`;
   const cleanOriginalName = isToy ? String(draft.originalMachineName || '').trim() : '';
   const isReplica = Boolean(isToy && (draft.isExactReplica || cleanOriginalName));
@@ -2565,15 +2852,25 @@ async function persistDraftMachineAndOpenDetail(draft) {
         'Pracovný stroj zo stavby.'
       ).trim();
 
-  const machineRecord = {
+  const resolvedTaxonomy = normalizeTaxonomyPair(
+    draft.group,
+    draft.category,
+    `${draft.exactName || ''} ${cleanOriginalName} ${cleanShortDesc}`
+  );
+  const subMeta = getSubcategoryMeta(resolvedTaxonomy.category);
+
+  const machineRecord = normalizeMachineRecord({
     id: recordId,
     exactName: (
       draft.exactName ||
       cleanOriginalName ||
       (isToy ? 'Hračkársky stroj' : 'Pracovný stroj')
     ).trim(),
-    category: savedCategory,
-    categoryEmoji: isToy ? '🧸' : (draft.categoryEmoji || '').trim() || '🚜',
+    group: resolvedTaxonomy.group,
+    category: resolvedTaxonomy.category,
+    subcategoryIcon: resolvedTaxonomy.subcategoryIcon,
+    soundType: resolvedTaxonomy.soundType,
+    categoryEmoji: isToy ? '🧸' : (draft.categoryEmoji || '').trim() || subMeta.emoji || '🚜',
     isToyOrModel: isToy,
     isExactReplica: isReplica,
     originalMachineName: cleanOriginalName,
@@ -2592,7 +2889,7 @@ async function persistDraftMachineAndOpenDetail(draft) {
     gpsSource: isToy ? '' : draft.gpsSource || 'GPS',
     photo: draft.photoDataUrl,
     createdAt: draft.createdAt || Date.now(),
-  };
+  });
 
   const activeUser = auth.currentUser || state.currentUser;
   try {
@@ -2611,28 +2908,22 @@ async function persistDraftMachineAndOpenDetail(draft) {
     state.machines.unshift(machineRecord);
   }
 
-  state.activeCategory = savedCategory;
+  // Ak bol používateľ v inom filtri než 'all', prepni ho na skupinu a podkategóriu práve uloženého stroja
+  if (state.activeGroup !== 'all') {
+    state.activeGroup = machineRecord.group;
+    state.activeSubcategory = machineRecord.category;
+  }
   state.activeMachineId = recordId;
   state.draft = null;
   state.screen = 'detail';
   render();
   showToast(
-    isToy
-      ? activeUser
-        ? 'Hračka uložená do Moje hračky! 🧸☁️'
-        : 'Hračka uložená do Moje hračky! 🧸'
-      : activeUser
-      ? 'Stroj uložený pod tvojím Google účtom! ☁️⭐'
-      : 'Stroj uložený do garáže! ⭐'
+    activeUser
+      ? `Uložené do ${machineRecord.category}! ☁️⭐`
+      : `Uložené do ${machineRecord.category}! ⭐`
   );
 }
 
-/**
- * Routes AI identification outcomes strictly without saving anything on blurry/wrong/borderline photos:
- * 1. status === 'ok' && confidence >= 0.65 -> auto-save to DB & open machine detail card.
- * 2. status === 'ok' && 0.45 <= confidence < 0.65 -> show child-friendly confirmation ("Je toto [name]?") + TTS.
- * 3. status === 'blurry' | 'not_a_machine' | confidence < 0.45 -> show playful retry card + TTS (zero DB writes).
- */
 async function applyIdentificationOutcome(draft, aiResult) {
   if (!draft || state.draft !== draft) return;
 
@@ -2663,7 +2954,6 @@ async function applyIdentificationOutcome(draft, aiResult) {
     return;
   }
 
-  // Blurry, not_a_machine, or confidence < 0.45 -> playful retry card, NEVER save!
   draft.reviewMode = 'retry';
   draft.status = status === 'ok' ? 'blurry' : status;
   render();
@@ -2687,8 +2977,7 @@ async function retryDraftIdentification() {
   const aiResult = await analyzeMachineWithGemini(
     currentDraft.aiBase64,
     currentDraft.mimeType,
-    auth.currentUser || state.currentUser,
-    getExistingCategoryNames()
+    auth.currentUser || state.currentUser
   );
   applyQuotaFromAiResult(aiResult);
   if (state.draft === currentDraft) {
@@ -2707,7 +2996,6 @@ function isMobileOrTabletWithNativeCapture() {
 }
 
 async function detectDeviceCameraAvailability() {
-  // Desktop browsers do not open a native camera app via <input capture="environment">
   if (!isMobileOrTabletWithNativeCapture()) {
     state.hasDeviceCamera = false;
     return;
@@ -2730,7 +3018,7 @@ async function detectDeviceCameraAvailability() {
 
 function openCameraExperience() {
   stopSpeaking();
-  // If device has no camera (or desktop without mobile camera), jump straight to gallery/file picker
+  state.speakingMachineId = null;
   if (!state.hasDeviceCamera) {
     galleryFileInput?.click();
     return;
@@ -2741,9 +3029,8 @@ function openCameraExperience() {
 
 async function handleCapturedFileOrBlob(fileOrBlob) {
   stopSpeaking();
+  state.speakingMachineId = null;
 
-  // 1. Fast local image quality pre-check (darkness, overexposure, Laplacian blur)
-  // before spending quota or calling Gemini Vision API
   const [qualityCheck, compressed] = await Promise.all([
     checkImageQuality(fileOrBlob),
     compressImageFile(fileOrBlob),
@@ -2781,13 +3068,14 @@ async function handleCapturedFileOrBlob(fileOrBlob) {
     confidence: 0,
     retryHint: '',
     isMachine: true,
+    group: 'stavba',
+    category: 'Bagre',
     isToyOrModel: false,
     isExactReplica: false,
     originalMachineName: '',
     toyManufacturer: '',
     toyDimensions: '',
     detectedObjectLabel: '',
-    category: '',
     categoryEmoji: '🚜',
     exactName: '',
     colorName: '',
@@ -2813,8 +3101,7 @@ async function handleCapturedFileOrBlob(fileOrBlob) {
     analyzeMachineWithGemini(
       aiBase64,
       mimeType,
-      auth.currentUser || state.currentUser,
-      getExistingCategoryNames()
+      auth.currentUser || state.currentUser
     ),
   ]);
   applyQuotaFromAiResult(aiResult);
@@ -2857,7 +3144,6 @@ async function bootstrap() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.authBusy) {
-      // Allow popup promise a moment to settle after returning to the app on mobile
       setTimeout(() => {
         if (state.authBusy && auth.currentUser) {
           state.authBusy = false;
@@ -2928,7 +3214,6 @@ async function bootstrap() {
               return;
             }
 
-            // First-time sign-in with no nickname yet -> offer choosing a name (max 14 chars)
             const firstWord = String(user.displayName || '').trim().split(/\s+/)[0] || '';
             state.nicknameModalDraft = sanitizeNickname(firstWord);
             state.nicknameModalOpen = true;
