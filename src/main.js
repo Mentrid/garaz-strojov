@@ -470,7 +470,7 @@ function renderHomeGroupsScreen() {
   const toysTileHtml = `
     <button
       id="group-tile-${escapeHtml(TOYS_GROUP.id)}"
-      class="cat-window-tile is-toys-tile"
+      class="cat-window-tile"
       data-open-toys="1"
       type="button"
       aria-label="Otvoriť kategóriu ${escapeHtml(TOYS_GROUP.label)} (${counts.toysCount})"
@@ -478,22 +478,20 @@ function renderHomeGroupsScreen() {
     >
       ${counts.toysCount > 0 ? `<span class="cat-window-count">${counts.toysCount}</span>` : ''}
       <span class="cat-window-icon">${ICONS[TOYS_GROUP.icon]}</span>
-      <span class="toys-tile-texts">
-        <span class="cat-window-label">${escapeHtml(TOYS_GROUP.label)}</span>
-        <span class="toys-tile-sub">Modely, makety a hračkárske stroje</span>
-      </span>
+      <span class="cat-window-label">${escapeHtml(TOYS_GROUP.label)}</span>
     </button>
   `;
 
-  const parkingSubText =
-    parkedCount === 0
-      ? '0 strojov • Offline fotky z prechádzky'
-      : `${formatParkedCountLabel(parkedCount)} • ${state.isOnline ? 'Online' : 'Offline'}`;
+  const parkingSubText = !state.isOnline
+    ? 'Offline'
+    : parkedCount > 0
+    ? 'Pripravené'
+    : '';
 
   const parkingTileHtml = `
     <button
       id="group-tile-${escapeHtml(PARKING_GROUP.id)}"
-      class="cat-window-tile is-toys-tile is-parking-tile"
+      class="cat-window-tile"
       data-open-parking="1"
       type="button"
       aria-label="Otvoriť priečinok ${escapeHtml(PARKING_GROUP.label)} (${parkedCount})"
@@ -501,10 +499,12 @@ function renderHomeGroupsScreen() {
     >
       <span class="cat-window-count ${parkedCount === 0 ? 'is-muted-count' : ''}">${parkedCount}</span>
       <span class="cat-window-icon">${ICONS[PARKING_GROUP.icon]}</span>
-      <span class="toys-tile-texts">
-        <span class="cat-window-label">${escapeHtml(PARKING_GROUP.label)}</span>
-        <span class="toys-tile-sub">${escapeHtml(parkingSubText)}</span>
-      </span>
+      <span class="cat-window-label">${escapeHtml(PARKING_GROUP.label)}</span>
+      ${
+        parkingSubText
+          ? `<span class="cat-window-subbadge ${!state.isOnline ? 'is-offline' : ''}">${escapeHtml(parkingSubText)}</span>`
+          : ''
+      }
     </button>
   `;
 
