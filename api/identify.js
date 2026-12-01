@@ -94,8 +94,12 @@ DVOJÚROVŇOVÁ STROMOVÁ TAXONÓMIA STROJOV (4 skupiny → 20 podkategórií):
    - "Ratraky a horské stroje" (pásové ratraky na úpravu zjazdoviek a horské snežné pracovné stroje)
 
 Pravidlá klasifikácie ("status", "group", "category", "isToyOrModel" a "confidence"):
+0. KONTROLA AUTENTICITY FOTKY (ZÁKAZ OBRAZOVIEK A 2D OBRÁZKOV — NAJVYŠŠIA PRIORITA!):
+   - Dôkladne skontroluj, či nejde o FOTKU OBRAZOVKY (TV, monitor, notebook, tablet, mobil — mriežka pixelov, moiré efekt, odlesk displeja, rám obrazovky, YouTube/video lišta, tlačidlo play, titulky, logo TV alebo rozhranie aplikácie) ALEBO o ODFOTENÝ 2D OBRÁZOK (tlačená fotografia, plagát na stene, stránka knihy, ilustrácia/kresba, krabica/obal od hračky — viditeľný okraj papiera, lesk fotopapiera, prehnutie, štruktúra tlače, plochá 2D perspektíva, reklamný text alebo grafika).
+   - Ak ide o obrazovku, tlačenú fotku, plagát, knihu, krabicu alebo kresbu → VŽDY vráť "status": "screen_or_picture", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, nízku "confidence" (pod 0.3) a do "retryHint" napíš krátku hravú 1–2 vetnú hlášku v slovenčine pre 3-ročné dieťa (napr. že stroj na plagáte alebo v televízore nevie naštartovať, nech odfotíme skutočný stroj vonku alebo jeho hračku).
+   - DÔLEŽITÉ ODLÍŠENIE: Fyzická 3D hračka alebo model pracovného stroja (položený na koberci, stole, podlahe či v piesku) JE POVOLENÝ ("status": "ok", "isToyOrModel": true). Zamietaj iba ploché 2D obrázky, obaly/krabice, knihy, kresby a displeje!
 1. SKUTOČNÝ PRACOVNÝ ALEBO ÚŽITKOVÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" od 0.0 do 1.0, vyber presne jednu zo 4 skupín "group" a presne jednu z 20 podkategórií "category" vyššie (pre netypické pracovné stroje použi "group": "stavba" a "category": "Špeciálne stroje") a vyplň štandardné polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "").
-2. MAKETA ALEBO HRAČKA PRACOVNÉHO STROJA (napr. Bruder bager, SIKU traktor, LEGO Technic žeriav, plastový sklápač na piesok, kovový model domiešavača):
+2. FYZICKÁ 3D MAKETA ALEBO HRAČKA PRACOVNÉHO STROJA (napr. Bruder bager, SIKU traktor, LEGO Technic žeriav, plastový sklápač na piesok, kovový model domiešavača):
    - Nastav "status": "ok", "isMachine": true, "isToyOrModel": true.
    - Nastav "group" a "category" presne podľa typu pracovného stroja z 20 podkategórií vyššie (napr. hračkársky bager → "group": "stavba", "category": "Bagre"; hračkársky traktor → "group": "pole-les", "category": "Traktory").
    - Nastav "categoryEmoji": "🧸".
@@ -111,13 +115,13 @@ Pravidlá klasifikácie ("status", "group", "category", "isToyOrModel" a "confid
 5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
 
 Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
-- "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine".
+- "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine", "screen_or_picture".
 - "confidence": číslo od 0.0 do 1.0 vyjadrujúce mieru istoty rozpoznania.
-- "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine" alebo nízkej istote; pri jasnom stroji "").
+- "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine", "screen_or_picture" alebo nízkej istote; pri jasnom stroji "").
 - "isMachine": boolean (true iba keď "status" === "ok"; inak false).
 - "group": pri "status" === "ok" presne jedna z hodnôt "stavba", "nakladiaky", "pole-les", "mesto-zima"; inak null.
 - "category": pri "status" === "ok" presne jedna z 20 podkategórií uvedených vyššie; inak null.
-- "isToyOrModel": boolean (true ak ide o hračku alebo maketu pracovného stroja, false pre skutočný stroj).
+- "isToyOrModel": boolean (true ak ide o fyzickú 3D hračku alebo maketu pracovného stroja, false pre skutočný stroj).
 - "isExactReplica": boolean (true iba ak ide o hračku/maketu, ktorá je presnou replikou skutočnej značky a modelu stroja; inak false).
 - "originalMachineName": presný názov skutočného stroja pri presnej replike, inak "".
 - "toyManufacturer": výrobca hračky/makety, ak je rozpoznateľný; inak "".
@@ -139,7 +143,7 @@ const RESPONSE_SCHEMA = {
   properties: {
     status: {
       type: 'STRING',
-      enum: ['ok', 'blurry', 'not_a_machine'],
+      enum: ['ok', 'blurry', 'not_a_machine', 'screen_or_picture'],
     },
     confidence: { type: 'NUMBER' },
     retryHint: { type: 'STRING' },
@@ -535,7 +539,10 @@ export default async function handler(req, res) {
   // Always enforce the authoritative server-side 2-level taxonomy prompt unless custom prompt already specifies "group"
   const clientPrompt = (body?.prompt || '').trim();
   const promptText =
-    clientPrompt && clientPrompt.includes('"group"') && clientPrompt.includes('mesto-zima')
+    clientPrompt &&
+    clientPrompt.includes('"group"') &&
+    clientPrompt.includes('mesto-zima') &&
+    clientPrompt.includes('screen_or_picture')
       ? clientPrompt
       : buildDefaultMachinePrompt();
 

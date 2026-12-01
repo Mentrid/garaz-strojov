@@ -34,6 +34,13 @@ export const VEHICLE_LABELS = new Set([
   'bicycle',
 ]);
 
+export const SCREEN_OR_PICTURE_LABELS = new Set([
+  'tv',
+  'laptop',
+  'cell phone',
+  'book',
+]);
+
 export const ANIMAL_LABELS = new Set([
   'dog',
   'cat',
@@ -88,6 +95,8 @@ export const BLOCKED_NON_MACHINE_LABELS = new Set([
 ]);
 
 export const LOCAL_PRECHECK_HINTS = {
+  screen_or_picture:
+    'Aha, tento stroj je len v telke alebo v knižke! Poďme odfotiť ozajstný vonku alebo tvoju hračku.',
   person:
     'Jéj, na fotke nevidím pracovný stroj! Poďme radšej odfotiť bager, traktor alebo nákladiak.',
   animal:
@@ -265,6 +274,7 @@ export function evaluateLocalDetections(detections, imageWidth, imageHeight) {
     imageWidth > 0 && imageHeight > 0 ? imageWidth * imageHeight : 0;
 
   let hasVehicle = false;
+  let hasScreenOrPicture = false;
   let hasPerson = false;
   let maxPersonAreaRatio = 0;
   let topBlockedMatch = null;
@@ -288,6 +298,10 @@ export function evaluateLocalDetections(detections, imageWidth, imageHeight) {
         .toLowerCase();
       if (!label) continue;
 
+      if (SCREEN_OR_PICTURE_LABELS.has(label)) {
+        hasScreenOrPicture = true;
+      }
+
       if (VEHICLE_LABELS.has(label)) {
         hasVehicle = true;
       }
@@ -308,6 +322,15 @@ export function evaluateLocalDetections(detections, imageWidth, imageHeight) {
         }
       }
     }
+  }
+
+  // 0. Prioritné pravidlo: obrazovka (TV, laptop, mobil) alebo kniha — zamietnuť VŽDY aj keď je v zábere vozidlo
+  if (hasScreenOrPicture) {
+    return {
+      decision: 'reject',
+      reason: 'screen_or_picture',
+      retryHint: LOCAL_PRECHECK_HINTS.screen_or_picture,
+    };
   }
 
   // 1. Ochrana súkromia (osoba bez vozidla, alebo osoba zaberajúca > 40 % plochy)

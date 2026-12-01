@@ -1433,11 +1433,14 @@ function renderKidConfirmScreen(d) {
 }
 
 function renderKidRetryScreen(d) {
+  const isScreenOrPicture = d.status === 'screen_or_picture';
   const isNotMachine = d.status === 'not_a_machine';
   const reason = d.qualityReason || '';
 
   let title = 'Skúsime to ešte raz!';
-  if (reason === 'too_dark') {
+  if (isScreenOrPicture) {
+    title = 'Stroj z obrazovky alebo obrázka!';
+  } else if (reason === 'too_dark') {
     title = 'Je tu trošku tma!';
   } else if (reason === 'too_bright') {
     title = 'Príliš veľa svetla!';
@@ -1447,11 +1450,16 @@ function renderKidRetryScreen(d) {
     title = 'Fotka sa nám trošku rozmazala!';
   }
 
-  const badgeIconHtml = isNotMachine ? ICONS['ui-not-machine'] : ICONS['ui-retry-blurry'];
+  const badgeIconHtml =
+    isNotMachine || isScreenOrPicture
+      ? ICONS['ui-not-machine']
+      : ICONS['ui-retry-blurry'];
 
   const hintText =
     (d.retryHint || '').trim() ||
-    (isNotMachine
+    (isScreenOrPicture
+      ? 'Aha, tento stroj je len v telke alebo v knižke! Poďme odfotiť ozajstný vonku alebo tvoju hračku.'
+      : isNotMachine
       ? 'Hmm, tu nevidím žiadny pracovný stroj! Skúsme spolu nájsť bager, traktor, žeriav alebo nákladiak.'
       : 'Jejda, táto fotka sa rozmazala! Podrž telefón chvíľku nehybne a cvakni stroj znova.');
 
@@ -2070,6 +2078,7 @@ function renderAnalysisScreen() {
           const isValidMachineResult =
             d.mode === 'gemini' &&
             d.status !== 'not_a_machine' &&
+            d.status !== 'screen_or_picture' &&
             d.status !== 'blurry' &&
             d.isMachine !== false;
           const canSaveDraft = Boolean(d.isEditingExisting || isValidMachineResult);
@@ -3490,6 +3499,7 @@ async function persistDraftMachineAndOpenDetail(
   const isValidMachineResult =
     draft.mode === 'gemini' &&
     draft.status !== 'not_a_machine' &&
+    draft.status !== 'screen_or_picture' &&
     draft.status !== 'blurry' &&
     draft.isMachine !== false;
   if (!draft.isEditingExisting && !isValidMachineResult) {
@@ -4096,7 +4106,9 @@ async function identifySingleParkedPhoto(id) {
 
   const rejectReason =
     (aiResult.retryHint || '').trim() ||
-    (status === 'not_a_machine'
+    (status === 'screen_or_picture'
+      ? 'Aha, tento stroj je len na obrazovke alebo na obrázku! Poďme odfotiť ozajstný stroj vonku alebo tvoju hračku.'
+      : status === 'not_a_machine'
       ? 'Na fotke sa nepodarilo rozpoznať pracovný stroj.'
       : 'Fotka je rozmazaná alebo stroj nie je dobre viditeľný.');
 
@@ -4213,7 +4225,9 @@ async function identifyAllParkedPhotos() {
     } else {
       const rejectReason =
         (aiResult.retryHint || '').trim() ||
-        (status === 'not_a_machine'
+        (status === 'screen_or_picture'
+          ? 'Aha, tento stroj je len na obrazovke alebo na obrázku! Poďme odfotiť ozajstný stroj vonku alebo tvoju hračku.'
+          : status === 'not_a_machine'
           ? 'Na fotke sa nepodarilo rozpoznať pracovný stroj.'
           : 'Fotka je rozmazaná alebo stroj nie je dobre viditeľný.');
       await updateParkedItemInStateAndDB({
@@ -4320,7 +4334,10 @@ async function handleCapturedFileOrBlob(fileOrBlob) {
       analyzing: false,
       mode: 'local-precheck',
       reviewMode: 'retry',
-      status: 'not_a_machine',
+      status:
+        localPrecheck.reason === 'screen_or_picture'
+          ? 'screen_or_picture'
+          : 'not_a_machine',
       localRejectReason: localPrecheck.reason || 'not_a_machine',
       confidence: 0,
       retryHint: localPrecheck.retryHint || '',
