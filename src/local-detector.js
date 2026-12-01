@@ -347,6 +347,15 @@ export async function precheckMachineLocally(
     return { decision: 'pass' };
   }
 
+  // Ak sme offline a model ešte nie je načítaný v pamäti, nečakaj zbytočne na 3 s CDN timeout
+  if (
+    !cachedDetector &&
+    typeof navigator !== 'undefined' &&
+    navigator.onLine === false
+  ) {
+    return { decision: 'pass' };
+  }
+
   try {
     const [detector, prepared] = await withTimeout(
       Promise.all([getOrInitDetector(), prepareInferenceCanvas(imageSource)]),

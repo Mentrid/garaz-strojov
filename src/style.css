@@ -1715,136 +1715,495 @@ select {
   padding: 12px;
 }
 
-.photo-chooser-sheet {
-  width: 100%;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border-radius: 28px;
-  padding: 12px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+/* =========================================================
+   VSTAVANÁ ŽIVÁ KAMERA (getUserMedia, BEZ GALÉRIE / DISKU)
+   ========================================================= */
+.live-camera-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 75;
+  background: #07090d;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(22px + env(safe-area-inset-bottom, 0px));
   gap: 12px;
-  box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.45);
 }
 
-.photo-chooser-handle {
-  width: 44px;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--bg-elevated);
-  margin: 0 auto 2px;
-}
-
-.photo-chooser-head {
+.live-camera-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  z-index: 2;
 }
 
-.photo-chooser-title {
-  margin: 0;
-  font-size: 1.24rem;
-  font-weight: 900;
-}
-
-.photo-chooser-sub {
-  margin: 0;
-  font-size: 0.86rem;
-  font-weight: 700;
-  color: var(--text-secondary);
-}
-
-.photo-chooser-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  margin-top: 2px;
-}
-
-.photo-choice-btn {
-  width: 100%;
-  min-height: 68px;
+.live-camera-pill-btn {
   border: none;
-  border-radius: 20px;
-  padding: 12px 16px;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  text-align: left;
-  cursor: pointer;
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
-}
-
-.photo-choice-btn.is-camera {
-  background: var(--accent-orange);
+  border-radius: 999px;
+  background: rgba(20, 23, 28, 0.82);
   color: #ffffff;
-  box-shadow: 0 5px 0 var(--ledge-orange);
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  padding: 9px 14px;
+  font-size: 0.88rem;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
 }
 
-.photo-choice-btn.is-camera:active {
-  transform: translateY(3px);
-  box-shadow: 0 1px 0 var(--ledge-orange);
-}
-
-.photo-choice-btn.is-gallery {
-  background: var(--accent-yellow);
-  color: var(--text-on-yellow);
-  box-shadow: 0 5px 0 var(--ledge-yellow);
-}
-
-.photo-choice-btn.is-gallery:active {
-  transform: translateY(3px);
-  box-shadow: 0 1px 0 var(--ledge-yellow);
-}
-
-.photo-choice-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 15px;
-  background: rgba(255, 255, 255, 0.22);
+.live-camera-icon-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  background: rgba(20, 23, 28, 0.82);
+  color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+
+.live-camera-spacer {
+  width: 44px;
+  height: 44px;
+}
+
+.live-camera-offline-pill {
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1.5px solid rgba(251, 191, 36, 0.72);
+  color: #fde68a;
+  font-size: 0.75rem;
+  font-weight: 900;
+  text-align: center;
+}
+
+.live-camera-stage {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  border-radius: 28px;
+  overflow: hidden;
+  background: #10141b;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
+}
+
+.live-camera-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.live-camera-video.is-mirrored {
+  transform: scaleX(-1);
+}
+
+.live-camera-frame-guide {
+  position: absolute;
+  inset: 18px;
+  border-radius: 22px;
+  border: 2px dashed rgba(255, 184, 0, 0.45);
+  pointer-events: none;
+}
+
+.live-camera-loading-badge {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(15, 19, 26, 0.88);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.live-camera-controls {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+
+.shutter-btn-3d {
+  width: 100%;
+  max-width: 310px;
+  min-height: 66px;
+  border: none;
+  border-radius: 24px;
+  background: var(--accent-orange);
+  color: #ffffff;
+  box-shadow: 0 6px 0 var(--ledge-orange), 0 12px 26px rgba(255, 85, 0, 0.35);
+  font-size: 1.12rem;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.15s ease;
+}
+
+.shutter-btn-3d:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 var(--ledge-orange);
+}
+
+.shutter-btn-3d:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.shutter-btn-icon {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shutter-btn-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.camera-error-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+}
+
+.camera-error-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 28px;
+  padding: 24px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 11px;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.5);
+}
+
+.camera-error-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 22px;
+  background: var(--bg-elevated);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+}
+
+.camera-error-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.camera-error-title {
+  margin: 2px 0 0;
+  font-size: 1.24rem;
+  font-weight: 900;
+  color: var(--text-heading);
+}
+
+.camera-error-desc {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.camera-error-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.camera-error-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+/* =========================================================
+   PRIEČINOK PARKOVISKO (OFFLINE FRONT A PREPARKOVANIE)
+   ========================================================= */
+.cat-window-count.is-muted-count {
+  opacity: 0.72;
+}
+
+.parking-net-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 900;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 2px solid var(--bg-elevated);
+}
+
+.parking-net-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.parking-net-pill.is-online {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #4ade80;
+}
+
+[data-theme='light'] .parking-net-pill.is-online {
+  color: #15803d;
+}
+
+.parking-net-pill.is-online .parking-net-dot {
+  background: #22c55e;
+}
+
+.parking-net-pill.is-offline {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fbbf24;
+}
+
+[data-theme='light'] .parking-net-pill.is-offline {
+  color: #b45309;
+}
+
+.parking-net-pill.is-offline .parking-net-dot {
+  background: #f59e0b;
+}
+
+.parking-batch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.parking-batch-btn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.parking-offline-note {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--text-secondary);
+  text-align: center;
+  padding: 0 6px;
+}
+
+.parking-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.parking-item-card {
+  background: var(--bg-surface);
+  border-radius: 24px;
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  border: 2px solid var(--bg-elevated);
+  box-shadow: var(--surface-shadow);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.parking-item-card.is-rejected {
+  border-color: rgba(248, 113, 113, 0.72);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.parking-item-card.is-confirm {
+  border-color: rgba(255, 184, 0, 0.7);
+}
+
+.parking-card-top {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.parking-card-thumb {
+  width: 88px;
+  height: 88px;
+  border-radius: 18px;
+  object-fit: cover;
   flex-shrink: 0;
-  padding: 5px;
+  background: #0d1016;
 }
 
-.photo-choice-icon svg {
-  width: 36px;
-  height: 36px;
+.parking-card-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.photo-choice-texts {
+.parking-card-time {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+}
+
+.parking-card-loc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.parking-status-banner {
+  border-radius: 14px;
+  padding: 8px 10px;
+  font-size: 0.79rem;
+  font-weight: 700;
+  line-height: 1.35;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
-.photo-choice-label {
-  font-size: 1.08rem;
-  font-weight: 900;
-  line-height: 1.15;
-}
-
-.photo-choice-hint {
-  font-size: 0.79rem;
-  font-weight: 700;
-  opacity: 0.86;
-}
-
-.photo-chooser-cancel {
-  width: 100%;
-  min-height: 46px;
-  border: none;
-  border-radius: 16px;
+.parking-status-banner.is-pending {
   background: var(--bg-elevated);
   color: var(--text-secondary);
-  font-size: 0.92rem;
+}
+
+.parking-status-banner.is-checking {
+  background: rgba(37, 99, 235, 0.16);
+  color: #60a5fa;
   font-weight: 800;
+}
+
+[data-theme='light'] .parking-status-banner.is-checking {
+  color: #1d4ed8;
+}
+
+.parking-status-banner.is-confirm {
+  background: rgba(255, 184, 0, 0.16);
+  color: var(--text-heading);
+}
+
+.parking-status-banner.is-rejected,
+.parking-status-banner.is-error {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+}
+
+[data-theme='light'] .parking-status-banner.is-rejected,
+[data-theme='light'] .parking-status-banner.is-error {
+  color: #b91c1c;
+}
+
+.parking-card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.parking-action-btn {
+  flex: 1;
+  min-height: 44px;
+  border: none;
+  border-radius: 15px;
+  padding: 8px 12px;
+  font-size: 0.85rem;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   cursor: pointer;
-  margin-top: 2px;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.parking-action-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.parking-action-btn.is-primary {
+  background: var(--accent-yellow);
+  color: var(--text-on-yellow);
+  box-shadow: 0 4px 0 var(--ledge-yellow);
+}
+
+.parking-action-btn.is-primary:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ledge-yellow);
+}
+
+.parking-action-btn.is-confirm-yes {
+  background: #22c55e;
+  color: #052e16;
+  box-shadow: 0 4px 0 #15803d;
+}
+
+.parking-action-btn.is-confirm-yes:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #15803d;
+}
+
+.parking-action-btn.is-danger {
+  flex: 0.72;
+  background: var(--bg-elevated);
+  color: #f87171;
+  box-shadow: 0 4px 0 var(--pill-ledge);
+}
+
+[data-theme='light'] .parking-action-btn.is-danger {
+  color: #dc2626;
+}
+
+.parking-action-btn.is-danger.is-full {
+  flex: 1;
+}
+
+.parking-action-btn.is-danger:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--pill-ledge);
 }
 
 .secondary-pill-btn {

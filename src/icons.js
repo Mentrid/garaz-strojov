@@ -380,6 +380,13 @@ export const FIGMA_ICONS = {
   <path d="M46 54C50.4183 54 54 50.4183 54 46C54 41.5817 50.4183 38 46 38C41.5817 38 38 41.5817 38 46C38 50.4183 41.5817 54 46 54Z" fill="#272A2F" stroke="#14171C" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M46 49C47.6569 49 49 47.6569 49 46C49 44.3431 47.6569 43 46 43C44.3431 43 43 44.3431 43 46C43 47.6569 44.3431 49 46 49Z" fill="#FFB800"/>
   </svg>`,
+  'group-parkovisko': `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" data-icon="group-parkovisko">
+  <rect x="8" y="8" width="48" height="38" rx="10" fill="#2563EB" stroke="#14171C" stroke-width="2.75" stroke-linejoin="round"/>
+  <rect x="13" y="13" width="38" height="28" rx="6" fill="#00D8F1" fill-opacity="0.22" stroke="#FFFFFF" stroke-width="2.2"/>
+  <path d="M25 36V18H34.5C38.642 18 41.5 20.462 41.5 24.25C41.5 28.038 38.642 30.5 34.5 30.5H29.5V36H25ZM29.5 26.5H34C35.933 26.5 37 25.605 37 24.25C37 22.895 35.933 22 34 22H29.5V26.5Z" fill="#FFFFFF" stroke="#14171C" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M12 48H52C54.209 48 56 49.791 56 52V56H8V52C8 49.791 9.791 48 12 48Z" fill="#FFB800" stroke="#14171C" stroke-width="2.75" stroke-linejoin="round"/>
+  <path d="M17 48L13 56M27 48L23 56M37 48L33 56M47 48L43 56" stroke="#FF5500" stroke-width="3.2" stroke-linecap="round"/>
+  </svg>`,
 };
 
 export const ICONS = {
@@ -404,6 +411,7 @@ export const ICONS = {
   eyeOff: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0112 19c-6.4 0-10-7-10-7a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c6.4 0 10 7 10 7a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`,
   user: `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 12c2.76 0 5-2.24 5-5s-2.24-5-5-5-5 2.24-5 5 2.24 5 5 5zm0 2c-3.33 0-10 1.67-10 5v2h20v-2c0-3.33-6.67-5-10-5z"/></svg>`,
   google: `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.26-.96 2.33-2.04 3.05l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.46 0-.72-.06-1.41-.19-2.05H12z"/><path fill="#4285F4" d="M12 22c2.75 0 5.06-.91 6.75-2.47l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A9.996 9.996 0 0012 22z"/><path fill="#FBBC05" d="M6.3 13.75A5.99 5.99 0 016 12c0-.61.11-1.2.3-1.75V7.61H2.89A9.996 9.996 0 002 12c0 1.61.39 3.14 1.08 4.39l3.22-2.64z"/><path fill="#34A853" d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 2.99 14.75 2 12 2A9.996 9.996 0 002.89 7.61l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2z"/></svg>`,
+  flipCamera: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/></svg>`,
 };
 
 export function renderIcon(name, extraClass = '') {
@@ -421,6 +429,17 @@ export function getGroupVisual(groupId) {
       iconHtml: FIGMA_ICONS['group-hracky'],
       bg: '#8B5CF6',
       ledge: '#5B21B6',
+      text: '#FFFFFF',
+    };
+  }
+  if (groupId === 'parkovisko') {
+    return {
+      id: 'parkovisko',
+      label: 'Parkovisko',
+      iconName: 'group-parkovisko',
+      iconHtml: FIGMA_ICONS['group-parkovisko'],
+      bg: '#2563EB',
+      ledge: '#1E3A8A',
       text: '#FFFFFF',
     };
   }

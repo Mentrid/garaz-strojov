@@ -11,7 +11,11 @@ const DEFAULT_POPRAD = {
  * Extracts GPS coordinates from image EXIF metadata first,
  * falling back to browser Geolocation API and reverse geocoding in Slovak.
  */
-export async function resolvePhotoLocation(fileOrBlob) {
+export async function resolvePhotoLocation(fileOrBlob, { skipGeocode = false } = {}) {
+  const isOffline =
+    typeof navigator !== 'undefined' && navigator.onLine === false;
+  const shouldGeocode = !skipGeocode && !isOffline;
+
   // 1. Try reading EXIF GPS coordinates from the raw photo file
   if (fileOrBlob) {
     try {
@@ -23,12 +27,17 @@ export async function resolvePhotoLocation(fileOrBlob) {
         !Number.isNaN(exifGps.latitude) &&
         !Number.isNaN(exifGps.longitude)
       ) {
-        const label = await reverseGeocodeSlovak(exifGps.latitude, exifGps.longitude);
+        const lat = Number(exifGps.latitude.toFixed(5));
+        const lng = Number(exifGps.longitude.toFixed(5));
+        const label = shouldGeocode
+          ? await reverseGeocodeSlovak(lat, lng)
+          : `GPS ${lat.toFixed(4)}°, ${lng.toFixed(4)}°`;
         return {
-          lat: Number(exifGps.latitude.toFixed(5)),
-          lng: Number(exifGps.longitude.toFixed(5)),
+          lat,
+          lng,
           location: label,
           gpsSource: 'EXIF fotky',
+          needsReverseGeocode: !shouldGeocode,
         };
       }
     } catch {
@@ -39,17 +48,22 @@ export async function resolvePhotoLocation(fileOrBlob) {
   // 2. Fallback to live browser GPS geolocation
   const browserPos = await getBrowserGeolocation();
   if (browserPos) {
-    const label = await reverseGeocodeSlovak(browserPos.lat, browserPos.lng);
+    const lat = Number(browserPos.lat.toFixed(5));
+    const lng = Number(browserPos.lng.toFixed(5));
+    const label = shouldGeocode
+      ? await reverseGeocodeSlovak(lat, lng)
+      : `GPS ${lat.toFixed(4)}°, ${lng.toFixed(4)}°`;
     return {
-      lat: Number(browserPos.lat.toFixed(5)),
-      lng: Number(browserPos.lng.toFixed(5)),
+      lat,
+      lng,
       location: label,
       gpsSource: 'GPS telefónu',
+      needsReverseGeocode: !shouldGeocode,
     };
   }
 
   // 3. Clean fallback to Poprad if permissions are blocked or desktop has no GPS
-  return { ...DEFAULT_POPRAD };
+  return { ...DEFAULT_POPRAD, needsReverseGeocode: false };
 }
 
 function getBrowserGeolocation() {
@@ -72,6 +86,9 @@ function getBrowserGeolocation() {
 }
 
 export async function reverseGeocodeSlovak(lat, lng) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return `GPS ${Number(lat).toFixed(4)}°, ${Number(lng).toFixed(4)}°`;
+  }
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 3800);

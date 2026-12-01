@@ -12,8 +12,9 @@ import { db as firestoreDb } from './firebase.js';
 import { normalizeMachineRecord } from './categories.js';
 
 const DB_NAME = 'garaz_strojov_db';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const STORE_NAME = 'machines';
+const PARKING_STORE_NAME = 'parking_queue';
 const CLEAN_START_FLAG = 'garaz_clean_start_v5';
 
 /**
@@ -166,6 +167,10 @@ function openDB() {
       }
       if (store && !store.indexNames.contains('group')) {
         store.createIndex('group', 'group', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(PARKING_STORE_NAME)) {
+        const parkStore = db.createObjectStore(PARKING_STORE_NAME, { keyPath: 'id' });
+        parkStore.createIndex('createdAt', 'createdAt', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -547,3 +552,59 @@ export async function clearAllMachinesFromDB(uid = null) {
 
   return [];
 }
+
+/* =========================================================
+   LOKÁLNE PARKOVISKO (OFFLINE FRONT FOTIEK V INDEXEDDB)
+   ========================================================= */
+export async function loadParkedPhotosFromDB() {
+  try {
+    const db = await openDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(PARKING_STORE_NAME, 'readonly');
+      const req = tx.objectStore(PARKING_STORE_NAME).getAll();
+      req.onsuccess = () => {
+        const list = Array.isArray(req.result) ? req.result : [];
+        list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        resolve(list);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('[db] Nepodarilo sa načítať Parkovisko z IndexedDB:', err);
+    return [];
+  }
+}
+
+export async function saveParkedPhotoToDB(item) {
+  if (!item?.id) return item;
+  const db = await openDB();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(PARKING_STORE_NAME, 'readwrite');
+    tx.objectStore(PARKING_STORE_NAME).put(item);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  return item;
+}
+
+export async function deleteParkedPhotoFromDB(id) {
+  if (!id) return;
+  const db = await openDB();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(PARKING_STORE_NAME, 'readwrite');
+    tx.objectStore(PARKING_STORE_NAME).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function clearParkedPhotosFromDB() {
+  const db = await openDB();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(PARKING_STORE_NAME, 'readwrite');
+    tx.objectStore(PARKING_STORE_NAME).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+

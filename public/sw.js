@@ -1,9 +1,10 @@
-const CACHE_NAME = 'garaz-strojov-v9';
+const CACHE_NAME = 'garaz-strojov-v10';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/icons/ui-hardhat.svg',
+  '/icons/group-parkovisko.svg',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/machines/bager-poprad.jpg',

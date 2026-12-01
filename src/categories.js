@@ -176,6 +176,15 @@ export const TOYS_GROUP = {
   text: '#FFFFFF',
 };
 
+export const PARKING_GROUP = {
+  id: 'parkovisko',
+  label: 'Parkovisko',
+  icon: 'group-parkovisko',
+  bg: '#2563EB',
+  ledge: '#1E3A8A',
+  text: '#FFFFFF',
+};
+
 export const GROUP_IDS = CATEGORY_GROUPS.map((g) => g.id);
 
 export const ALL_SUBCATEGORIES = CATEGORY_GROUPS.flatMap((group) =>

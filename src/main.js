@@ -3,6 +3,7 @@ import { ICONS, getGroupVisual, getCategoryVisual } from './icons.js';
 import {
   CATEGORY_GROUPS,
   TOYS_GROUP,
+  PARKING_GROUP,
   getGroupById,
   getSubcategoryMeta,
   normalizeTaxonomyPair,
@@ -18,15 +19,21 @@ import {
   syncUserGarage,
   loadUserProfile,
   saveUserNickname,
+  loadParkedPhotosFromDB,
+  saveParkedPhotoToDB,
+  deleteParkedPhotoFromDB,
 } from './db.js';
 import { auth } from './firebase.js';
 import {
   signInWithGoogle,
   signOutFromGoogle,
   observeAuthState,
-  isMobileDevice,
 } from './auth.js';
-import { resolvePhotoLocation, compressImageFile } from './exif-gps.js';
+import {
+  resolvePhotoLocation,
+  reverseGeocodeSlovak,
+  compressImageFile,
+} from './exif-gps.js';
 import {
   analyzeMachineWithGemini,
   getGeminiApiKey,
@@ -60,15 +67,24 @@ const COLOR_PRESETS = [
 
 const state = {
   theme: localStorage.getItem('garaz_theme') || 'dark',
-  screen: 'home', // 'home' (kategórie) | 'group' (podkategórie) | 'subcategory' (zoznam strojov) | 'toys' | 'detail' | 'analysis'
+  screen: 'home', // 'home' | 'group' | 'subcategory' | 'toys' | 'parking' | 'detail' | 'analysis'
+  isOnline: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
   machines: [],
-  activeGroup: '', // 'stavba' | 'nakladiaky' | 'pole-les' | 'mesto-zima' | 'hracky'
+  parkedPhotos: [],
+  parkingBatchRunning: false,
+  parkingBatchProgress: null,
+  parkingActiveId: null,
+  activeGroup: '', // 'stavba' | 'nakladiaky' | 'pole-les' | 'mesto-zima' | 'hracky' | 'parkovisko'
   activeSubcategory: '', // presný názov jednej z 20 podkategórií
   activeMachineId: null,
   mapModalMachine: null,
   lightboxMachine: null,
   cameraModalOpen: false,
-  hasDeviceCamera: isMobileDevice(),
+  cameraFacingMode: 'environment',
+  cameraError: '',
+  cameraInitializing: false,
+  cameraCapturing: false,
+  cameraHasMultiple: false,
   settingsModalOpen: false,
   settingsDraftKey: null,
   showSettingsApiKey: false,
@@ -96,8 +112,7 @@ const state = {
 };
 
 const appEl = document.getElementById('app');
-const cameraCaptureInput = document.getElementById('camera-capture-input');
-const galleryFileInput = document.getElementById('gallery-file-input');
+let activeCameraStream = null;
 
 function triggerHaptic(ms = 18) {
   if ('vibrate' in navigator) {
@@ -361,6 +376,8 @@ function render() {
     bodyHtml = renderHomeGroupsScreen();
   } else if (state.screen === 'toys') {
     bodyHtml = renderToysMachinesScreen();
+  } else if (state.screen === 'parking') {
+    bodyHtml = renderParkingScreen();
   } else if (state.screen === 'group') {
     bodyHtml = renderGroupSubcategoriesScreen();
   } else if (state.screen === 'subcategory') {
@@ -385,6 +402,14 @@ function render() {
   appEl.innerHTML = renderHeader() + bodyHtml + modalsHtml;
   bindEvents();
 
+  if (state.cameraModalOpen && activeCameraStream) {
+    const videoEl = document.getElementById('live-camera-video');
+    if (videoEl && videoEl.srcObject !== activeCameraStream) {
+      videoEl.srcObject = activeCameraStream;
+      videoEl.play().catch(() => {});
+    }
+  }
+
   if (state.mapModalMachine) {
     const mapBox = document.getElementById('modal-map-container');
     if (mapBox) {
@@ -394,10 +419,33 @@ function render() {
 }
 
 /* =========================================================
-   1. HLAVNÁ OBRAZOVKA: IKONY KATEGÓRIÍ (4 PRACOVNÉ + HRAČKY)
+   1. HLAVNÁ OBRAZOVKA: IKONY KATEGÓRIÍ (4 PRACOVNÉ + HRAČKY + PARKOVISKO)
    ========================================================= */
+function formatParkedCountLabel(count) {
+  if (count === 0) return '0 strojov';
+  if (count === 1) return '1 stroj čaká na preparkovanie';
+  if (count >= 2 && count <= 4) return `${count} stroje čakajú na preparkovanie`;
+  return `${count} strojov čaká na preparkovanie`;
+}
+
+function formatShortTimestamp(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    return d.toLocaleString('sk-SK', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
 function renderHomeGroupsScreen() {
   const counts = computeTaxonomyCounts(state.machines);
+  const parkedCount = state.parkedPhotos.length;
 
   const tilesHtml = CATEGORY_GROUPS.map((g) => {
     const groupCount = counts.byGroup.get(g.id) || 0;
@@ -435,16 +483,293 @@ function renderHomeGroupsScreen() {
     </button>
   `;
 
+  const parkingSubText =
+    parkedCount === 0
+      ? '0 strojov • Offline fotky z prechádzky'
+      : `${formatParkedCountLabel(parkedCount)} • ${state.isOnline ? 'Online' : 'Offline'}`;
+
+  const parkingTileHtml = `
+    <button
+      id="group-tile-${escapeHtml(PARKING_GROUP.id)}"
+      class="cat-window-tile is-toys-tile is-parking-tile"
+      data-open-parking="1"
+      type="button"
+      aria-label="Otvoriť priečinok ${escapeHtml(PARKING_GROUP.label)} (${parkedCount})"
+      style="background-color:${PARKING_GROUP.bg};color:${PARKING_GROUP.text};box-shadow:0 7px 0 ${PARKING_GROUP.ledge}, 0 12px 24px rgba(0,0,0,0.22);"
+    >
+      <span class="cat-window-count ${parkedCount === 0 ? 'is-muted-count' : ''}">${parkedCount}</span>
+      <span class="cat-window-icon">${ICONS[PARKING_GROUP.icon]}</span>
+      <span class="toys-tile-texts">
+        <span class="cat-window-label">${escapeHtml(PARKING_GROUP.label)}</span>
+        <span class="toys-tile-sub">${escapeHtml(parkingSubText)}</span>
+      </span>
+    </button>
+  `;
+
   return `
     <main class="category-windows-grid" aria-label="Hlavné kategórie strojov">
       ${tilesHtml}
       ${toysTileHtml}
+      ${parkingTileHtml}
     </main>
 
     <div class="bottom-camera-dock">
       <button id="btn-open-camera" class="btn-orange-giant" type="button">
         ${ICONS['ui-camera']}
         <span>Pridať stroj</span>
+      </button>
+    </div>
+  `;
+}
+
+/* =========================================================
+   1C. PRIEČINOK PARKOVISKO: OFFLINE FOTKY ČAKAJÚCE NA AI A PREPARKOVANIE
+   ========================================================= */
+function renderParkingScreen() {
+  const items = state.parkedPhotos;
+  const actionableItems = items.filter(
+    (item) => item.status === 'pending' || item.status === 'error'
+  );
+  const busy = state.parkingBatchRunning || Boolean(state.parkingActiveId);
+
+  const topNavHtml = `
+    <div class="category-top-nav">
+      <button id="btn-back-to-groups" class="back-pill-3d" type="button">
+        <span class="btn-inline-icon">${ICONS['ui-back']}</span>
+        <span>Kategórie</span>
+      </button>
+      <span class="parking-net-pill ${state.isOnline ? 'is-online' : 'is-offline'}">
+        <span class="parking-net-dot" aria-hidden="true"></span>
+        <span>${state.isOnline ? 'Online' : 'Offline'}</span>
+      </span>
+    </div>
+  `;
+
+  let batchBarHtml = '';
+  if (items.length > 0) {
+    const batchDisabled =
+      !state.isOnline || busy || actionableItems.length === 0;
+    let batchBtnLabel = 'Rozpoznať a preparkovať všetky';
+    if (state.parkingBatchRunning && state.parkingBatchProgress) {
+      batchBtnLabel = `Rozpoznávam ${state.parkingBatchProgress.done} / ${state.parkingBatchProgress.total}...`;
+    } else if (!state.isOnline) {
+      batchBtnLabel = 'Čaká na internet (Offline)';
+    } else if (actionableItems.length === 0) {
+      batchBtnLabel = 'Všetky fotky sú skontrolované';
+    }
+
+    batchBarHtml = `
+      <div class="parking-batch-card">
+        <button
+          id="btn-parking-identify-all"
+          class="btn-yellow-giant parking-batch-btn"
+          type="button"
+          ${batchDisabled ? 'disabled' : ''}
+        >
+          <span class="btn-giant-icon">${ICONS['group-parkovisko']}</span>
+          <span>${escapeHtml(batchBtnLabel)}</span>
+        </button>
+        ${
+          !state.isOnline
+            ? '<p class="parking-offline-note">Keď sa telefón pripojí na internet, budeš môcť všetky zaparkované stroje rozpoznať a preparkovať do garáže.</p>'
+            : ''
+        }
+      </div>
+    `;
+  }
+
+  let contentHtml = '';
+  if (items.length === 0) {
+    contentHtml = `
+      <div class="empty-garage-state">
+        <div class="empty-garage-icon">${ICONS['group-parkovisko']}</div>
+        <h2 class="empty-garage-title">Parkovisko je prázdne</h2>
+        <p class="empty-garage-desc">0 strojov. Keď odfotíš stroj bez internetu alebo pri slabom signále, bezpečne sa zaparkuje sem.</p>
+        <button id="btn-add-first-machine" class="btn-yellow-giant" type="button" style="max-width:260px;">
+          <span class="btn-inline-icon">${ICONS['ui-camera']}</span>
+          <span>Odfotiť stroj</span>
+        </button>
+      </div>
+    `;
+  } else {
+    const cardsHtml = items
+      .map((item) => {
+        const isCheckingNow = state.parkingActiveId === item.id;
+        const tsLabel = formatShortTimestamp(item.createdAt);
+        const locLabel = (item.location || '').trim();
+        const isRejected = item.status === 'rejected';
+        const isConfirm = item.status === 'confirm' && item.pendingConfirmDraft;
+        const isError = item.status === 'error';
+
+        let statusBodyHtml = '';
+        let actionsHtml = '';
+
+        if (isCheckingNow) {
+          statusBodyHtml = `
+            <div class="parking-status-banner is-checking">
+              <span>AI práve kontroluje stroj...</span>
+            </div>
+          `;
+          actionsHtml = `
+            <div class="parking-card-actions">
+              <button class="parking-action-btn is-primary" type="button" disabled>
+                Kontrolujem...
+              </button>
+            </div>
+          `;
+        } else if (isConfirm) {
+          const detectedName =
+            item.pendingConfirmDraft?.exactName || 'pracovný stroj';
+          const detectedCat = item.pendingConfirmDraft?.category || '';
+          statusBodyHtml = `
+            <div class="parking-status-banner is-confirm">
+              <strong>Je toto ${escapeHtml(detectedName)}?</strong>
+              ${
+                detectedCat
+                  ? `<span>Kategória: ${escapeHtml(detectedCat)}</span>`
+                  : ''
+              }
+            </div>
+          `;
+          actionsHtml = `
+            <div class="parking-card-actions">
+              <button
+                class="parking-action-btn is-confirm-yes"
+                data-parking-confirm="${escapeHtml(item.id)}"
+                type="button"
+                ${busy ? 'disabled' : ''}
+              >
+                <span class="btn-inline-icon-sm">${ICONS['ui-confirm-yes']}</span>
+                <span>Áno, preparkovať</span>
+              </button>
+              <button
+                class="parking-action-btn is-danger"
+                data-parking-delete="${escapeHtml(item.id)}"
+                type="button"
+                ${busy ? 'disabled' : ''}
+              >
+                <span class="btn-inline-icon-sm">${ICONS['ui-trash']}</span>
+                <span>Vymazať</span>
+              </button>
+            </div>
+          `;
+        } else if (isRejected) {
+          statusBodyHtml = `
+            <div class="parking-status-banner is-rejected">
+              <strong>Neprešlo AI kontrolou</strong>
+              <span>${escapeHtml(
+                item.rejectReason ||
+                  'Na fotke sa nepodarilo rozpoznať pracovný stroj.'
+              )}</span>
+            </div>
+          `;
+          actionsHtml = `
+            <div class="parking-card-actions">
+              <button
+                class="parking-action-btn is-danger is-full"
+                data-parking-delete="${escapeHtml(item.id)}"
+                type="button"
+                ${busy ? 'disabled' : ''}
+              >
+                <span class="btn-inline-icon-sm">${ICONS['ui-trash']}</span>
+                <span>Vymazať z parkoviska</span>
+              </button>
+            </div>
+          `;
+        } else {
+          if (isError && item.errorMessage) {
+            statusBodyHtml = `
+              <div class="parking-status-banner is-error">
+                <strong>Rozpoznanie sa nepodarilo</strong>
+                <span>${escapeHtml(item.errorMessage)}</span>
+              </div>
+            `;
+          } else {
+            statusBodyHtml = `
+              <div class="parking-status-banner is-pending">
+                <span>${
+                  state.isOnline
+                    ? 'Pripravené na AI kontrolu a preparkovanie do garáže'
+                    : 'Čaká na pripojenie na internet'
+                }</span>
+              </div>
+            `;
+          }
+          actionsHtml = `
+            <div class="parking-card-actions">
+              <button
+                class="parking-action-btn is-primary"
+                data-parking-identify="${escapeHtml(item.id)}"
+                type="button"
+                ${!state.isOnline || busy ? 'disabled' : ''}
+              >
+                <span>${state.isOnline ? 'Rozpoznať' : 'Čaká na internet'}</span>
+              </button>
+              <button
+                class="parking-action-btn is-danger"
+                data-parking-delete="${escapeHtml(item.id)}"
+                type="button"
+                ${busy ? 'disabled' : ''}
+              >
+                <span class="btn-inline-icon-sm">${ICONS['ui-trash']}</span>
+                <span>Vymazať</span>
+              </button>
+            </div>
+          `;
+        }
+
+        return `
+          <article class="parking-item-card ${isRejected ? 'is-rejected' : ''} ${
+          isConfirm ? 'is-confirm' : ''
+        }" data-parking-card="${escapeHtml(item.id)}">
+            <div class="parking-card-top">
+              <img
+                class="parking-card-thumb"
+                src="${escapeHtml(item.photoDataUrl)}"
+                alt="Zaparkovaná fotka stroja"
+                loading="lazy"
+              />
+              <div class="parking-card-meta">
+                <div class="parking-card-time">${escapeHtml(
+                  tsLabel || 'Zaparkovaná fotka'
+                )}</div>
+                ${
+                  locLabel
+                    ? `<div class="parking-card-loc"><span class="btn-inline-icon-sm">${ICONS['ui-map-pin']}</span><span>${escapeHtml(
+                        locLabel
+                      )}</span></div>`
+                    : ''
+                }
+                ${statusBodyHtml}
+              </div>
+            </div>
+            ${actionsHtml}
+          </article>
+        `;
+      })
+      .join('');
+
+    contentHtml = `<div class="parking-list">${cardsHtml}</div>`;
+  }
+
+  return `
+    <main class="category-view-screen" aria-label="Priečinok Parkovisko">
+      ${topNavHtml}
+      <div class="subcat-screen-head">
+        <span class="subcat-head-icon">${ICONS[PARKING_GROUP.icon]}</span>
+        <div class="subcat-head-texts">
+          <h2 class="subcat-screen-title">Parkovisko</h2>
+          <p class="subcat-screen-sub">${escapeHtml(formatParkedCountLabel(items.length))}</p>
+        </div>
+      </div>
+      ${batchBarHtml}
+      ${contentHtml}
+    </main>
+
+    <div class="bottom-camera-dock">
+      <button id="btn-open-camera" class="btn-orange-giant" type="button">
+        ${ICONS['ui-camera']}
+        <span>Odfotiť stroj</span>
       </button>
     </div>
   `;
@@ -1671,39 +1996,84 @@ function renderPhotoLightboxModal(machine) {
 }
 
 /* =========================================================
-   SPODNÝ PANEL VÝBERU: ODFOTIŤ (ui-camera) / GALÉRIA (ui-photo-library)
+   VSTAVANÁ ŽIVÁ KAMERA V APLIKÁCII (BEZ NAHRÁVANIA Z DISKU / GALÉRIE)
    ========================================================= */
 function renderCameraModal() {
+  const offlineBannerHtml = !state.isOnline
+    ? `<div class="live-camera-offline-pill">Offline • Zaparkuje sa na Parkovisko</div>`
+    : '';
+
+  if (state.cameraError) {
+    return `
+      <div class="live-camera-overlay" id="live-camera-overlay" role="dialog" aria-modal="true" aria-label="Fotoaparát">
+        <div class="live-camera-topbar">
+          <button id="btn-close-camera" class="live-camera-pill-btn" type="button">
+            <span class="btn-inline-icon-sm">${ICONS['ui-back']}</span>
+            <span>Späť</span>
+          </button>
+          ${offlineBannerHtml}
+        </div>
+        <div class="camera-error-wrap">
+          <div class="camera-error-card">
+            <div class="camera-error-icon">${ICONS['ui-camera']}</div>
+            <h2 class="camera-error-title">Fotoaparát nie je dostupný</h2>
+            <p class="camera-error-desc">${escapeHtml(state.cameraError)}</p>
+            <p class="camera-error-sub">Na lov pracovných strojov v Garáži strojov je potrebný živý fotoaparát — nahrávanie fotiek z disku je vypnuté.</p>
+            <div class="camera-error-actions">
+              <button id="btn-retry-camera" class="btn-yellow-giant" type="button">
+                Skúsiť znova
+              </button>
+              <button id="btn-cancel-camera" class="kid-review-close-btn" type="button">
+                Zavrieť
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return `
-    <div class="modal-backdrop modal-backdrop-bottom" id="add-photo-sheet-backdrop" role="dialog" aria-modal="true" aria-label="Pridať stroj">
-      <div class="photo-chooser-sheet">
-        <div class="photo-chooser-handle" aria-hidden="true"></div>
-        <div class="photo-chooser-head">
-          <h2 class="photo-chooser-title">Pridať stroj</h2>
-          <button id="btn-close-camera" class="secondary-pill-btn" type="button" aria-label="Zavrieť">✕</button>
-        </div>
-        <p class="photo-chooser-sub">Vyber, odkiaľ chceš pridať fotku stroja:</p>
+    <div class="live-camera-overlay" id="live-camera-overlay" role="dialog" aria-modal="true" aria-label="Odfotiť pracovný stroj">
+      <div class="live-camera-topbar">
+        <button id="btn-close-camera" class="live-camera-pill-btn" type="button">
+          <span class="btn-inline-icon-sm">${ICONS['ui-back']}</span>
+          <span>Späť</span>
+        </button>
+        ${offlineBannerHtml}
+        ${
+          state.cameraHasMultiple
+            ? `<button id="btn-flip-camera" class="live-camera-icon-btn" type="button" aria-label="Prepnúť kameru" title="Prepnúť kameru">${ICONS.flipCamera}</button>`
+            : '<span class="live-camera-spacer" aria-hidden="true"></span>'
+        }
+      </div>
 
-        <div class="photo-chooser-actions">
-          <button id="btn-choice-camera" class="photo-choice-btn is-camera" type="button">
-            <span class="photo-choice-icon">${ICONS['ui-camera']}</span>
-            <span class="photo-choice-texts">
-              <span class="photo-choice-label">Odfotiť</span>
-              <span class="photo-choice-hint">Otvorí fotoaparát zariadenia</span>
-            </span>
-          </button>
+      <div class="live-camera-stage">
+        <video
+          id="live-camera-video"
+          class="live-camera-video ${state.cameraFacingMode === 'user' ? 'is-mirrored' : ''}"
+          autoplay
+          playsinline
+          muted
+        ></video>
+        <div class="live-camera-frame-guide" aria-hidden="true"></div>
+        ${
+          state.cameraInitializing
+            ? '<div class="live-camera-loading-badge">Spúšťam fotoaparát...</div>'
+            : ''
+        }
+      </div>
 
-          <button id="btn-choice-gallery" class="photo-choice-btn is-gallery" type="button">
-            <span class="photo-choice-icon">${ICONS['ui-photo-library']}</span>
-            <span class="photo-choice-texts">
-              <span class="photo-choice-label">Pridať z galérie</span>
-              <span class="photo-choice-hint">Vyber uloženú fotku zo zariadenia</span>
-            </span>
-          </button>
-        </div>
-
-        <button id="btn-cancel-camera" class="photo-chooser-cancel" type="button">
-          Zrušiť
+      <div class="live-camera-controls">
+        <button
+          id="btn-shutter-capture"
+          class="shutter-btn-3d"
+          type="button"
+          aria-label="Odfotiť stroj"
+          ${state.cameraInitializing || state.cameraCapturing ? 'disabled' : ''}
+        >
+          <span class="shutter-btn-icon">${ICONS['ui-camera']}</span>
+          <span>${state.cameraCapturing ? 'Fotím...' : 'Odfotiť stroj'}</span>
         </button>
       </div>
     </div>
@@ -2105,6 +2475,53 @@ function bindEvents() {
     });
   });
 
+  // 1C. Hlavná obrazovka -> klik na priečinok Parkovisko otvorí offline front fotiek
+  document.querySelectorAll('[data-open-parking]').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      triggerHaptic(20);
+      state.activeGroup = PARKING_GROUP.id;
+      state.activeSubcategory = '';
+      state.activeMachineId = null;
+      state.screen = 'parking';
+      render();
+    });
+  });
+
+  // Akcie v priečinku Parkovisko
+  document.getElementById('btn-parking-identify-all')?.addEventListener('click', () => {
+    triggerHaptic(22);
+    identifyAllParkedPhotos();
+  });
+
+  document.querySelectorAll('[data-parking-identify]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-parking-identify');
+      if (!id) return;
+      triggerHaptic(20);
+      identifySingleParkedPhoto(id);
+    });
+  });
+
+  document.querySelectorAll('[data-parking-confirm]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-parking-confirm');
+      if (!id) return;
+      triggerHaptic(24);
+      confirmParkedPhotoToGarage(id);
+    });
+  });
+
+  document.querySelectorAll('[data-parking-delete]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-parking-delete');
+      if (!id) return;
+      triggerHaptic(16);
+      await removeParkedPhotoById(id);
+      render();
+      showToast('Fotka bola odstránená z Parkoviska');
+    });
+  });
+
   // 2. Obrazovka podkategórií -> klik na podkategóriu otvorí zoznam strojov
   document.querySelectorAll('[data-open-subcategory]').forEach((tile) => {
     tile.addEventListener('click', () => {
@@ -2493,27 +2910,25 @@ function bindEvents() {
 
   document.getElementById('btn-kid-retake')?.addEventListener('click', () => {
     triggerHaptic(22);
+    const cameFromParking = Boolean(state.draft?.parkingId);
     state.draft = null;
-    state.screen = 'home';
-    if (!state.hasDeviceCamera) {
-      galleryFileInput?.click();
-      render();
-      return;
-    }
+    state.screen = cameFromParking ? 'parking' : 'home';
     openCameraExperience();
   });
 
   document.getElementById('btn-kid-close')?.addEventListener('click', () => {
     triggerHaptic(15);
+    const cameFromParking = Boolean(state.draft?.parkingId);
     state.draft = null;
-    state.screen = 'home';
+    state.screen = cameFromParking ? 'parking' : 'home';
     render();
   });
 
   document.getElementById('btn-cancel-draft')?.addEventListener('click', () => {
     triggerHaptic(15);
+    const cameFromParking = Boolean(state.draft?.parkingId);
     state.draft = null;
-    state.screen = 'home';
+    state.screen = cameFromParking ? 'parking' : 'home';
     render();
   });
 
@@ -2522,36 +2937,26 @@ function bindEvents() {
     await persistDraftMachineAndOpenDetail(state.draft);
   });
 
-  // Photo chooser bottom-sheet handlers (Odfotiť / Pridať z galérie)
-  const closePhotoChooser = () => {
-    state.cameraModalOpen = false;
-    render();
-  };
-
-  document.getElementById('btn-close-camera')?.addEventListener('click', closePhotoChooser);
-  document.getElementById('btn-cancel-camera')?.addEventListener('click', closePhotoChooser);
-  document.getElementById('add-photo-sheet-backdrop')?.addEventListener('click', (e) => {
-    if (e.target === e.currentTarget) {
-      closePhotoChooser();
-    }
+  // Live in-app camera handlers (getUserMedia, bez galérie/disku)
+  document.getElementById('btn-close-camera')?.addEventListener('click', () => {
+    triggerHaptic(14);
+    closeCameraExperience();
   });
-
-  document.getElementById('btn-choice-camera')?.addEventListener('click', () => {
-    triggerHaptic(20);
-    if (state.hasDeviceCamera && cameraCaptureInput) {
-      cameraCaptureInput.click();
-    } else {
-      galleryFileInput?.click();
-    }
-    state.cameraModalOpen = false;
-    render();
+  document.getElementById('btn-cancel-camera')?.addEventListener('click', () => {
+    triggerHaptic(14);
+    closeCameraExperience();
   });
-
-  document.getElementById('btn-choice-gallery')?.addEventListener('click', () => {
-    triggerHaptic(20);
-    galleryFileInput?.click();
-    state.cameraModalOpen = false;
-    render();
+  document.getElementById('btn-retry-camera')?.addEventListener('click', () => {
+    triggerHaptic(18);
+    openCameraExperience();
+  });
+  document.getElementById('btn-flip-camera')?.addEventListener('click', () => {
+    triggerHaptic(16);
+    flipLiveCamera();
+  });
+  document.getElementById('btn-shutter-capture')?.addEventListener('click', () => {
+    triggerHaptic(26);
+    captureFrameFromLiveCamera();
   });
 
   // Settings & Google Account modal handlers
@@ -2874,23 +3279,40 @@ function applyQuotaFromAiResult(aiResult) {
   }
 }
 
-async function persistDraftMachineAndOpenDetail(draft) {
-  if (!draft) return;
+async function removeParkedPhotoById(id) {
+  if (!id) return;
+  try {
+    await deleteParkedPhotoFromDB(id);
+  } catch (err) {
+    console.warn('[parking] Nepodarilo sa vymazať fotku z IndexedDB:', err);
+  }
+  state.parkedPhotos = state.parkedPhotos.filter((item) => item.id !== id);
+}
+
+async function persistDraftMachineAndOpenDetail(
+  draft,
+  { silentNavigation = false } = {}
+) {
+  if (!draft) return null;
   const isValidMachineResult =
     draft.mode === 'gemini' &&
     draft.status !== 'not_a_machine' &&
     draft.status !== 'blurry' &&
     draft.isMachine !== false;
   if (!draft.isEditingExisting && !isValidMachineResult) {
-    state.draft = null;
-    state.screen = 'home';
-    render();
-    return;
+    if (!silentNavigation) {
+      state.draft = null;
+      state.screen = draft.parkingId ? 'parking' : 'home';
+      render();
+    }
+    return null;
   }
-  triggerHaptic(30);
+  if (!silentNavigation) {
+    triggerHaptic(30);
+  }
 
   const isToy = isToyRecord(draft);
-  const recordId = draft.existingId || `machine-${Date.now()}`;
+  const recordId = draft.existingId || `machine-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const cleanOriginalName = isToy ? String(draft.originalMachineName || '').trim() : '';
   const isReplica = Boolean(isToy && (draft.isExactReplica || cleanOriginalName));
   const cleanToyManufacturer = isToy ? String(draft.toyManufacturer || '').trim() : '';
@@ -2964,6 +3386,14 @@ async function persistDraftMachineAndOpenDetail(draft) {
     state.machines.unshift(machineRecord);
   }
 
+  if (draft.parkingId) {
+    await removeParkedPhotoById(draft.parkingId);
+  }
+
+  if (silentNavigation) {
+    return machineRecord;
+  }
+
   if (isToy) {
     state.activeGroup = TOYS_GROUP.id;
     state.activeSubcategory = '';
@@ -2976,7 +3406,11 @@ async function persistDraftMachineAndOpenDetail(draft) {
   state.screen = 'detail';
   render();
   showToast(
-    isToy
+    draft.parkingId
+      ? isToy
+        ? 'Preparkované do Hračiek! 🧸'
+        : `Preparkované do ${machineRecord.category}! ⭐`
+      : isToy
       ? activeUser
         ? 'Uložené do Hračiek! 🧸☁️'
         : 'Uložené do Hračiek! 🧸'
@@ -2984,6 +3418,7 @@ async function persistDraftMachineAndOpenDetail(draft) {
       ? `Uložené do ${machineRecord.category}! ☁️⭐`
       : `Uložené do ${machineRecord.category}! ⭐`
   );
+  return machineRecord;
 }
 
 async function applyIdentificationOutcome(draft, aiResult) {
@@ -3034,48 +3469,520 @@ async function retryDraftIdentification() {
   );
   applyQuotaFromAiResult(aiResult);
   if (state.draft === currentDraft) {
+    if (aiResult.isNetworkError) {
+      await parkPhotoForLater({
+        photoDataUrl: currentDraft.photoDataUrl,
+        aiBase64: currentDraft.aiBase64,
+        mimeType: currentDraft.mimeType,
+        locInfo: {
+          lat: currentDraft.lat,
+          lng: currentDraft.lng,
+          location: currentDraft.location,
+          gpsSource: currentDraft.gpsSource,
+          needsReverseGeocode: Boolean(currentDraft.needsReverseGeocode),
+        },
+        toastMessage: 'Stratil sa signál — stroj zaparkoval na Parkovisku! 🅿️',
+      });
+      return;
+    }
     Object.assign(currentDraft, aiResult, { analyzing: false });
     await applyIdentificationOutcome(currentDraft, aiResult);
   }
 }
 
-function isMobileOrTabletWithNativeCapture() {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  return (
-    /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(ua) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  );
+/* =========================================================
+   VSTAVANÁ ŽIVÁ KAMERA (getUserMedia, BEZ DISKU / GALÉRIE)
+   ========================================================= */
+function stopCameraStream() {
+  if (activeCameraStream) {
+    try {
+      activeCameraStream.getTracks().forEach((track) => track.stop());
+    } catch {
+      // Ignore track stop errors
+    }
+    activeCameraStream = null;
+  }
 }
 
-async function detectDeviceCameraAvailability() {
-  if (!isMobileOrTabletWithNativeCapture()) {
-    state.hasDeviceCamera = false;
+function closeCameraExperience() {
+  stopCameraStream();
+  state.cameraModalOpen = false;
+  state.cameraError = '';
+  state.cameraInitializing = false;
+  state.cameraCapturing = false;
+  render();
+}
+
+function formatCameraAccessError(err) {
+  const name = err?.name || '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'Prístup ku kamere bol zamietnutý. Povoľ prosím fotoaparát v nastaveniach prehliadača a skús znova.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'V tomto zariadení sa nenašiel žiadny fotoaparát.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Fotoaparát momentálne používa iná aplikácia. Zavri ju a skús znova.';
+  }
+  if (name === 'SecurityError') {
+    return 'Fotoaparát vyžaduje zabezpečené pripojenie (HTTPS).';
+  }
+  return err?.message || 'Nepodarilo sa spustiť fotoaparát zariadenia.';
+}
+
+async function startCameraStream(facingMode = 'environment') {
+  stopCameraStream();
+
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    state.cameraInitializing = false;
+    state.cameraError = 'Tento prehliadač nepodporuje živý fotoaparát (getUserMedia).';
+    render();
     return;
   }
 
-  if (navigator.mediaDevices?.enumerateDevices) {
+  let stream = null;
+  try {
     try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      if (Array.isArray(devices) && devices.length > 0) {
-        state.hasDeviceCamera = devices.some((d) => d.kind === 'videoinput');
-        return;
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: facingMode },
+          width: { ideal: 1600 },
+          height: { ideal: 1200 },
+        },
+        audio: false,
+      });
+    } catch (primaryErr) {
+      if (
+        primaryErr?.name === 'NotAllowedError' ||
+        primaryErr?.name === 'PermissionDeniedError' ||
+        primaryErr?.name === 'NotFoundError' ||
+        primaryErr?.name === 'DevicesNotFoundError'
+      ) {
+        throw primaryErr;
       }
-    } catch {
-      // Keep default mobile camera availability
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: false,
+      });
     }
-  }
 
-  state.hasDeviceCamera = true;
+    if (!state.cameraModalOpen) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+
+    activeCameraStream = stream;
+    state.cameraError = '';
+    state.cameraInitializing = false;
+
+    if (navigator.mediaDevices.enumerateDevices) {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+        state.cameraHasMultiple = videoInputs.length > 1;
+      } catch {
+        // Ignore device count detection errors
+      }
+    }
+
+    render();
+  } catch (err) {
+    stopCameraStream();
+    if (!state.cameraModalOpen) return;
+    state.cameraInitializing = false;
+    state.cameraError = formatCameraAccessError(err);
+    render();
+  }
 }
 
 function openCameraExperience() {
-  if (!state.hasDeviceCamera) {
-    galleryFileInput?.click();
+  state.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  state.cameraModalOpen = true;
+  state.cameraError = '';
+  state.cameraInitializing = true;
+  state.cameraCapturing = false;
+  render();
+  startCameraStream(state.cameraFacingMode || 'environment');
+}
+
+function flipLiveCamera() {
+  if (state.cameraInitializing || state.cameraCapturing) return;
+  state.cameraFacingMode =
+    state.cameraFacingMode === 'environment' ? 'user' : 'environment';
+  state.cameraInitializing = true;
+  state.cameraError = '';
+  render();
+  startCameraStream(state.cameraFacingMode);
+}
+
+async function captureFrameFromLiveCamera() {
+  if (state.cameraCapturing || !activeCameraStream) return;
+  const videoEl = document.getElementById('live-camera-video');
+  if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight) {
+    showToast('Fotoaparát sa ešte pripravuje, skús o sekundu.');
     return;
   }
-  state.cameraModalOpen = true;
+
+  state.cameraCapturing = true;
   render();
+
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = videoEl.videoWidth;
+    canvas.height = videoEl.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Nepodarilo sa zachytiť záber z kamery.');
+
+    if (state.cameraFacingMode === 'user') {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
+    );
+    if (!blob) throw new Error('Nepodarilo sa uložiť záber z kamery.');
+
+    closeCameraExperience();
+    await handleCapturedFileOrBlob(blob);
+  } catch (err) {
+    state.cameraCapturing = false;
+    render();
+    showToast(err?.message || 'Nepodarilo sa odfotiť záber.');
+  }
+}
+
+/* =========================================================
+   OFFLINE PARKOVISKO: ZAPARKOVANIE A PREPARKOVANIE DO GARÁŽE
+   ========================================================= */
+async function parkPhotoForLater({
+  photoDataUrl,
+  aiBase64,
+  mimeType,
+  locInfo,
+  toastMessage = 'Bez internetu — stroj zaparkoval na Parkovisku! 🅿️',
+}) {
+  const parkedItem = {
+    id: `park-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    photoDataUrl,
+    aiBase64,
+    mimeType: mimeType || 'image/jpeg',
+    createdAt: Date.now(),
+    lat: locInfo?.lat ?? 49.0558,
+    lng: locInfo?.lng ?? 20.2986,
+    location: locInfo?.location || 'Poprad',
+    gpsSource: locInfo?.gpsSource || 'GPS',
+    needsReverseGeocode: Boolean(locInfo?.needsReverseGeocode),
+    status: 'pending', // 'pending' | 'confirm' | 'rejected' | 'error'
+    errorMessage: '',
+    rejectReason: '',
+    pendingConfirmDraft: null,
+  };
+
+  try {
+    await saveParkedPhotoToDB(parkedItem);
+  } catch (err) {
+    console.warn('[parking] Nepodarilo sa uložiť fotku na Parkovisko:', err);
+  }
+
+  state.parkedPhotos = [
+    parkedItem,
+    ...state.parkedPhotos.filter((p) => p.id !== parkedItem.id),
+  ];
+  state.draft = null;
+  state.activeGroup = PARKING_GROUP.id;
+  state.activeSubcategory = '';
+  state.screen = 'parking';
+  render();
+  showToast(toastMessage);
+  return parkedItem;
+}
+
+async function resolveParkedLocationOnline(item) {
+  if (
+    item?.needsReverseGeocode &&
+    typeof item.lat === 'number' &&
+    typeof item.lng === 'number' &&
+    state.isOnline
+  ) {
+    try {
+      const label = await reverseGeocodeSlovak(item.lat, item.lng);
+      return {
+        lat: item.lat,
+        lng: item.lng,
+        location: label,
+        gpsSource: item.gpsSource || 'GPS telefónu',
+      };
+    } catch {
+      // Keep raw GPS coordinates label
+    }
+  }
+  return {
+    lat: item?.lat ?? 49.0558,
+    lng: item?.lng ?? 20.2986,
+    location: item?.location || 'Poprad',
+    gpsSource: item?.gpsSource || 'GPS',
+  };
+}
+
+function buildDraftFromParkedItem(item, aiResult, locInfo) {
+  return {
+    parkingId: item.id,
+    photoDataUrl: item.photoDataUrl,
+    aiBase64: item.aiBase64,
+    mimeType: item.mimeType || 'image/jpeg',
+    analyzing: false,
+    reviewMode: null,
+    createdAt: item.createdAt || Date.now(),
+    ...locInfo,
+    ...aiResult,
+  };
+}
+
+async function updateParkedItemInStateAndDB(updatedItem) {
+  try {
+    await saveParkedPhotoToDB(updatedItem);
+  } catch (err) {
+    console.warn('[parking] Nepodarilo sa aktualizovať záznam na Parkovisku:', err);
+  }
+  state.parkedPhotos = state.parkedPhotos.map((p) =>
+    p.id === updatedItem.id ? updatedItem : p
+  );
+}
+
+async function identifySingleParkedPhoto(id) {
+  state.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  if (!state.isOnline) {
+    showToast('Pre AI rozpoznanie sa najprv pripoj na internet.');
+    render();
+    return;
+  }
+  if (state.parkingBatchRunning || state.parkingActiveId) return;
+
+  const item = state.parkedPhotos.find((p) => p.id === id);
+  if (!item) return;
+
+  state.parkingActiveId = id;
+  render();
+
+  const [locInfo, aiResult] = await Promise.all([
+    resolveParkedLocationOnline(item),
+    analyzeMachineWithGemini(
+      item.aiBase64,
+      item.mimeType || 'image/jpeg',
+      auth.currentUser || state.currentUser
+    ),
+  ]);
+  applyQuotaFromAiResult(aiResult);
+  state.parkingActiveId = null;
+
+  if (aiResult.isNetworkError) {
+    state.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : false;
+    await updateParkedItemInStateAndDB({
+      ...item,
+      status: 'error',
+      errorMessage: 'Stratilo sa pripojenie na internet. Skús to znova, keď budeš online.',
+      rejectReason: '',
+    });
+    render();
+    showToast('Pripojenie vypadlo — fotka zostala na Parkovisku.');
+    return;
+  }
+
+  if (aiResult.mode !== 'gemini') {
+    await updateParkedItemInStateAndDB({
+      ...item,
+      status: 'error',
+      errorMessage:
+        aiResult.errorMessage || 'Nepodarilo sa dokončiť AI rozpoznanie.',
+      rejectReason: '',
+    });
+    render();
+    showToast(aiResult.errorMessage || 'Rozpoznanie sa nepodarilo.');
+    return;
+  }
+
+  const status = aiResult.status || (aiResult.isMachine === false ? 'not_a_machine' : 'ok');
+  const confidence =
+    typeof aiResult.confidence === 'number'
+      ? aiResult.confidence
+      : status === 'ok'
+      ? 0.7
+      : 0.2;
+
+  const draft = buildDraftFromParkedItem(item, aiResult, locInfo);
+
+  if (status === 'ok' && confidence >= 0.65) {
+    await persistDraftMachineAndOpenDetail(draft);
+    return;
+  }
+
+  if (status === 'ok' && confidence >= 0.45) {
+    await updateParkedItemInStateAndDB({
+      ...item,
+      ...locInfo,
+      needsReverseGeocode: false,
+      status: 'confirm',
+      errorMessage: '',
+      rejectReason: '',
+      pendingConfirmDraft: draft,
+    });
+    draft.reviewMode = 'confirm';
+    state.draft = draft;
+    state.screen = 'analysis';
+    render();
+    return;
+  }
+
+  const rejectReason =
+    (aiResult.retryHint || '').trim() ||
+    (status === 'not_a_machine'
+      ? 'Na fotke sa nepodarilo rozpoznať pracovný stroj.'
+      : 'Fotka je rozmazaná alebo stroj nie je dobre viditeľný.');
+
+  await updateParkedItemInStateAndDB({
+    ...item,
+    status: 'rejected',
+    errorMessage: '',
+    rejectReason,
+    pendingConfirmDraft: null,
+  });
+  render();
+  showToast('Fotka neprešla AI kontrolou — môžeš ju vymazať.');
+}
+
+async function confirmParkedPhotoToGarage(id) {
+  if (state.parkingBatchRunning || state.parkingActiveId) return;
+  const item = state.parkedPhotos.find((p) => p.id === id);
+  if (!item?.pendingConfirmDraft) return;
+  await persistDraftMachineAndOpenDetail({
+    ...item.pendingConfirmDraft,
+    parkingId: item.id,
+  });
+}
+
+async function identifyAllParkedPhotos() {
+  state.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  if (!state.isOnline) {
+    showToast('Pre preparkovanie sa najprv pripoj na internet.');
+    render();
+    return;
+  }
+  if (state.parkingBatchRunning || state.parkingActiveId) return;
+
+  const queue = state.parkedPhotos.filter(
+    (item) => item.status === 'pending' || item.status === 'error'
+  );
+  if (queue.length === 0) return;
+
+  state.parkingBatchRunning = true;
+  state.parkingBatchProgress = { done: 0, total: queue.length };
+  render();
+
+  let movedCount = 0;
+  let confirmCount = 0;
+  let rejectedCount = 0;
+  let stoppedMsg = '';
+
+  for (let i = 0; i < queue.length; i++) {
+    const current = state.parkedPhotos.find((p) => p.id === queue[i].id);
+    if (!current) continue;
+
+    state.parkingActiveId = current.id;
+    state.parkingBatchProgress = { done: i + 1, total: queue.length };
+    render();
+
+    const [locInfo, aiResult] = await Promise.all([
+      resolveParkedLocationOnline(current),
+      analyzeMachineWithGemini(
+        current.aiBase64,
+        current.mimeType || 'image/jpeg',
+        auth.currentUser || state.currentUser
+      ),
+    ]);
+    applyQuotaFromAiResult(aiResult);
+
+    if (aiResult.isNetworkError) {
+      state.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : false;
+      await updateParkedItemInStateAndDB({
+        ...current,
+        status: 'error',
+        errorMessage: 'Stratilo sa pripojenie na internet.',
+      });
+      stoppedMsg = 'Pripojenie vypadlo — zvyšné fotky ostali na Parkovisku.';
+      break;
+    }
+
+    if (aiResult.mode !== 'gemini') {
+      await updateParkedItemInStateAndDB({
+        ...current,
+        status: 'error',
+        errorMessage:
+          aiResult.errorMessage || 'Nepodarilo sa dokončiť AI rozpoznanie.',
+      });
+      if (aiResult.mode === 'rate-limit' || aiResult.mode === 'missing-key') {
+        stoppedMsg = aiResult.errorMessage || 'Preparkovanie bolo pozastavené.';
+        break;
+      }
+      continue;
+    }
+
+    const status = aiResult.status || (aiResult.isMachine === false ? 'not_a_machine' : 'ok');
+    const confidence =
+      typeof aiResult.confidence === 'number'
+        ? aiResult.confidence
+        : status === 'ok'
+        ? 0.7
+        : 0.2;
+    const draft = buildDraftFromParkedItem(current, aiResult, locInfo);
+
+    if (status === 'ok' && confidence >= 0.65) {
+      await persistDraftMachineAndOpenDetail(draft, { silentNavigation: true });
+      movedCount++;
+    } else if (status === 'ok' && confidence >= 0.45) {
+      await updateParkedItemInStateAndDB({
+        ...current,
+        ...locInfo,
+        needsReverseGeocode: false,
+        status: 'confirm',
+        errorMessage: '',
+        rejectReason: '',
+        pendingConfirmDraft: draft,
+      });
+      confirmCount++;
+    } else {
+      const rejectReason =
+        (aiResult.retryHint || '').trim() ||
+        (status === 'not_a_machine'
+          ? 'Na fotke sa nepodarilo rozpoznať pracovný stroj.'
+          : 'Fotka je rozmazaná alebo stroj nie je dobre viditeľný.');
+      await updateParkedItemInStateAndDB({
+        ...current,
+        status: 'rejected',
+        errorMessage: '',
+        rejectReason,
+        pendingConfirmDraft: null,
+      });
+      rejectedCount++;
+    }
+  }
+
+  state.parkingActiveId = null;
+  state.parkingBatchRunning = false;
+  state.parkingBatchProgress = null;
+  render();
+
+  if (stoppedMsg) {
+    showToast(stoppedMsg);
+    return;
+  }
+
+  const parts = [];
+  if (movedCount > 0) parts.push(`Preparkované: ${movedCount}`);
+  if (confirmCount > 0) parts.push(`Na potvrdenie: ${confirmCount}`);
+  if (rejectedCount > 0) parts.push(`Neprešlo: ${rejectedCount}`);
+  showToast(parts.length > 0 ? parts.join(' • ') : 'Kontrola Parkoviska dokončená');
 }
 
 async function handleCapturedFileOrBlob(fileOrBlob) {
@@ -3144,7 +4051,7 @@ async function handleCapturedFileOrBlob(fileOrBlob) {
   state.screen = 'analysis';
   render();
 
-  // 2. Lokálne on-device predtriedenie cez MediaPipe ObjectDetector (pred volaním Gemini API)
+  // 2. Lokálne on-device predtriedenie cez MediaPipe ObjectDetector (ak je v cache, funguje aj offline)
   const localPrecheck = await precheckMachineLocally(photoDataUrl);
   if (state.draft !== draft) return;
 
@@ -3165,7 +4072,21 @@ async function handleCapturedFileOrBlob(fileOrBlob) {
     return;
   }
 
-  // 3. Až po úspešnom lokálnom predtriedení odošli fotku na Gemini API
+  // 3. Offline režim -> zaparkovať fotku aj s aktuálnou GPS polohou do priečinka Parkovisko
+  state.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  if (!state.isOnline) {
+    const offlineLoc = await resolvePhotoLocation(fileOrBlob, { skipGeocode: true });
+    if (state.draft !== draft) return;
+    await parkPhotoForLater({
+      photoDataUrl,
+      aiBase64,
+      mimeType,
+      locInfo: offlineLoc,
+    });
+    return;
+  }
+
+  // 4. Online režim -> odošli fotku na Gemini API; pri výpadku siete automaticky zaparkuj na Parkovisko
   draft.mode = 'pending';
   const [locInfo, aiResult] = await Promise.all([
     resolvePhotoLocation(fileOrBlob),
@@ -3177,32 +4098,44 @@ async function handleCapturedFileOrBlob(fileOrBlob) {
   ]);
   applyQuotaFromAiResult(aiResult);
 
-  if (state.draft === draft) {
-    Object.assign(draft, locInfo, aiResult, { analyzing: false });
-    await applyIdentificationOutcome(draft, aiResult);
+  if (state.draft !== draft) return;
+
+  if (aiResult.isNetworkError) {
+    state.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : false;
+    await parkPhotoForLater({
+      photoDataUrl,
+      aiBase64,
+      mimeType,
+      locInfo,
+      toastMessage: 'Stratil sa signál — stroj zaparkoval na Parkovisku! 🅿️',
+    });
+    return;
   }
+
+  Object.assign(draft, locInfo, aiResult, { analyzing: false });
+  await applyIdentificationOutcome(draft, aiResult);
 }
-
-cameraCaptureInput?.addEventListener('change', async (e) => {
-  const file = e.target.files?.[0];
-  e.target.value = '';
-  if (!file) return;
-  state.cameraModalOpen = false;
-  await handleCapturedFileOrBlob(file);
-});
-
-galleryFileInput?.addEventListener('change', async (e) => {
-  const file = e.target.files?.[0];
-  e.target.value = '';
-  if (!file) return;
-  state.cameraModalOpen = false;
-  await handleCapturedFileOrBlob(file);
-});
 
 async function bootstrap() {
   applyTheme(state.theme);
-  detectDeviceCameraAvailability();
-  navigator.mediaDevices?.addEventListener?.('devicechange', detectDeviceCameraAvailability);
+  state.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+
+  window.addEventListener('online', () => {
+    state.isOnline = true;
+    render();
+    if (state.parkedPhotos.length > 0) {
+      showToast(
+        `Si opäť online! Na Parkovisku čaká ${formatParkedCountLabel(
+          state.parkedPhotos.length
+        )}.`
+      );
+    }
+  });
+
+  window.addEventListener('offline', () => {
+    state.isOnline = false;
+    render();
+  });
 
   window.addEventListener('unhandledrejection', (event) => {
     if (state.authBusy) {
@@ -3214,6 +4147,10 @@ async function bootstrap() {
   });
 
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && state.cameraModalOpen) {
+      closeCameraExperience();
+      return;
+    }
     if (document.visibilityState === 'visible' && state.authBusy) {
       setTimeout(() => {
         if (state.authBusy && auth.currentUser) {
@@ -3225,9 +4162,15 @@ async function bootstrap() {
   });
 
   try {
-    state.machines = await initAndLoadMachines();
+    const [loadedMachines, loadedParked] = await Promise.all([
+      initAndLoadMachines(),
+      loadParkedPhotosFromDB(),
+    ]);
+    state.machines = loadedMachines;
+    state.parkedPhotos = loadedParked;
   } catch {
     state.machines = [];
+    state.parkedPhotos = [];
   }
   render();
 

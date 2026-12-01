@@ -637,7 +637,7 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
     return buildEmptyErrorResult(
       'api-error',
       `Nepodarilo sa spojiť so serverom (/api/identify): ${err?.message || 'Chyba siete'}.`,
-      { viaServer: true }
+      { viaServer: true, isNetworkError: true }
     );
   }
 }
@@ -653,6 +653,14 @@ export async function analyzeMachineWithGemini(
   mimeType = 'image/jpeg',
   fallbackUser = null
 ) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return buildEmptyErrorResult(
+      'api-error',
+      'Zariadenie nie je pripojené na internet.',
+      { isNetworkError: true }
+    );
+  }
+
   const rawCustomKey = getGeminiApiKey();
 
   if (!rawCustomKey) {
@@ -779,8 +787,17 @@ export async function analyzeMachineWithGemini(
     }
   }
 
+  const isOfflineNow =
+    typeof navigator !== 'undefined' && navigator.onLine === false;
+  const errMsg = String(lastError?.message || '');
+  const looksLikeNetworkErr =
+    isOfflineNow ||
+    lastError instanceof TypeError ||
+    /failed to fetch|networkerror|load failed|network request failed/i.test(errMsg);
+
   return buildEmptyErrorResult(
     'api-error',
-    lastError?.message || 'Nepodarilo sa spojiť so službou Gemini Vision API.'
+    lastError?.message || 'Nepodarilo sa spojiť so službou Gemini Vision API.',
+    { isNetworkError: looksLikeNetworkErr }
   );
 }
