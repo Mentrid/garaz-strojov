@@ -1,0 +1,2077 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CATEGORY_GROUPS,
+  TOYS_GROUP,
+  PARKING_GROUP,
+  getGroupById,
+  getSubcategoryMeta,
+  normalizeTaxonomyPair,
+  normalizeMachineRecord,
+} from './categories.js';
+import { getCategoryVisual } from './icons.js';
+import {
+  initAndLoadMachines,
+  saveMachineToDB,
+  deleteMachineFromDB,
+  clearAllMachinesFromDB,
+  syncUserGarage,
+  loadUserProfile,
+  saveUserNickname,
+  loadParkedPhotosFromDB,
+  saveParkedPhotoToDB,
+  deleteParkedPhotoFromDB,
+} from './db.js';
+import {
+  analyzeMachineWithGemini,
+  getGeminiApiKey,
+  getDailyQuotaSnapshot,
+  fetchServerDailyQuota,
+} from './gemini.js';
+import { checkImageQuality } from './image-quality.js';
+import {
+  precheckMachineLocally,
+  warmupLocalDetector,
+} from './local-detector.js';
+import {
+  compressImageFile,
+  resolvePhotoLocation,
+  reverseGeocodeSlovak,
+} from './exif-gps.js';
+import { destroyDetailMap } from './map.js';
+import { auth } from './firebase.js';
+import {
+  observeAuthState,
+  signInWithGoogle,
+  signOutFromGoogle,
+  isMobileDevice,
+} from './auth.js';
+import {
+  NICKNAME_STORAGE_PREFIX,
+  PENDING_NICKNAME_STORAGE,
+  triggerHaptic,
+  isToyRecord,
+  sanitizeNickname,
+  readStoredNickname,
+  writeStoredNickname,
+  writePendingNickname,
+  formatParkedCountLabel,
+  savePhotoToDeviceGallery,
+} from './utils/garageHelpers.js';
+
+import Header from './components/Header.jsx';
+import HomeGrid from './components/HomeGrid.jsx';
+import SubcategoriesView from './components/SubcategoriesView.jsx';
+import MachineGrid from './components/MachineGrid.jsx';
+import ParkingView from './components/ParkingView.jsx';
+import MachineDetailModal, {
+  MapModal,
+  PhotoLightboxModal,
+} from './components/MachineDetailModal.jsx';
+import AnalyzeModal from './components/AnalyzeModal.jsx';
+import LiveCameraModal from './components/LiveCameraModal.jsx';
+import SettingsModal from './components/SettingsModal.jsx';
+import NicknameModal from './components/NicknameModal.jsx';
+
+function formatCameraAccessError(err) {
+  const name = err?.name || '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'Prístup ku kamere bol zamietnutý. Povoľ prosím fotoaparát v nastaveniach prehliadača a skús znova.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'V tomto zariadení sa nenašiel žiadny fotoaparát.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Fotoaparát momentálne používa iná aplikácia. Zavri ju a skús znova.';
+  }
+  if (name === 'SecurityError') {
+    return 'Fotoaparát vyžaduje zabezpečené pripojenie (HTTPS).';
+  }
+  return err?.message || 'Nepodarilo sa spustiť fotoaparát zariadenia.';
+}
+
+export default function App() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('garaz_theme') || 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const [screen, setScreen] = useState('home'); // 'home' | 'group' | 'subcategory' | 'toys' | 'parking' | 'detail' | 'analysis'
+  const [activeGroup, setActiveGroup] = useState('');
+  const [activeSubcategory, setActiveSubcategory] = useState('');
+  const [activeMachineId, setActiveMachineId] = useState(null);
+
+  const [machines, setMachines] = useState([]);
+  const [parkedPhotos, setParkedPhotos] = useState([]);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [parkingBatchRunning, setParkingBatchRunning] = useState(false);
+  const [parkingBatchProgress, setParkingBatchProgress] = useState(null);
+  const [parkingActiveId, setParkingActiveId] = useState(null);
+
+  const [draft, setDraft] = useState(null);
+  const [mapModalMachine, setMapModalMachine] = useState(null);
+  const [lightboxMachine, setLightboxMachine] = useState(null);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState(null);
+  const [syncInfo, setSyncInfo] = useState({ state: 'local', message: '' });
+  const [dailyQuota, setDailyQuota] = useState(null);
+
+  const [userNickname, setUserNickname] = useState(() => readStoredNickname(null));
+  const [pendingNickname, setPendingNickname] = useState(() => {
+    try {
+      return sanitizeNickname(localStorage.getItem(PENDING_NICKNAME_STORAGE) || '');
+    } catch {
+      return '';
+    }
+  });
+  const [nicknameModalOpen, setNicknameModalOpen] = useState(false);
+  const [nicknameModalInitial, setNicknameModalInitial] = useState('');
+
+  // Live in-app camera state (desktop webcam; mobile uses native capture="environment")
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [cameraStream, setCameraStream] = useState(null);
+  const [cameraFacingMode, setCameraFacingMode] = useState('environment');
+  const [cameraError, setCameraError] = useState('');
+  const [cameraInitializing, setCameraInitializing] = useState(false);
+  const [cameraCapturing, setCameraCapturing] = useState(false);
+  const [cameraHasMultiple, setCameraHasMultiple] = useState(false);
+
+  const [toastMessage, setToastMessage] = useState('');
+
+  // Refs for fresh state access inside async operations and event listeners
+  const draftRef = useRef(draft);
+  const screenRef = useRef(screen);
+  const currentUserRef = useRef(currentUser);
+  const parkedPhotosRef = useRef(parkedPhotos);
+  const isOnlineRef = useRef(isOnline);
+  const authBusyRef = useRef(authBusy);
+  const pendingNicknameRef = useRef(pendingNickname);
+  const settingsModalOpenRef = useRef(settingsModalOpen);
+  const cameraModalOpenRef = useRef(cameraModalOpen);
+  const cameraFacingModeRef = useRef(cameraFacingMode);
+  const cameraCapturingRef = useRef(cameraCapturing);
+  const activeCameraStreamRef = useRef(null);
+  const toastTimerRef = useRef(null);
+  const parkingBatchRunningRef = useRef(parkingBatchRunning);
+  const parkingActiveIdRef = useRef(parkingActiveId);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+  useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+  useEffect(() => {
+    parkedPhotosRef.current = parkedPhotos;
+  }, [parkedPhotos]);
+  useEffect(() => {
+    isOnlineRef.current = isOnline;
+  }, [isOnline]);
+  useEffect(() => {
+    authBusyRef.current = authBusy;
+  }, [authBusy]);
+  useEffect(() => {
+    pendingNicknameRef.current = pendingNickname;
+  }, [pendingNickname]);
+  useEffect(() => {
+    settingsModalOpenRef.current = settingsModalOpen;
+  }, [settingsModalOpen]);
+  useEffect(() => {
+    cameraModalOpenRef.current = cameraModalOpen;
+  }, [cameraModalOpen]);
+  useEffect(() => {
+    cameraFacingModeRef.current = cameraFacingMode;
+  }, [cameraFacingMode]);
+  useEffect(() => {
+    cameraCapturingRef.current = cameraCapturing;
+  }, [cameraCapturing]);
+  useEffect(() => {
+    parkingBatchRunningRef.current = parkingBatchRunning;
+  }, [parkingBatchRunning]);
+  useEffect(() => {
+    parkingActiveIdRef.current = parkingActiveId;
+  }, [parkingActiveId]);
+
+  const showToast = useCallback((msg) => {
+    if (!msg) return;
+    setToastMessage(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage('');
+    }, 3200);
+  }, []);
+
+  // Apply theme to <html> and meta theme-color
+  useEffect(() => {
+    const resolved = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', resolved);
+    try {
+      localStorage.setItem('garaz_theme', resolved);
+    } catch {
+      // Ignore storage errors
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        'content',
+        resolved === 'light' ? '#F5F7FA' : '#14171C'
+      );
+    }
+  }, [theme]);
+
+  const applyQuotaFromAiResult = useCallback((aiResult) => {
+    const activeUser = auth.currentUser || currentUserRef.current;
+    if (
+      aiResult &&
+      (typeof aiResult.remaining === 'number' || aiResult.unlimited)
+    ) {
+      setDailyQuota({
+        uid: activeUser?.uid || null,
+        remaining: aiResult.remaining,
+        limit: aiResult.limit || 10,
+        unlimited: Boolean(aiResult.unlimited),
+      });
+    }
+  }, []);
+
+  const removeParkedPhotoById = useCallback(async (id) => {
+    if (!id) return;
+    try {
+      await deleteParkedPhotoFromDB(id);
+    } catch (err) {
+      console.warn('[parking] Nepodarilo sa vymazať fotku z IndexedDB:', err);
+    }
+    setParkedPhotos((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const updateParkedItemInStateAndDB = useCallback(async (updatedItem) => {
+    try {
+      await saveParkedPhotoToDB(updatedItem);
+    } catch (err) {
+      console.warn(
+        '[parking] Nepodarilo sa aktualizovať záznam na Parkovisku:',
+        err
+      );
+    }
+    setParkedPhotos((prev) =>
+      prev.map((p) => (p.id === updatedItem.id ? updatedItem : p))
+    );
+  }, []);
+
+  const parkPhotoForLater = useCallback(
+    async ({
+      photoDataUrl,
+      aiBase64,
+      mimeType,
+      locInfo,
+      toastMessage: parkToast = 'Bez internetu — stroj zaparkoval na Parkovisku! 🅿️',
+    }) => {
+      const parkedItem = {
+        id: `park-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        photoDataUrl,
+        aiBase64,
+        mimeType: mimeType || 'image/jpeg',
+        createdAt: Date.now(),
+        lat: locInfo?.lat ?? 49.0558,
+        lng: locInfo?.lng ?? 20.2986,
+        location: locInfo?.location || 'Poprad',
+        gpsSource: locInfo?.gpsSource || 'GPS',
+        needsReverseGeocode: Boolean(locInfo?.needsReverseGeocode),
+        status: 'pending',
+        errorMessage: '',
+        rejectReason: '',
+        pendingConfirmDraft: null,
+      };
+
+      try {
+        await saveParkedPhotoToDB(parkedItem);
+      } catch (err) {
+        console.warn('[parking] Nepodarilo sa uložiť fotku na Parkovisko:', err);
+      }
+
+      setParkedPhotos((prev) => [
+        parkedItem,
+        ...prev.filter((p) => p.id !== parkedItem.id),
+      ]);
+      setDraft(null);
+      draftRef.current = null;
+      setActiveGroup(PARKING_GROUP.id);
+      setActiveSubcategory('');
+      setScreen('parking');
+      showToast(parkToast);
+      return parkedItem;
+    },
+    [showToast]
+  );
+
+  const persistDraftMachineAndOpenDetail = useCallback(
+    async (targetDraft, { silentNavigation = false } = {}) => {
+      if (!targetDraft) return null;
+      const isValidMachineResult =
+        targetDraft.mode === 'gemini' &&
+        targetDraft.status !== 'not_a_machine' &&
+        targetDraft.status !== 'screen_or_picture' &&
+        targetDraft.status !== 'blurry' &&
+        targetDraft.isMachine !== false;
+
+      if (!targetDraft.isEditingExisting && !isValidMachineResult) {
+        if (!silentNavigation) {
+          setDraft(null);
+          draftRef.current = null;
+          setScreen(targetDraft.parkingId ? 'parking' : 'home');
+        }
+        return null;
+      }
+
+      if (!silentNavigation) {
+        triggerHaptic(30);
+      }
+
+      const isToy = isToyRecord(targetDraft);
+      const recordId =
+        targetDraft.existingId ||
+        `machine-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const cleanOriginalName = isToy
+        ? String(targetDraft.originalMachineName || '').trim()
+        : '';
+      const isReplica = Boolean(
+        isToy && (targetDraft.isExactReplica || cleanOriginalName)
+      );
+      const cleanToyManufacturer = isToy
+        ? String(targetDraft.toyManufacturer || '').trim()
+        : '';
+      const cleanToyDimensions = isToy
+        ? String(targetDraft.toyDimensions || '').trim()
+        : '';
+      const cleanShortDesc = (
+        targetDraft.shortDescription ||
+        (isToy
+          ? 'Hračkársky pracovný stroj z mojej zbierky.'
+          : 'Pracovný stroj zo stavby.')
+      ).trim();
+      const cleanDetailedDesc = isToy
+        ? isReplica
+          ? String(targetDraft.detailedDescription || '').trim()
+          : ''
+        : (
+            targetDraft.detailedDescription ||
+            targetDraft.shortDescription ||
+            'Pracovný stroj zo stavby.'
+          ).trim();
+
+      const resolvedTaxonomy = normalizeTaxonomyPair(
+        targetDraft.group,
+        targetDraft.category,
+        `${targetDraft.exactName || ''} ${cleanOriginalName} ${cleanShortDesc}`
+      );
+      const subMeta = getSubcategoryMeta(resolvedTaxonomy.category);
+
+      const machineRecord = normalizeMachineRecord({
+        id: recordId,
+        exactName: (
+          targetDraft.exactName ||
+          cleanOriginalName ||
+          (isToy ? 'Hračkársky stroj' : 'Pracovný stroj')
+        ).trim(),
+        group: resolvedTaxonomy.group,
+        category: resolvedTaxonomy.category,
+        subcategoryIcon: resolvedTaxonomy.subcategoryIcon,
+        categoryEmoji: isToy
+          ? '🧸'
+          : (targetDraft.categoryEmoji || '').trim() || subMeta.emoji || '🚜',
+        isToyOrModel: isToy,
+        isExactReplica: isReplica,
+        originalMachineName: cleanOriginalName,
+        toyManufacturer: cleanToyManufacturer,
+        toyDimensions: cleanToyDimensions,
+        colorName: (targetDraft.colorName || 'Stavebná žltá').trim(),
+        colorHex: targetDraft.colorHex || '#FFB800',
+        shortDescription: cleanShortDesc,
+        detailedDescription: cleanDetailedDesc,
+        chassis: isToy
+          ? ''
+          : (targetDraft.chassis || 'Stavebný podvozok').trim(),
+        weight: isToy ? '' : (targetDraft.weight || 'Neuvedená').trim(),
+        capacityOrReach: isToy
+          ? ''
+          : (targetDraft.capacityOrReach || 'Štandardný výkon').trim(),
+        location: isToy ? '' : (targetDraft.location || 'Poprad').trim(),
+        lat: isToy ? null : targetDraft.lat ?? 49.0558,
+        lng: isToy ? null : targetDraft.lng ?? 20.2986,
+        gpsSource: isToy ? '' : targetDraft.gpsSource || 'GPS',
+        photo: targetDraft.photoDataUrl,
+        createdAt: targetDraft.createdAt || Date.now(),
+      });
+
+      const activeUser = auth.currentUser || currentUserRef.current;
+      try {
+        await saveMachineToDB(machineRecord, activeUser?.uid || null);
+      } catch (err) {
+        setSyncInfo({
+          state: 'error',
+          message:
+            err?.message ||
+            'Záznam uložený lokálne (synchronizácia s cloudom zlyhala).',
+        });
+      }
+
+      setMachines((prev) => {
+        const idx = prev.findIndex((item) => item.id === recordId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = machineRecord;
+          return next;
+        }
+        return [machineRecord, ...prev];
+      });
+
+      if (targetDraft.parkingId) {
+        await removeParkedPhotoById(targetDraft.parkingId);
+      }
+
+      if (silentNavigation) {
+        return machineRecord;
+      }
+
+      if (isToy) {
+        setActiveGroup(TOYS_GROUP.id);
+        setActiveSubcategory('');
+      } else {
+        setActiveGroup(machineRecord.group);
+        setActiveSubcategory(machineRecord.category);
+      }
+      setActiveMachineId(recordId);
+      setDraft(null);
+      draftRef.current = null;
+      setScreen('detail');
+      showToast(
+        targetDraft.parkingId
+          ? isToy
+            ? 'Preparkované do Hračiek! 🧸'
+            : `Preparkované do ${machineRecord.category}! ⭐`
+          : isToy
+          ? activeUser
+            ? 'Uložené do Hračiek! 🧸☁️'
+            : 'Uložené do Hračiek! 🧸'
+          : activeUser
+          ? `Uložené do ${machineRecord.category}! ☁️⭐`
+          : `Uložené do ${machineRecord.category}! ⭐`
+      );
+      return machineRecord;
+    },
+    [removeParkedPhotoById, showToast]
+  );
+
+  const applyIdentificationOutcome = useCallback(
+    async (mergedDraft, aiResult, sessionToken) => {
+      if (!mergedDraft || draftRef.current?._sessionToken !== sessionToken) {
+        return;
+      }
+
+      if (aiResult.mode !== 'gemini') {
+        const nextDraft = { ...mergedDraft, reviewMode: null };
+        draftRef.current = nextDraft;
+        setDraft(nextDraft);
+        return;
+      }
+
+      const status =
+        aiResult.status ||
+        (aiResult.isMachine === false ? 'not_a_machine' : 'ok');
+      const confidence =
+        typeof aiResult.confidence === 'number'
+          ? aiResult.confidence
+          : status === 'ok'
+          ? 0.7
+          : 0.2;
+
+      if (status === 'ok' && confidence >= 0.65) {
+        await persistDraftMachineAndOpenDetail(mergedDraft);
+        return;
+      }
+
+      if (status === 'ok' && confidence >= 0.45) {
+        const nextDraft = { ...mergedDraft, reviewMode: 'confirm' };
+        draftRef.current = nextDraft;
+        setDraft(nextDraft);
+        return;
+      }
+
+      const nextDraft = {
+        ...mergedDraft,
+        reviewMode: 'retry',
+        status: status === 'ok' ? 'blurry' : status,
+      };
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
+    },
+    [persistDraftMachineAndOpenDetail]
+  );
+
+  const retryDraftIdentification = useCallback(async () => {
+    const current = draftRef.current;
+    if (!current || !current.aiBase64) return;
+    const sessionToken = current._sessionToken || Date.now();
+
+    const analyzingDraft = {
+      ...current,
+      _sessionToken: sessionToken,
+      analyzing: true,
+      reviewMode: null,
+      errorMessage: '',
+    };
+    draftRef.current = analyzingDraft;
+    setDraft(analyzingDraft);
+
+    const aiResult = await analyzeMachineWithGemini(
+      analyzingDraft.aiBase64,
+      analyzingDraft.mimeType,
+      auth.currentUser || currentUserRef.current
+    );
+    applyQuotaFromAiResult(aiResult);
+
+    if (draftRef.current?._sessionToken !== sessionToken) return;
+
+    if (aiResult.isNetworkError) {
+      await parkPhotoForLater({
+        photoDataUrl: analyzingDraft.photoDataUrl,
+        aiBase64: analyzingDraft.aiBase64,
+        mimeType: analyzingDraft.mimeType,
+        locInfo: {
+          lat: analyzingDraft.lat,
+          lng: analyzingDraft.lng,
+          location: analyzingDraft.location,
+          gpsSource: analyzingDraft.gpsSource,
+          needsReverseGeocode: Boolean(analyzingDraft.needsReverseGeocode),
+        },
+        toastMessage:
+          'Stratil sa signál — stroj zaparkoval na Parkovisku! 🅿️',
+      });
+      return;
+    }
+
+    const mergedDraft = {
+      ...analyzingDraft,
+      ...aiResult,
+      analyzing: false,
+    };
+    draftRef.current = mergedDraft;
+    setDraft(mergedDraft);
+    await applyIdentificationOutcome(mergedDraft, aiResult, sessionToken);
+  }, [applyQuotaFromAiResult, parkPhotoForLater, applyIdentificationOutcome]);
+
+  const handleCapturedFileOrBlob = useCallback(
+    async (fileOrBlob) => {
+      // 1. Lokálna kontrola ostrosti a jasu (src/image-quality.js)
+      const [qualityCheck, compressed] = await Promise.all([
+        checkImageQuality(fileOrBlob),
+        compressImageFile(fileOrBlob),
+      ]);
+      const { photoDataUrl, aiBase64, mimeType } = compressed;
+      const sessionToken = `${Date.now()}-${Math.random()}`;
+
+      if (!qualityCheck.ok) {
+        const rejectedDraft = {
+          _sessionToken: sessionToken,
+          photoDataUrl,
+          aiBase64: '',
+          mimeType,
+          analyzing: false,
+          mode: 'local-quality',
+          reviewMode: 'retry',
+          status: 'blurry',
+          qualityReason: qualityCheck.reason,
+          confidence: 0,
+          retryHint: qualityCheck.retryHint,
+          isMachine: false,
+          errorMessage: '',
+        };
+        draftRef.current = rejectedDraft;
+        setDraft(rejectedDraft);
+        setScreen('analysis');
+        return;
+      }
+
+      const initialDraft = {
+        _sessionToken: sessionToken,
+        photoDataUrl,
+        aiBase64,
+        mimeType,
+        analyzing: true,
+        reviewMode: null,
+        status: 'ok',
+        confidence: 0,
+        retryHint: '',
+        isMachine: true,
+        group: 'stavba',
+        category: 'Bagre',
+        isToyOrModel: false,
+        isExactReplica: false,
+        originalMachineName: '',
+        toyManufacturer: '',
+        toyDimensions: '',
+        detectedObjectLabel: '',
+        categoryEmoji: '🚜',
+        exactName: '',
+        colorName: '',
+        colorHex: '#FFB800',
+        shortDescription: '',
+        detailedDescription: '',
+        chassis: '',
+        weight: '',
+        capacityOrReach: '',
+        location: 'Zisťujem polohu...',
+        lat: 49.0512,
+        lng: 20.2967,
+        gpsSource: 'GPS',
+        mode: 'local-precheck',
+        errorMessage: '',
+      };
+      draftRef.current = initialDraft;
+      setDraft(initialDraft);
+      setScreen('analysis');
+
+      // 2. Lokálne on-device predtriedenie cez MediaPipe ObjectDetector (funguje aj offline z cache)
+      const localPrecheck = await precheckMachineLocally(photoDataUrl);
+      if (draftRef.current?._sessionToken !== sessionToken) return;
+
+      if (localPrecheck.decision === 'reject') {
+        const rejectedDraft = {
+          ...initialDraft,
+          aiBase64: '',
+          analyzing: false,
+          mode: 'local-precheck',
+          reviewMode: 'retry',
+          status:
+            localPrecheck.reason === 'screen_or_picture'
+              ? 'screen_or_picture'
+              : 'not_a_machine',
+          localRejectReason: localPrecheck.reason || 'not_a_machine',
+          confidence: 0,
+          retryHint: localPrecheck.retryHint || '',
+          isMachine: false,
+          errorMessage: '',
+        };
+        draftRef.current = rejectedDraft;
+        setDraft(rejectedDraft);
+        return;
+      }
+
+      // 3. Offline režim -> zaparkovať fotku aj s aktuálnou GPS polohou do Parkoviska
+      const currentlyOnline =
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      setIsOnline(currentlyOnline);
+      if (!currentlyOnline) {
+        const offlineLoc = await resolvePhotoLocation(fileOrBlob, {
+          skipGeocode: true,
+        });
+        if (draftRef.current?._sessionToken !== sessionToken) return;
+        await parkPhotoForLater({
+          photoDataUrl,
+          aiBase64,
+          mimeType,
+          locInfo: offlineLoc,
+        });
+        return;
+      }
+
+      // 4. Online režim -> Gemini API; pri výpadku signálu automaticky zaparkovať
+      const pendingDraft = { ...initialDraft, mode: 'pending' };
+      draftRef.current = pendingDraft;
+      setDraft(pendingDraft);
+
+      const [locInfo, aiResult] = await Promise.all([
+        resolvePhotoLocation(fileOrBlob),
+        analyzeMachineWithGemini(
+          aiBase64,
+          mimeType,
+          auth.currentUser || currentUserRef.current
+        ),
+      ]);
+      applyQuotaFromAiResult(aiResult);
+
+      if (draftRef.current?._sessionToken !== sessionToken) return;
+
+      if (aiResult.isNetworkError) {
+        setIsOnline(
+          typeof navigator !== 'undefined' ? navigator.onLine !== false : false
+        );
+        await parkPhotoForLater({
+          photoDataUrl,
+          aiBase64,
+          mimeType,
+          locInfo,
+          toastMessage:
+            'Stratil sa signál — stroj zaparkoval na Parkovisku! 🅿️',
+        });
+        return;
+      }
+
+      const mergedDraft = {
+        ...pendingDraft,
+        ...locInfo,
+        ...aiResult,
+        analyzing: false,
+      };
+      draftRef.current = mergedDraft;
+      setDraft(mergedDraft);
+      await applyIdentificationOutcome(mergedDraft, aiResult, sessionToken);
+    },
+    [applyQuotaFromAiResult, parkPhotoForLater, applyIdentificationOutcome]
+  );
+
+  // =========================================================
+  // ŽIVÁ KAMERA (DESKTOP getUserMedia) & NATÍVNY FOTOAPARÁT (MOBIL)
+  // =========================================================
+  const stopCameraStream = useCallback(() => {
+    if (activeCameraStreamRef.current) {
+      try {
+        activeCameraStreamRef.current
+          .getTracks()
+          .forEach((track) => track.stop());
+      } catch {
+        // Ignore stop errors
+      }
+      activeCameraStreamRef.current = null;
+    }
+    setCameraStream(null);
+  }, []);
+
+  const closeCameraExperience = useCallback(() => {
+    stopCameraStream();
+    cameraModalOpenRef.current = false;
+    setCameraModalOpen(false);
+    setCameraError('');
+    setCameraInitializing(false);
+    setCameraCapturing(false);
+  }, [stopCameraStream]);
+
+  const startCameraStream = useCallback(
+    async (facing = 'environment') => {
+      stopCameraStream();
+
+      if (
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function'
+      ) {
+        setCameraInitializing(false);
+        setCameraError(
+          'Tento prehliadač nepodporuje živý fotoaparát (getUserMedia).'
+        );
+        return;
+      }
+
+      let stream = null;
+      try {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: facing },
+              width: { ideal: 1600 },
+              height: { ideal: 1200 },
+            },
+            audio: false,
+          });
+        } catch (primaryErr) {
+          if (
+            primaryErr?.name === 'NotAllowedError' ||
+            primaryErr?.name === 'PermissionDeniedError' ||
+            primaryErr?.name === 'NotFoundError' ||
+            primaryErr?.name === 'DevicesNotFoundError'
+          ) {
+            throw primaryErr;
+          }
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        }
+
+        if (!cameraModalOpenRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        activeCameraStreamRef.current = stream;
+        setCameraStream(stream);
+        setCameraError('');
+        setCameraInitializing(false);
+
+        if (navigator.mediaDevices.enumerateDevices) {
+          try {
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+            setCameraHasMultiple(videoInputs.length > 1);
+          } catch {
+            // Ignore enumeration errors
+          }
+        }
+      } catch (err) {
+        stopCameraStream();
+        if (!cameraModalOpenRef.current) return;
+        setCameraInitializing(false);
+        setCameraError(formatCameraAccessError(err));
+      }
+    },
+    [stopCameraStream]
+  );
+
+  const openCameraExperience = useCallback(() => {
+    setIsOnline(
+      typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+    );
+
+    const nativeInput = document.getElementById('camera-capture-input');
+    if (isMobileDevice() && nativeInput) {
+      nativeInput.value = '';
+      nativeInput.click();
+      return;
+    }
+
+    cameraModalOpenRef.current = true;
+    setCameraModalOpen(true);
+    setCameraError('');
+    setCameraInitializing(true);
+    setCameraCapturing(false);
+    startCameraStream(cameraFacingModeRef.current || 'environment');
+  }, [startCameraStream]);
+
+  const flipLiveCamera = useCallback(() => {
+    if (cameraCapturingRef.current) return;
+    const nextFacing =
+      cameraFacingModeRef.current === 'environment' ? 'user' : 'environment';
+    cameraFacingModeRef.current = nextFacing;
+    setCameraFacingMode(nextFacing);
+    setCameraInitializing(true);
+    setCameraError('');
+    startCameraStream(nextFacing);
+  }, [startCameraStream]);
+
+  const captureFrameFromLiveCamera = useCallback(
+    async (videoEl) => {
+      if (cameraCapturingRef.current || !activeCameraStreamRef.current) return;
+      if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight) {
+        showToast('Fotoaparát sa ešte pripravuje, skús o sekundu.');
+        return;
+      }
+
+      setCameraCapturing(true);
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = videoEl.videoWidth;
+        canvas.height = videoEl.videoHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Nepodarilo sa zachytiť záber z kamery.');
+
+        if (cameraFacingModeRef.current === 'user') {
+          ctx.translate(canvas.width, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+
+        const blob = await new Promise((resolve) =>
+          canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
+        );
+        if (!blob) throw new Error('Nepodarilo sa uložiť záber z kamery.');
+
+        closeCameraExperience();
+        await handleCapturedFileOrBlob(blob);
+      } catch (err) {
+        setCameraCapturing(false);
+        showToast(err?.message || 'Nepodarilo sa odfotiť záber.');
+      }
+    },
+    [closeCameraExperience, handleCapturedFileOrBlob, showToast]
+  );
+
+  // =========================================================
+  // PARKOVISKO: ONLINE REVERSE GEOCODE + SINGLE / BATCH AI
+  // =========================================================
+  const resolveParkedLocationOnline = useCallback(async (item) => {
+    if (
+      item?.needsReverseGeocode &&
+      typeof item.lat === 'number' &&
+      typeof item.lng === 'number' &&
+      isOnlineRef.current
+    ) {
+      try {
+        const label = await reverseGeocodeSlovak(item.lat, item.lng);
+        return {
+          lat: item.lat,
+          lng: item.lng,
+          location: label,
+          gpsSource: item.gpsSource || 'GPS telefónu',
+        };
+      } catch {
+        // Keep raw coordinates
+      }
+    }
+    return {
+      lat: item?.lat ?? 49.0558,
+      lng: item?.lng ?? 20.2986,
+      location: item?.location || 'Poprad',
+      gpsSource: item?.gpsSource || 'GPS',
+    };
+  }, []);
+
+  const buildDraftFromParkedItem = useCallback((item, aiResult, locInfo) => {
+    return {
+      _sessionToken: `${Date.now()}-${Math.random()}`,
+      parkingId: item.id,
+      photoDataUrl: item.photoDataUrl,
+      aiBase64: item.aiBase64,
+      mimeType: item.mimeType || 'image/jpeg',
+      analyzing: false,
+      reviewMode: null,
+      createdAt: item.createdAt || Date.now(),
+      ...locInfo,
+      ...aiResult,
+    };
+  }, []);
+
+  const identifySingleParkedPhoto = useCallback(
+    async (id) => {
+      const online =
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      setIsOnline(online);
+      if (!online) {
+        showToast('Pre AI rozpoznanie sa najprv pripoj na internet.');
+        return;
+      }
+      if (parkingBatchRunningRef.current || parkingActiveIdRef.current) return;
+
+      const item = parkedPhotosRef.current.find((p) => p.id === id);
+      if (!item) return;
+
+      setParkingActiveId(id);
+
+      const [locInfo, aiResult] = await Promise.all([
+        resolveParkedLocationOnline(item),
+        analyzeMachineWithGemini(
+          item.aiBase64,
+          item.mimeType || 'image/jpeg',
+          auth.currentUser || currentUserRef.current
+        ),
+      ]);
+      applyQuotaFromAiResult(aiResult);
+      setParkingActiveId(null);
+
+      if (aiResult.isNetworkError) {
+        setIsOnline(
+          typeof navigator !== 'undefined' ? navigator.onLine !== false : false
+        );
+        await updateParkedItemInStateAndDB({
+          ...item,
+          status: 'error',
+          errorMessage:
+            'Stratilo sa pripojenie na internet. Skús to znova, keď budeš online.',
+          rejectReason: '',
+        });
+        showToast('Pripojenie vypadlo — fotka zostala na Parkovisku.');
+        return;
+      }
+
+      if (aiResult.mode !== 'gemini') {
+        await updateParkedItemInStateAndDB({
+          ...item,
+          status: 'error',
+          errorMessage:
+            aiResult.errorMessage || 'Nepodarilo sa dokončiť AI rozpoznanie.',
+          rejectReason: '',
+        });
+        showToast(aiResult.errorMessage || 'Rozpoznanie sa nepodarilo.');
+        return;
+      }
+
+      const status =
+        aiResult.status ||
+        (aiResult.isMachine === false ? 'not_a_machine' : 'ok');
+      const confidence =
+        typeof aiResult.confidence === 'number'
+          ? aiResult.confidence
+          : status === 'ok'
+          ? 0.7
+          : 0.2;
+
+      const nextDraft = buildDraftFromParkedItem(item, aiResult, locInfo);
+
+      if (status === 'ok' && confidence >= 0.65) {
+        await persistDraftMachineAndOpenDetail(nextDraft);
+        return;
+      }
+
+      if (status === 'ok' && confidence >= 0.45) {
+        await updateParkedItemInStateAndDB({
+          ...item,
+          ...locInfo,
+          needsReverseGeocode: false,
+          status: 'confirm',
+          errorMessage: '',
+          rejectReason: '',
+          pendingConfirmDraft: nextDraft,
+        });
+        const confirmDraft = { ...nextDraft, reviewMode: 'confirm' };
+        draftRef.current = confirmDraft;
+        setDraft(confirmDraft);
+        setScreen('analysis');
+        return;
+      }
+
+      const rejectReason =
+        (aiResult.retryHint || '').trim() ||
+        (status === 'screen_or_picture'
+          ? 'Aha, tento stroj je len na obrazovke alebo na obrázku! Poďme odfotiť ozajstný stroj vonku alebo tvoju hračku.'
+          : status === 'not_a_machine'
+          ? 'Na fotke sa nepodarilo rozpoznať pracovný stroj.'
+          : 'Fotka je rozmazaná alebo stroj nie je dobre viditeľný.');
+
+      await updateParkedItemInStateAndDB({
+        ...item,
+        status: 'rejected',
+        errorMessage: '',
+        rejectReason,
+        pendingConfirmDraft: null,
+      });
+      showToast('Fotka neprešla AI kontrolou — môžeš ju vymazať.');
+    },
+    [
+      applyQuotaFromAiResult,
+      buildDraftFromParkedItem,
+      persistDraftMachineAndOpenDetail,
+      resolveParkedLocationOnline,
+      showToast,
+      updateParkedItemInStateAndDB,
+    ]
+  );
+
+  const confirmParkedPhotoToGarage = useCallback(
+    async (id) => {
+      if (parkingBatchRunningRef.current || parkingActiveIdRef.current) return;
+      const item = parkedPhotosRef.current.find((p) => p.id === id);
+      if (!item?.pendingConfirmDraft) return;
+      await persistDraftMachineAndOpenDetail({
+        ...item.pendingConfirmDraft,
+        parkingId: item.id,
+      });
+    },
+    [persistDraftMachineAndOpenDetail]
+  );
+
+  const identifyAllParkedPhotos = useCallback(async () => {
+    const online =
+      typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+    setIsOnline(online);
+    if (!online) {
+      showToast('Pre preparkovanie sa najprv pripoj na internet.');
+      return;
+    }
+    if (parkingBatchRunningRef.current || parkingActiveIdRef.current) return;
+
+    const queue = parkedPhotosRef.current.filter(
+      (item) => item.status === 'pending' || item.status === 'error'
+    );
+    if (queue.length === 0) return;
+
+    setParkingBatchRunning(true);
+    setParkingBatchProgress({ done: 0, total: queue.length });
+
+    let movedCount = 0;
+    let confirmCount = 0;
+    let rejectedCount = 0;
+    let stoppedMsg = '';
+
+    for (let i = 0; i < queue.length; i++) {
+      const current = parkedPhotosRef.current.find((p) => p.id === queue[i].id);
+      if (!current) continue;
+
+      setParkingActiveId(current.id);
+      setParkingBatchProgress({ done: i + 1, total: queue.length });
+
+      const [locInfo, aiResult] = await Promise.all([
+        resolveParkedLocationOnline(current),
+        analyzeMachineWithGemini(
+          current.aiBase64,
+          current.mimeType || 'image/jpeg',
+          auth.currentUser || currentUserRef.current
+        ),
+      ]);
+      applyQuotaFromAiResult(aiResult);
+
+      if (aiResult.isNetworkError) {
+        setIsOnline(
+          typeof navigator !== 'undefined' ? navigator.onLine !== false : false
+        );
+        await updateParkedItemInStateAndDB({
+          ...current,
+          status: 'error',
+          errorMessage: 'Stratilo sa pripojenie na internet.',
+        });
+        stoppedMsg =
+          'Pripojenie vypadlo — zvyšné fotky ostali na Parkovisku.';
+        break;
+      }
+
+      if (aiResult.mode !== 'gemini') {
+        await updateParkedItemInStateAndDB({
+          ...current,
+          status: 'error',
+          errorMessage:
+            aiResult.errorMessage || 'Nepodarilo sa dokončiť AI rozpoznanie.',
+        });
+        if (aiResult.mode === 'rate-limit' || aiResult.mode === 'missing-key') {
+          stoppedMsg =
+            aiResult.errorMessage || 'Preparkovanie bolo pozastavené.';
+          break;
+        }
+        continue;
+      }
+
+      const status =
+        aiResult.status ||
+        (aiResult.isMachine === false ? 'not_a_machine' : 'ok');
+      const confidence =
+        typeof aiResult.confidence === 'number'
+          ? aiResult.confidence
+          : status === 'ok'
+          ? 0.7
+          : 0.2;
+      const nextDraft = buildDraftFromParkedItem(current, aiResult, locInfo);
+
+      if (status === 'ok' && confidence >= 0.65) {
+        await persistDraftMachineAndOpenDetail(nextDraft, {
+          silentNavigation: true,
+        });
+        movedCount++;
+      } else if (status === 'ok' && confidence >= 0.45) {
+        await updateParkedItemInStateAndDB({
+          ...current,
+          ...locInfo,
+          needsReverseGeocode: false,
+          status: 'confirm',
+          errorMessage: '',
+          rejectReason: '',
+          pendingConfirmDraft: nextDraft,
+        });
+        confirmCount++;
+      } else {
+        const rejectReason =
+          (aiResult.retryHint || '').trim() ||
+          (status === 'screen_or_picture'
+            ? 'Aha, tento stroj je len na obrazovke alebo na obrázku! Poďme odfotiť ozajstný stroj vonku alebo tvoju hračku.'
+            : status === 'not_a_machine'
+            ? 'Na fotke sa nepodarilo rozpoznať pracovný stroj.'
+            : 'Fotka je rozmazaná alebo stroj nie je dobre viditeľný.');
+        await updateParkedItemInStateAndDB({
+          ...current,
+          status: 'rejected',
+          errorMessage: '',
+          rejectReason,
+          pendingConfirmDraft: null,
+        });
+        rejectedCount++;
+      }
+    }
+
+    setParkingActiveId(null);
+    setParkingBatchRunning(false);
+    setParkingBatchProgress(null);
+
+    if (stoppedMsg) {
+      showToast(stoppedMsg);
+      return;
+    }
+
+    const parts = [];
+    if (movedCount > 0) parts.push(`Preparkované: ${movedCount}`);
+    if (confirmCount > 0) parts.push(`Na potvrdenie: ${confirmCount}`);
+    if (rejectedCount > 0) parts.push(`Neprešlo: ${rejectedCount}`);
+    showToast(
+      parts.length > 0
+        ? parts.join(' • ')
+        : 'Kontrola Parkoviska dokončená'
+    );
+  }, [
+    applyQuotaFromAiResult,
+    buildDraftFromParkedItem,
+    persistDraftMachineAndOpenDetail,
+    resolveParkedLocationOnline,
+    showToast,
+    updateParkedItemInStateAndDB,
+  ]);
+
+  // =========================================================
+  // NICKNAME & GOOGLE AUTH HANDLERS
+  // =========================================================
+  const persistUserNickname = useCallback(async (rawValue) => {
+    const clean = sanitizeNickname(rawValue);
+    const activeUser = auth.currentUser || currentUserRef.current;
+    setUserNickname(clean);
+    writeStoredNickname(activeUser?.uid || null, clean);
+    writePendingNickname('');
+    setPendingNickname('');
+    if (activeUser?.uid) {
+      await saveUserNickname(activeUser.uid, clean);
+    }
+    return clean;
+  }, []);
+
+  const handleGoogleSignIn = useCallback(
+    async ({ preferRedirect = false } = {}) => {
+      if (authBusyRef.current) return;
+      setAuthBusy(true);
+      setAuthError(null);
+      try {
+        const res = await signInWithGoogle({ preferRedirect });
+        setAuthBusy(false);
+        if (res?.redirecting) return;
+        if (res?.user) {
+          showToast('Prihlásený cez Google účet ✓');
+          const curDraft = draftRef.current;
+          if (
+            screenRef.current === 'analysis' &&
+            curDraft &&
+            !curDraft.isEditingExisting &&
+            curDraft.aiBase64
+          ) {
+            await retryDraftIdentification();
+          }
+        }
+      } catch (err) {
+        setAuthBusy(false);
+        const msg = err?.message || 'Prihlásenie cez Google zlyhalo.';
+        setAuthError(msg);
+        if (
+          screenRef.current === 'analysis' &&
+          draftRef.current &&
+          !settingsModalOpenRef.current
+        ) {
+          setDraft((prev) =>
+            prev ? { ...prev, mode: 'api-error', errorMessage: msg } : prev
+          );
+        }
+      }
+    },
+    [retryDraftIdentification, showToast]
+  );
+
+  const handleGoogleLogout = useCallback(async () => {
+    triggerHaptic(18);
+    setAuthError(null);
+    try {
+      await signOutFromGoogle();
+      showToast('Odhlásený z Google účtu');
+    } catch (err) {
+      setAuthError(err?.message || 'Odhlásenie sa nepodarilo.');
+    }
+  }, [showToast]);
+
+  // =========================================================
+  // BOOTSTRAP: DB LOAD, AUTH OBSERVER, EVENTS, CAMERA INPUT, MEDIAPIPE WARMUP
+  // =========================================================
+  useEffect(() => {
+    let mounted = true;
+
+    Promise.all([initAndLoadMachines(), loadParkedPhotosFromDB()])
+      .then(([loadedMachines, loadedParked]) => {
+        if (!mounted) return;
+        setMachines(loadedMachines || []);
+        setParkedPhotos(loadedParked || []);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setMachines([]);
+        setParkedPhotos([]);
+      });
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (parkedPhotosRef.current.length > 0) {
+        showToast(
+          `Si opäť online! Na Parkovisku čaká ${formatParkedCountLabel(
+            parkedPhotosRef.current.length
+          )}.`
+        );
+      }
+    };
+
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+
+    const handleUnhandledRejection = (event) => {
+      if (authBusyRef.current) {
+        setAuthBusy(false);
+        setAuthError(
+          event?.reason?.message || 'Nastala neočakávaná chyba pri prihlasovaní.'
+        );
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && cameraModalOpenRef.current) {
+        closeCameraExperience();
+        return;
+      }
+      if (document.visibilityState === 'visible' && authBusyRef.current) {
+        setTimeout(() => {
+          if (authBusyRef.current && auth.currentUser) {
+            setAuthBusy(false);
+          }
+        }, 1500);
+      }
+    };
+
+    const nativeCameraInput = document.getElementById('camera-capture-input');
+    const handleNativeCameraChange = async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      await handleCapturedFileOrBlob(file);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('unhandledrejection', handleUnhandledRejection);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    nativeCameraInput?.addEventListener('change', handleNativeCameraChange);
+
+    const unsubscribeAuth = observeAuthState(
+      (user) => {
+        if (!mounted) return;
+        setCurrentUser(user);
+        if (user) {
+          setAuthBusy(false);
+          setAuthError(null);
+          const cachedUidNick = readStoredNickname(user.uid);
+          if (cachedUidNick) {
+            setUserNickname(cachedUidNick);
+          }
+        } else {
+          setNicknameModalOpen(false);
+          setUserNickname(readStoredNickname(null));
+        }
+        setDailyQuota(
+          user ? { uid: user.uid, ...getDailyQuotaSnapshot(user) } : null
+        );
+
+        if (user) {
+          const uid = user.uid;
+          let storedPending = '';
+          try {
+            storedPending = localStorage.getItem(PENDING_NICKNAME_STORAGE) || '';
+          } catch {
+            storedPending = '';
+          }
+          const pendingNick = sanitizeNickname(
+            pendingNicknameRef.current || storedPending
+          );
+
+          loadUserProfile(uid)
+            .then(async (profile) => {
+              if (
+                !mounted ||
+                (auth.currentUser || currentUserRef.current)?.uid !== uid
+              ) {
+                return;
+              }
+
+              if (pendingNick) {
+                setUserNickname(pendingNick);
+                writeStoredNickname(uid, pendingNick);
+                writePendingNickname('');
+                setPendingNickname('');
+                await saveUserNickname(uid, pendingNick);
+                return;
+              }
+
+              const cloudNick = sanitizeNickname(profile?.nickname || '');
+              if (cloudNick) {
+                setUserNickname(cloudNick);
+                writeStoredNickname(uid, cloudNick);
+                return;
+              }
+
+              let localForUid = '';
+              try {
+                localForUid = sanitizeNickname(
+                  localStorage.getItem(`${NICKNAME_STORAGE_PREFIX}${uid}`) || ''
+                );
+              } catch {
+                localForUid = '';
+              }
+              if (localForUid) {
+                setUserNickname(localForUid);
+                await saveUserNickname(uid, localForUid);
+                return;
+              }
+
+              const firstWord =
+                String(user.displayName || '').trim().split(/\s+/)[0] || '';
+              setNicknameModalInitial(sanitizeNickname(firstWord));
+              setNicknameModalOpen(true);
+            })
+            .catch(() => {});
+
+          const curDraft = draftRef.current;
+          if (
+            screenRef.current === 'analysis' &&
+            curDraft &&
+            !curDraft.isEditingExisting &&
+            !curDraft.analyzing &&
+            curDraft.mode === 'missing-key' &&
+            curDraft.aiBase64
+          ) {
+            retryDraftIdentification();
+          }
+
+          fetchServerDailyQuota(user)
+            .then((q) => {
+              if (
+                mounted &&
+                q &&
+                (auth.currentUser || currentUserRef.current)?.uid === user.uid
+              ) {
+                setDailyQuota({ uid: user.uid, ...q });
+              }
+            })
+            .catch(() => {});
+        }
+
+        syncUserGarage(user, {
+          onMachines: (syncedMachines) => {
+            if (!mounted) return;
+            setMachines(syncedMachines || []);
+          },
+          onSyncState: (info) => {
+            if (!mounted) return;
+            setSyncInfo(info);
+          },
+        }).catch(() => {});
+      },
+      {
+        onRedirectSuccess: () => {
+          if (!mounted) return;
+          setAuthBusy(false);
+          setAuthError(null);
+          showToast('Prihlásený cez Google účet ✓');
+        },
+        onRedirectError: (redirectErrMsg) => {
+          if (!mounted) return;
+          setAuthBusy(false);
+          setAuthError(redirectErrMsg);
+          setSettingsModalOpen(true);
+        },
+      }
+    );
+
+    // Silent background warmup of on-device MediaPipe EfficientDet-Lite0
+    warmupLocalDetector();
+
+    return () => {
+      mounted = false;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      nativeCameraInput?.removeEventListener('change', handleNativeCameraChange);
+      if (typeof unsubscribeAuth === 'function') unsubscribeAuth();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      stopCameraStream();
+      destroyDetailMap();
+    };
+  }, [
+    closeCameraExperience,
+    handleCapturedFileOrBlob,
+    retryDraftIdentification,
+    showToast,
+    stopCameraStream,
+  ]);
+
+  // =========================================================
+  // NAVIGATION & CRUD HANDLERS
+  // =========================================================
+  const handleGoHome = useCallback(() => {
+    triggerHaptic(15);
+    setDraft(null);
+    draftRef.current = null;
+    setActiveGroup('');
+    setActiveSubcategory('');
+    setActiveMachineId(null);
+    setScreen('home');
+  }, []);
+
+  const handleOpenGroup = useCallback((groupId) => {
+    triggerHaptic(20);
+    setActiveGroup(groupId);
+    setActiveSubcategory('');
+    setActiveMachineId(null);
+    setScreen('group');
+  }, []);
+
+  const handleOpenToys = useCallback(() => {
+    triggerHaptic(20);
+    setActiveGroup(TOYS_GROUP.id);
+    setActiveSubcategory('');
+    setActiveMachineId(null);
+    setScreen('toys');
+  }, []);
+
+  const handleOpenParking = useCallback(() => {
+    triggerHaptic(20);
+    setActiveGroup(PARKING_GROUP.id);
+    setActiveSubcategory('');
+    setActiveMachineId(null);
+    setScreen('parking');
+  }, []);
+
+  const handleOpenSubcategory = useCallback((subName) => {
+    triggerHaptic(20);
+    const subMeta = getSubcategoryMeta(subName);
+    setActiveGroup(subMeta.groupId);
+    setActiveSubcategory(subMeta.name);
+    setActiveMachineId(null);
+    setScreen('subcategory');
+  }, []);
+
+  const handleOpenMachine = useCallback((machine) => {
+    if (!machine) return;
+    triggerHaptic(20);
+    if (isToyRecord(machine)) {
+      setActiveGroup(TOYS_GROUP.id);
+      setActiveSubcategory('');
+    } else {
+      const subMeta = getSubcategoryMeta(machine.category);
+      setActiveGroup(machine.group || subMeta.groupId);
+      setActiveSubcategory(subMeta.name);
+    }
+    setActiveMachineId(machine.id);
+    setScreen('detail');
+  }, []);
+
+  const handleBackFromDetail = useCallback(() => {
+    triggerHaptic(15);
+    const current = machines.find((item) => item.id === activeMachineId);
+    if (current && isToyRecord(current)) {
+      setActiveGroup(TOYS_GROUP.id);
+      setActiveSubcategory('');
+      setScreen('toys');
+      return;
+    }
+    if (current) {
+      const subMeta = getSubcategoryMeta(current.category);
+      setActiveGroup(current.group || subMeta.groupId);
+      setActiveSubcategory(subMeta.name);
+      setScreen('subcategory');
+      return;
+    }
+    setScreen(activeSubcategory ? 'subcategory' : activeGroup ? 'group' : 'home');
+  }, [activeGroup, activeMachineId, activeSubcategory, machines]);
+
+  const handleEditMachine = useCallback((m) => {
+    if (!m) return;
+    const isToy = isToyRecord(m);
+    const resolved = normalizeTaxonomyPair(m.group, m.category, m.exactName);
+    const editDraft = {
+      _sessionToken: `${Date.now()}-${Math.random()}`,
+      existingId: m.id,
+      isEditingExisting: true,
+      isToyOrModel: isToy,
+      isExactReplica: Boolean(m.isExactReplica || m.originalMachineName),
+      originalMachineName: m.originalMachineName || '',
+      toyManufacturer: m.toyManufacturer || '',
+      toyDimensions: m.toyDimensions || '',
+      photoDataUrl: m.photo,
+      aiBase64: '',
+      mimeType: 'image/jpeg',
+      analyzing: false,
+      group: resolved.group,
+      category: resolved.category,
+      categoryEmoji: isToy ? '🧸' : m.categoryEmoji || '🚜',
+      exactName: m.exactName || m.name || '',
+      colorName: m.colorName || 'Stavebná žltá',
+      colorHex: m.colorHex || '#FFB800',
+      shortDescription: m.shortDescription || '',
+      detailedDescription: m.detailedDescription || '',
+      chassis: m.chassis || '',
+      weight: m.weight || '',
+      capacityOrReach: m.capacityOrReach || '',
+      location: m.location || 'Poprad',
+      lat: m.lat ?? 49.0558,
+      lng: m.lng ?? 20.2986,
+      gpsSource: m.gpsSource || 'GPS',
+      createdAt: m.createdAt,
+    };
+    setActiveMachineId(m.id);
+    draftRef.current = editDraft;
+    setDraft(editDraft);
+    setScreen('analysis');
+  }, []);
+
+  const handleDeleteMachine = useCallback(
+    async (m) => {
+      if (!m) return;
+      const label = m.exactName || m.name || 'stroj';
+      if (!window.confirm(`Naozaj chceš vymazať „${label}“ z garáže?`)) return;
+
+      try {
+        await deleteMachineFromDB(
+          m.id,
+          (auth.currentUser || currentUserRef.current)?.uid || null
+        );
+      } catch (err) {
+        setSyncInfo({
+          state: 'error',
+          message: err?.message || 'Nepodarilo sa vymazať záznam z cloudu.',
+        });
+      }
+
+      const nextMachines = machines.filter((item) => item.id !== m.id);
+      setMachines(nextMachines);
+      setActiveMachineId(null);
+
+      if (isToyRecord(m)) {
+        const remainingToys = nextMachines.some((item) => isToyRecord(item));
+        setActiveGroup(remainingToys ? TOYS_GROUP.id : '');
+        setActiveSubcategory('');
+        setScreen(remainingToys ? 'toys' : 'home');
+      } else {
+        const subMeta = getSubcategoryMeta(m.category);
+        const remainingInSub = nextMachines.some(
+          (item) =>
+            !isToyRecord(item) &&
+            getSubcategoryMeta(item.category).name === subMeta.name
+        );
+        setActiveGroup(m.group || subMeta.groupId);
+        setActiveSubcategory(remainingInSub ? subMeta.name : '');
+        setScreen(remainingInSub ? 'subcategory' : 'group');
+      }
+      showToast('Stroj bol odstránený');
+    },
+    [machines, showToast]
+  );
+
+  const handleClearGarage = useCallback(async () => {
+    if (
+      machines.length > 0 &&
+      !window.confirm('Naozaj chceš vymazať všetky stroje z garáže?')
+    ) {
+      return;
+    }
+    try {
+      const updated = await clearAllMachinesFromDB(
+        (auth.currentUser || currentUserRef.current)?.uid || null
+      );
+      setMachines(updated || []);
+    } catch (err) {
+      setSyncInfo({
+        state: 'error',
+        message:
+          err?.message || 'Vymazanie v cloude zlyhalo, vymazané lokálne.',
+      });
+      setMachines([]);
+    }
+    setActiveGroup('');
+    setActiveSubcategory('');
+    setActiveMachineId(null);
+    setSettingsModalOpen(false);
+    setScreen('home');
+    showToast('Garáž bola vyprázdnená');
+  }, [machines.length, showToast]);
+
+  const handleSettingsClose = useCallback(
+    async (saved = false) => {
+      setSettingsModalOpen(false);
+      setAuthError(null);
+      if (saved) {
+        const curDraft = draftRef.current;
+        if (
+          screenRef.current === 'analysis' &&
+          curDraft &&
+          !curDraft.isEditingExisting &&
+          curDraft.aiBase64 &&
+          (getGeminiApiKey() || auth.currentUser || currentUserRef.current)
+        ) {
+          await retryDraftIdentification();
+        }
+      }
+    },
+    [retryDraftIdentification]
+  );
+
+  // =========================================================
+  // DERIVED VIEW DATA
+  // =========================================================
+  const activeUser = auth.currentUser || currentUser;
+
+  const activeGroupObj = useMemo(
+    () => getGroupById(activeGroup) || CATEGORY_GROUPS[0],
+    [activeGroup]
+  );
+
+  const subcategoryMachines = useMemo(() => {
+    if (!activeSubcategory) return [];
+    const targetName = getSubcategoryMeta(activeSubcategory).name;
+    return machines.filter(
+      (m) => !isToyRecord(m) && getSubcategoryMeta(m.category).name === targetName
+    );
+  }, [activeSubcategory, machines]);
+
+  const toyMachines = useMemo(
+    () => machines.filter((m) => isToyRecord(m)),
+    [machines]
+  );
+
+  const activeMachine = useMemo(
+    () => machines.find((m) => m.id === activeMachineId) || null,
+    [activeMachineId, machines]
+  );
+
+  const activeSubMeta = useMemo(
+    () => (activeSubcategory ? getCategoryVisual(activeSubcategory) : null),
+    [activeSubcategory]
+  );
+
+  const renderMainScreen = () => {
+    if (screen === 'analysis' && draft) {
+      return (
+        <AnalyzeModal
+          draft={draft}
+          activeUser={activeUser}
+          dailyQuota={dailyQuota}
+          authBusy={authBusy}
+          onUpdateDraft={(patch) => {
+            setDraft((prev) => {
+              if (!prev) return prev;
+              const next = { ...prev, ...patch };
+              draftRef.current = next;
+              return next;
+            });
+          }}
+          onBack={() => {
+            const backScreen = draft.isEditingExisting
+              ? 'detail'
+              : draft.parkingId
+              ? 'parking'
+              : 'home';
+            draftRef.current = null;
+            setDraft(null);
+            setScreen(backScreen);
+          }}
+          onSave={() => persistDraftMachineAndOpenDetail(draft)}
+          onCancel={() => {
+            triggerHaptic(15);
+            const cameFromParking = Boolean(draft.parkingId);
+            draftRef.current = null;
+            setDraft(null);
+            setScreen(cameFromParking ? 'parking' : 'home');
+          }}
+          onRetake={() => {
+            triggerHaptic(22);
+            const cameFromParking = Boolean(draft.parkingId);
+            draftRef.current = null;
+            setDraft(null);
+            setScreen(cameFromParking ? 'parking' : 'home');
+            openCameraExperience();
+          }}
+          onRetryAi={retryDraftIdentification}
+          onGoogleLogin={() => handleGoogleSignIn({ preferRedirect: false })}
+          onPreviewMap={() => {
+            setMapModalMachine({
+              exactName: draft.exactName,
+              photo: draft.photoDataUrl,
+              location: draft.location,
+              lat: draft.lat,
+              lng: draft.lng,
+              gpsSource: draft.gpsSource,
+              colorHex: draft.colorHex,
+            });
+          }}
+        />
+      );
+    }
+
+    if (screen === 'detail' && activeMachine) {
+      return (
+        <MachineDetailModal
+          machine={activeMachine}
+          onBack={handleBackFromDetail}
+          onOpenLightbox={() => setLightboxMachine(activeMachine)}
+          onOpenMap={() => {
+            triggerHaptic(20);
+            setMapModalMachine(activeMachine);
+          }}
+          onSaveToGallery={() => {
+            triggerHaptic(16);
+            savePhotoToDeviceGallery(
+              activeMachine.photo,
+              activeMachine.exactName || activeMachine.name || 'stroj',
+              showToast
+            );
+          }}
+          onEdit={() => handleEditMachine(activeMachine)}
+          onDelete={() => handleDeleteMachine(activeMachine)}
+        />
+      );
+    }
+
+    if (screen === 'group' && activeGroupObj) {
+      return (
+        <SubcategoriesView
+          group={activeGroupObj}
+          machines={machines}
+          onBack={handleGoHome}
+          onOpenSubcategory={handleOpenSubcategory}
+          onOpenCamera={() => {
+            triggerHaptic(22);
+            openCameraExperience();
+          }}
+        />
+      );
+    }
+
+    if (screen === 'subcategory' && activeSubMeta) {
+      return (
+        <MachineGrid
+          backLabel={activeGroupObj?.label || 'Kategórie'}
+          onBack={() => {
+            triggerHaptic(15);
+            setActiveSubcategory('');
+            setActiveMachineId(null);
+            setScreen(activeGroup ? 'group' : 'home');
+          }}
+          badgeLabel={activeSubMeta.label}
+          badgeIconHtml={activeSubMeta.iconHtml}
+          badgeBg={activeSubMeta.bg}
+          badgeText={activeSubMeta.text}
+          badgeLedge={activeSubMeta.ledge}
+          machines={subcategoryMachines}
+          emptyTitle={`Zatiaľ žiadny stroj v „${activeSubMeta.label}“`}
+          emptyDescription="Odfoť skutočný stroj vonku alebo svoju hračku a pribudne priamo sem!"
+          ariaLabel={`Stroje v kategórii ${activeSubMeta.label}`}
+          onOpenMachine={handleOpenMachine}
+          onOpenCamera={() => {
+            triggerHaptic(22);
+            openCameraExperience();
+          }}
+        />
+      );
+    }
+
+    if (screen === 'toys') {
+      return (
+        <MachineGrid
+          backLabel="Kategórie"
+          onBack={handleGoHome}
+          badgeLabel={TOYS_GROUP.label}
+          badgeIconName={TOYS_GROUP.icon}
+          badgeBg={TOYS_GROUP.bg}
+          badgeText={TOYS_GROUP.text}
+          badgeLedge={TOYS_GROUP.ledge}
+          machines={toyMachines}
+          emptyTitle="Zatiaľ žiadne hračky"
+          emptyDescription="Odfoť svoje obľúbené modely bagrov, nákladiakov alebo traktorov — pribudnú priamo sem!"
+          emptyCtaLabel="Pridať hračku"
+          ariaLabel="Moje hračky a modely"
+          onOpenMachine={handleOpenMachine}
+          onOpenCamera={() => {
+            triggerHaptic(22);
+            openCameraExperience();
+          }}
+        />
+      );
+    }
+
+    if (screen === 'parking') {
+      return (
+        <ParkingView
+          items={parkedPhotos}
+          isOnline={isOnline}
+          batchRunning={parkingBatchRunning}
+          batchProgress={parkingBatchProgress}
+          activeItemId={parkingActiveId}
+          onBack={handleGoHome}
+          onIdentifyAll={() => {
+            triggerHaptic(22);
+            identifyAllParkedPhotos();
+          }}
+          onIdentifySingle={(id) => {
+            triggerHaptic(20);
+            identifySingleParkedPhoto(id);
+          }}
+          onConfirmToGarage={(id) => {
+            triggerHaptic(24);
+            confirmParkedPhotoToGarage(id);
+          }}
+          onSaveToGallery={(item) => {
+            if (!item?.photoDataUrl) return;
+            triggerHaptic(16);
+            savePhotoToDeviceGallery(
+              item.photoDataUrl,
+              item.pendingConfirmDraft?.exactName || 'zaparkovany-stroj',
+              showToast
+            );
+          }}
+          onDeleteItem={async (id) => {
+            triggerHaptic(16);
+            await removeParkedPhotoById(id);
+            showToast('Fotka bola odstránená z Parkoviska');
+          }}
+          onOpenCamera={() => {
+            triggerHaptic(22);
+            openCameraExperience();
+          }}
+        />
+      );
+    }
+
+    return (
+      <HomeGrid
+        machines={machines}
+        parkedCount={parkedPhotos.length}
+        isOnline={isOnline}
+        onOpenGroup={handleOpenGroup}
+        onOpenToys={handleOpenToys}
+        onOpenParking={handleOpenParking}
+        onOpenCamera={() => {
+          triggerHaptic(22);
+          openCameraExperience();
+        }}
+      />
+    );
+  };
+
+  return (
+    <div className="app-shell">
+      <Header
+        theme={theme}
+        user={activeUser}
+        userNickname={userNickname}
+        machines={machines}
+        onGoHome={handleGoHome}
+        onOpenCamera={() => {
+          triggerHaptic(22);
+          openCameraExperience();
+        }}
+        onToggleTheme={() => {
+          triggerHaptic(16);
+          setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+        }}
+        onOpenSettings={() => {
+          triggerHaptic(18);
+          setAuthError(null);
+          setSettingsModalOpen(true);
+        }}
+      />
+
+      {renderMainScreen()}
+
+      {mapModalMachine && (
+        <MapModal
+          machine={mapModalMachine}
+          onClose={() => {
+            destroyDetailMap();
+            setMapModalMachine(null);
+          }}
+        />
+      )}
+
+      {lightboxMachine && (
+        <PhotoLightboxModal
+          machine={lightboxMachine}
+          onClose={() => setLightboxMachine(null)}
+        />
+      )}
+
+      {settingsModalOpen && (
+        <SettingsModal
+          theme={theme}
+          user={activeUser}
+          userNickname={userNickname}
+          pendingNickname={pendingNickname}
+          machines={machines}
+          dailyQuota={dailyQuota}
+          syncInfo={syncInfo}
+          authBusy={authBusy}
+          authError={authError}
+          onClose={handleSettingsClose}
+          onSetTheme={(nextTheme) => setTheme(nextTheme)}
+          onGoogleLogin={handleGoogleSignIn}
+          onGoogleLogout={handleGoogleLogout}
+          onSaveNickname={persistUserNickname}
+          onChangePendingNickname={(val) => {
+            const clean = writePendingNickname(val);
+            setPendingNickname(clean);
+          }}
+          onClearGarage={handleClearGarage}
+          onToast={showToast}
+        />
+      )}
+
+      {nicknameModalOpen && (
+        <NicknameModal
+          initialValue={nicknameModalInitial}
+          machines={machines}
+          onSave={async (val) => {
+            const clean = await persistUserNickname(val);
+            triggerHaptic(22);
+            setNicknameModalOpen(false);
+            showToast(
+              clean ? `Vitaj, ${clean}! ⭐` : 'Vitaj v Garáži strojov!'
+            );
+          }}
+          onSkip={() => {
+            triggerHaptic(15);
+            setNicknameModalOpen(false);
+          }}
+        />
+      )}
+
+      {cameraModalOpen && (
+        <LiveCameraModal
+          stream={cameraStream}
+          isOnline={isOnline}
+          facingMode={cameraFacingMode}
+          error={cameraError}
+          initializing={cameraInitializing}
+          capturing={cameraCapturing}
+          hasMultiple={cameraHasMultiple}
+          onClose={() => {
+            triggerHaptic(14);
+            closeCameraExperience();
+          }}
+          onRetry={() => {
+            triggerHaptic(18);
+            openCameraExperience();
+          }}
+          onFlip={() => {
+            triggerHaptic(16);
+            flipLiveCamera();
+          }}
+          onCapture={(videoEl) => {
+            triggerHaptic(26);
+            captureFrameFromLiveCamera(videoEl);
+          }}
+        />
+      )}
+
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[90] px-4 py-2.5 rounded-full bg-[#11151d]/95 text-brand-yellow text-[0.86rem] font-extrabold shadow-2xl border border-brand-yellow/35 max-w-[90vw] text-center pointer-events-none"
+        >
+          {toastMessage}
+        </div>
+      )}
+    </div>
+  );
+}

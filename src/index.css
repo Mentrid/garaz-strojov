@@ -1,0 +1,219 @@
+@import 'leaflet/dist/leaflet.css';
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --color-outer: var(--bg-outer);
+  --color-app: var(--bg-app);
+  --color-surface: var(--bg-surface);
+  --color-surface-low: var(--bg-surface-low);
+  --color-elevated: var(--bg-elevated);
+  --color-highest: var(--bg-highest);
+  --color-ink: var(--text-primary);
+  --color-heading: var(--text-heading);
+  --color-muted: var(--text-secondary);
+  --color-brand-yellow: var(--accent-yellow);
+  --color-ledge-yellow: var(--ledge-yellow);
+  --color-brand-orange: var(--accent-orange);
+  --color-ledge-orange: var(--ledge-orange);
+  --color-brand-cyan: var(--accent-cyan);
+  --color-ledge-cyan: var(--ledge-cyan);
+  --color-pill-ledge: var(--pill-ledge);
+  --color-on-yellow: var(--text-on-yellow);
+  --color-on-orange: var(--text-on-orange);
+}
+
+/* =========================================================
+   DESIGN.md — Heavy Duty Tiny Builders (Tmavá & Svetlá téma)
+   ========================================================= */
+:root,
+[data-theme='dark'] {
+  --bg-outer: #0b0e13;
+  --bg-app: #14171c;
+  --bg-surface: #1d2025;
+  --bg-surface-low: #191c21;
+  --bg-elevated: #272a2f;
+  --bg-highest: #32353a;
+  --text-primary: #eef0f5;
+  --text-heading: #ffdca1;
+  --text-secondary: #a7b2c3;
+  --accent-yellow: #ffb800;
+  --ledge-yellow: #9e7200;
+  --accent-orange: #ff5500;
+  --ledge-orange: #822700;
+  --accent-cyan: #00d8f1;
+  --ledge-cyan: #007a89;
+  --pill-ledge: #0b0e13;
+  --text-on-yellow: #2b1d00;
+  --text-on-orange: #ffffff;
+  --surface-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+  --badge-dark: rgba(11, 14, 19, 0.88);
+  --map-tile-filter: brightness(0.86) contrast(1.06) saturate(0.88);
+}
+
+[data-theme='light'] {
+  --bg-outer: #dde4ee;
+  --bg-app: #f5f7fa;
+  --bg-surface: #ffffff;
+  --bg-surface-low: #ffffff;
+  --bg-elevated: #edf1f7;
+  --bg-highest: #e2e8f0;
+  --text-primary: #1e2530;
+  --text-heading: #18202c;
+  --text-secondary: #5c6b7f;
+  --accent-yellow: #ffb800;
+  --ledge-yellow: #d99800;
+  --accent-orange: #ff5500;
+  --ledge-orange: #c43800;
+  --accent-cyan: #0284c7;
+  --ledge-cyan: #0369a1;
+  --pill-ledge: #cbd5e1;
+  --text-on-yellow: #1e2530;
+  --text-on-orange: #ffffff;
+  --surface-shadow: 0 12px 30px rgba(30, 37, 48, 0.09);
+  --badge-dark: rgba(255, 255, 255, 0.94);
+  --map-tile-filter: none;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    min-height: 100dvh;
+    background-color: var(--bg-outer);
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+    user-select: none;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  @media (min-width: 500px) {
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+  }
+}
+
+/* Mobilný rámec aplikácie (430px) + čistý desktop náhľad */
+.app-shell {
+  width: 100%;
+  max-width: 430px;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0 auto;
+  background-color: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+@media (min-width: 500px) {
+  .app-shell {
+    min-height: min(868px, 95dvh);
+    height: min(868px, 95dvh);
+    border-radius: 36px;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58);
+  }
+}
+
+/* Skrytie scrollbarov na mobilných zónach */
+.no-scrollbar {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Hmatové 3D tlačidlá podľa DESIGN.md */
+.btn-3d-orange {
+  background-color: var(--accent-orange);
+  color: var(--text-on-orange);
+  box-shadow: 0 6px 0 var(--ledge-orange), 0 12px 24px rgba(255, 85, 0, 0.28);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.15s ease;
+}
+
+.btn-3d-orange:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 var(--ledge-orange);
+}
+
+.btn-3d-yellow {
+  background-color: var(--accent-yellow);
+  color: var(--text-on-yellow);
+  box-shadow: 0 6px 0 var(--ledge-yellow), 0 12px 24px rgba(255, 184, 0, 0.24);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.15s ease;
+}
+
+.btn-3d-yellow:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 var(--ledge-yellow);
+}
+
+.btn-3d-pill {
+  box-shadow: 0 3px 0 var(--pill-ledge);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.btn-3d-pill:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--pill-ledge);
+}
+
+.surface-card-shadow {
+  box-shadow: var(--surface-shadow);
+}
+
+/* Animácia skenovacieho lúča pri AI analýze */
+@keyframes scanSweep {
+  0%,
+  100% {
+    top: 12%;
+  }
+  50% {
+    top: 84%;
+  }
+}
+
+.animate-scan-beam {
+  animation: scanSweep 1.7s infinite ease-in-out;
+}
+
+/* Leaflet tmavý/svetlý filter a vlastný špendlík */
+.leaflet-tile-pane {
+  filter: var(--map-tile-filter);
+}
+
+.custom-machine-pin {
+  background: transparent;
+  border: none;
+}
+
+/* SVG wrapper – vždy ostré a proporčné */
+.svg-icon-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}

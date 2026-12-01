@@ -1,0 +1,979 @@
+import React, { useState } from 'react';
+import {
+  CATEGORY_GROUPS,
+  getGroupById,
+  normalizeTaxonomyPair,
+} from '../categories.js';
+import { getCategoryVisual } from '../icons.js';
+import {
+  getGeminiApiKey,
+  getDailyQuotaSnapshot,
+  validateGeminiApiKey,
+  setGeminiApiKey,
+} from '../gemini.js';
+import { COLOR_PRESETS, isToyRecord } from '../utils/garageHelpers.js';
+import SvgIcon from './SvgIcon.jsx';
+import FilterBar from './FilterBar.jsx';
+
+function KidConfirmScreen({ draft, onConfirmSave, onRetake, onClose }) {
+  const machineName = (draft.exactName || 'pracovný stroj').trim();
+  const catVisual = getCategoryVisual(draft.category || 'Špeciálne stroje');
+
+  return (
+    <main
+      aria-label="Potvrdenie rozpoznaného stroja"
+      className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[18px] py-4 flex items-center justify-center"
+    >
+      <div
+        id="kid-confirm-card"
+        className="w-full bg-surface rounded-[28px] p-5 flex flex-col items-center text-center gap-3.5 surface-card-shadow"
+      >
+        <div className="relative w-full aspect-[4/3] rounded-[22px] overflow-hidden bg-[#0c0f14]">
+          <img
+            src={draft.photoDataUrl}
+            alt={machineName}
+            className="w-full h-full object-cover block"
+          />
+          <span
+            style={{
+              backgroundColor: catVisual.bg,
+              color: catVisual.text,
+              boxShadow: `0 3px 0 ${catVisual.ledge}`,
+            }}
+            className="absolute left-3 bottom-3 rounded-full py-1.5 pr-3 pl-2 text-[0.82rem] font-black inline-flex items-center gap-1.5"
+          >
+            <SvgIcon html={catVisual.iconHtml} className="w-5 h-5" />
+            <span>{catVisual.label}</span>
+          </span>
+        </div>
+
+        <h2 className="m-0 mt-1 text-[1.42rem] font-black tracking-[-0.02em] leading-[1.2] text-ink">
+          Je toto {machineName}?
+        </h2>
+
+        <p className="m-0 text-[0.9rem] font-bold leading-[1.4] text-muted">
+          {draft.retryHint ||
+            'Ak je to správny stroj, uložme ho do tvojej garáže!'}
+        </p>
+
+        <div className="w-full flex flex-col gap-2.5 mt-1">
+          <button
+            id="btn-kid-confirm-save"
+            type="button"
+            onClick={onConfirmSave}
+            className="w-full min-h-[62px] border-0 rounded-[22px] px-4 text-[1.08rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-yellow"
+          >
+            <SvgIcon name="ui-confirm-yes" className="w-8 h-8" />
+            <span>Áno, uložiť</span>
+          </button>
+
+          <button
+            id="btn-kid-retake"
+            type="button"
+            onClick={onRetake}
+            className="w-full min-h-[62px] border-0 rounded-[22px] px-4 text-[1.08rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-orange"
+          >
+            <SvgIcon name="ui-camera" className="w-8 h-8" />
+            <span>Odfotiť znova</span>
+          </button>
+
+          <button
+            id="btn-kid-close"
+            type="button"
+            onClick={onClose}
+            className="w-full min-h-[46px] border-0 rounded-[16px] bg-elevated text-muted text-[0.92rem] font-extrabold cursor-pointer"
+          >
+            Zrušiť
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function KidRetryScreen({ draft, onRetake, onClose }) {
+  const isScreenOrPicture = draft.status === 'screen_or_picture';
+  const isNotMachine = draft.status === 'not_a_machine';
+  const reason = draft.qualityReason || '';
+
+  let title = 'Skúsime to ešte raz!';
+  if (isScreenOrPicture) {
+    title = 'Stroj z obrazovky alebo obrázka!';
+  } else if (reason === 'too_dark') {
+    title = 'Je tu trošku tma!';
+  } else if (reason === 'too_bright') {
+    title = 'Príliš veľa svetla!';
+  } else if (isNotMachine) {
+    title = 'Hľadáme pracovný stroj!';
+  } else {
+    title = 'Fotka sa nám trošku rozmazala!';
+  }
+
+  const badgeIconName =
+    isNotMachine || isScreenOrPicture ? 'ui-not-machine' : 'ui-retry-blurry';
+
+  const hintText =
+    (draft.retryHint || '').trim() ||
+    (isScreenOrPicture
+      ? 'Aha, tento stroj je len v telke alebo v knižke! Poďme odfotiť ozajstný vonku alebo tvoju hračku.'
+      : isNotMachine
+      ? 'Hmm, tu nevidím žiadny pracovný stroj! Skúsme spolu nájsť bager, traktor, žeriav alebo nákladiak.'
+      : 'Jejda, táto fotka sa rozmazala! Podrž telefón chvíľku nehybne a cvakni stroj znova.');
+
+  return (
+    <main
+      aria-label="Skúsime odfotiť znova"
+      className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[18px] py-4 flex items-center justify-center"
+    >
+      <div
+        id="kid-retry-card"
+        data-retry-status={draft.status || 'blurry'}
+        className="w-full bg-surface rounded-[28px] p-5 flex flex-col items-center text-center gap-3.5 surface-card-shadow"
+      >
+        <div className="relative w-full h-44 rounded-[22px] overflow-hidden bg-elevated flex items-center justify-center">
+          {draft.photoDataUrl && (
+            <img
+              src={draft.photoDataUrl}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover opacity-25 blur-[2px]"
+            />
+          )}
+          <div className="relative z-[1] w-24 h-24 rounded-[26px] bg-surface/90 p-3 flex items-center justify-center shadow-lg">
+            <SvgIcon name={badgeIconName} className="w-[72px] h-[72px]" />
+          </div>
+        </div>
+
+        <h2 className="m-0 mt-1 text-[1.42rem] font-black tracking-[-0.02em] leading-[1.2] text-ink">
+          {title}
+        </h2>
+        <p
+          id="kid-retry-hint-text"
+          className="m-0 text-[0.92rem] font-bold leading-[1.42] text-muted break-words"
+        >
+          {hintText}
+        </p>
+
+        <div className="w-full flex flex-col gap-2.5 mt-1">
+          <button
+            id="btn-kid-retake"
+            type="button"
+            onClick={onRetake}
+            className="w-full min-h-[62px] border-0 rounded-[22px] px-4 text-[1.08rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-orange"
+          >
+            <SvgIcon name="ui-camera" className="w-8 h-8" />
+            <span>Odfotiť znova</span>
+          </button>
+
+          <button
+            id="btn-kid-close"
+            type="button"
+            onClick={onClose}
+            className="w-full min-h-[46px] border-0 rounded-[16px] bg-elevated text-muted text-[0.92rem] font-extrabold cursor-pointer"
+          >
+            Zavrieť
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+export default function AnalyzeModal({
+  draft,
+  activeUser,
+  dailyQuota,
+  authBusy,
+  onUpdateDraft,
+  onBack,
+  onSave,
+  onCancel,
+  onRetake,
+  onRetryAi,
+  onGoogleLogin,
+  onPreviewMap,
+}) {
+  const [inlineKey, setInlineKey] = useState(() => getGeminiApiKey());
+  const [showKey, setShowKey] = useState(false);
+
+  if (!draft) return null;
+
+  if (!draft.isEditingExisting && !draft.analyzing) {
+    if (draft.reviewMode === 'confirm') {
+      return (
+        <KidConfirmScreen
+          draft={draft}
+          onConfirmSave={onSave}
+          onRetake={onRetake}
+          onClose={onCancel}
+        />
+      );
+    }
+    if (draft.reviewMode === 'retry') {
+      return (
+        <KidRetryScreen
+          draft={draft}
+          onRetake={onRetake}
+          onClose={onCancel}
+        />
+      );
+    }
+  }
+
+  const resolvedTax = normalizeTaxonomyPair(
+    draft.group,
+    draft.category,
+    draft.exactName
+  );
+  const selectedGroupObj =
+    getGroupById(resolvedTax.group) || CATEGORY_GROUPS[0];
+  const selectedSubName = resolvedTax.category;
+  const isToyDraft = isToyRecord(draft);
+  const showReplicaFields = Boolean(
+    isToyDraft &&
+      (draft.isExactReplica ||
+        draft.originalMachineName ||
+        draft.detailedDescription)
+  );
+
+  const isSignedIn = Boolean(activeUser);
+  const hasCustomKey = Boolean(getGeminiApiKey());
+  const canAutoIdentify = isSignedIn || hasCustomKey;
+  const isAnalyzingNow = Boolean(draft.analyzing);
+
+  const cachedUserQuota =
+    activeUser && dailyQuota?.uid === activeUser.uid
+      ? dailyQuota
+      : activeUser
+      ? getDailyQuotaSnapshot(activeUser)
+      : null;
+
+  const activeQuota =
+    typeof draft.remaining === 'number' || draft.unlimited
+      ? {
+          remaining: draft.remaining,
+          limit: draft.limit || 10,
+          unlimited: Boolean(draft.unlimited),
+        }
+      : cachedUserQuota;
+
+  let statusLabel = 'AI rozpoznáva stroj...';
+  let statusBadgeClass = 'bg-black/75 text-white';
+  if (draft.isEditingExisting) {
+    statusLabel = '✎ Úprava údajov stroja';
+  } else if (isAnalyzingNow) {
+    statusLabel = 'AI rozpoznáva stroj...';
+  } else if (draft.mode === 'gemini' && draft.isMachine !== false) {
+    if (draft.viaServer && activeQuota) {
+      statusLabel = activeQuota.unlimited
+        ? '✓ Rozpoznané • Neobmedzene (∞)'
+        : `✓ Rozpoznané • ${activeQuota.remaining} / ${activeQuota.limit} dnes`;
+    } else {
+      statusLabel = `✓ Rozpoznané (${draft.usedModel || 'Gemini AI'})`;
+    }
+    statusBadgeClass = 'bg-green-600/90 text-white';
+  } else if (draft.mode === 'gemini' && draft.isMachine === false) {
+    statusLabel = 'Nerozpoznaný stroj';
+    statusBadgeClass = 'bg-amber-500/95 text-[#1f1600]';
+  } else if (draft.mode === 'rate-limit') {
+    statusLabel = `Denný limit vyčerpaný (0 / ${draft.limit || 10})`;
+    statusBadgeClass = 'bg-red-600/95 text-white';
+  } else if (draft.mode === 'missing-key' && !canAutoIdentify) {
+    statusLabel = 'Prihlás sa cez Google';
+    statusBadgeClass = 'bg-amber-500/95 text-[#1f1600]';
+  } else if (draft.mode === 'api-error') {
+    statusLabel = 'Chyba AI identifikácie';
+    statusBadgeClass = 'bg-red-600/95 text-white';
+  }
+
+  const handleInlineSaveAndRetry = () => {
+    const typed = inlineKey.trim();
+    if (!typed && activeUser && draft.mode !== 'rate-limit') {
+      onRetryAi();
+      return;
+    }
+    const check = validateGeminiApiKey(typed);
+    if (!check.valid) {
+      onUpdateDraft({
+        mode:
+          check.reason === 'empty' && !activeUser ? 'missing-key' : 'api-error',
+        errorMessage: check.message,
+      });
+      return;
+    }
+    setGeminiApiKey(check.key);
+    onRetryAi();
+  };
+
+  const isValidMachineResult =
+    draft.mode === 'gemini' &&
+    draft.status !== 'not_a_machine' &&
+    draft.status !== 'screen_or_picture' &&
+    draft.status !== 'blurry' &&
+    draft.isMachine !== false;
+  const canSaveDraft = Boolean(draft.isEditingExisting || isValidMachineResult);
+
+  return (
+    <main className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[18px] pt-3.5 pb-[calc(24px+env(safe-area-inset-bottom,0px))] flex flex-col gap-3.5">
+      <div className="relative w-full h-[210px] rounded-[24px] bg-[#0b0e13] shrink-0 overflow-hidden surface-card-shadow">
+        <img
+          src={draft.photoDataUrl}
+          alt="Stroj"
+          className="w-full h-full object-cover block"
+        />
+        <div
+          id="ai-status-pill"
+          className={`absolute left-3 bottom-3 px-3 py-1.5 rounded-full text-[0.76rem] font-black backdrop-blur-sm ${statusBadgeClass}`}
+        >
+          {statusLabel}
+        </div>
+        <button
+          id="btn-analysis-back"
+          type="button"
+          onClick={onBack}
+          aria-label="Späť"
+          className="absolute top-3 left-3 w-11 h-11 rounded-full border-0 bg-surface/90 text-ink flex items-center justify-center cursor-pointer shadow-lg"
+        >
+          <SvgIcon name="ui-back" className="w-7 h-7" />
+        </button>
+        {isAnalyzingNow && (
+          <div className="absolute left-0 right-0 h-1 bg-gradient-to-r from-transparent via-brand-yellow to-transparent shadow-[0_0_16px_3px_var(--accent-yellow)] animate-scan-beam" />
+        )}
+      </div>
+
+      {!draft.isEditingExisting && (hasCustomKey || (isSignedIn && activeQuota)) && (
+        <div
+          id="daily-quota-pill"
+          className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-[14px] bg-surface text-[0.78rem] font-extrabold text-muted"
+        >
+          <span>
+            {hasCustomKey
+              ? 'AI limit: Vlastný API kľúč (∞)'
+              : activeQuota?.unlimited
+              ? 'AI limit: Neobmedzene (∞)'
+              : `AI limit: ${activeQuota?.remaining ?? 10} / ${
+                  activeQuota?.limit ?? 10
+                } dnes`}
+          </span>
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-[0.74rem] font-black ${
+              !hasCustomKey &&
+              !activeQuota?.unlimited &&
+              activeQuota?.remaining === 0
+                ? 'bg-red-500/20 text-red-400'
+                : 'bg-elevated text-ink'
+            }`}
+          >
+            {hasCustomKey
+              ? 'Neobmedzene'
+              : activeQuota?.unlimited
+              ? 'Neobmedzene (∞)'
+              : `${activeQuota?.remaining ?? 10} / ${activeQuota?.limit ?? 10}`}
+          </span>
+        </div>
+      )}
+
+      <section
+        aria-label="Údaje o stroji"
+        className="bg-surface rounded-[28px] p-4 flex flex-col gap-3 min-w-0 max-w-full surface-card-shadow"
+      >
+        {/* Inline AI alert banners */}
+        {!draft.isEditingExisting && !isAnalyzingNow && (
+          <>
+            {draft.mode === 'missing-key' && !canAutoIdentify && (
+              <div
+                id="ai-missing-key-box"
+                className="rounded-[18px] p-3.5 flex flex-col gap-2.5 bg-elevated border-2 border-brand-yellow/50 min-w-0 max-w-full break-words"
+              >
+                <div className="text-[0.9rem] font-black text-heading">
+                  Prihlás sa pre automatické rozpoznanie stroja
+                </div>
+                <p className="m-0 text-[0.8rem] font-bold leading-[1.38] text-ink select-text break-words [overflow-wrap:anywhere]">
+                  {draft.errorMessage ||
+                    'Prihlás sa cez Google účet (10 AI rozpoznaní denne zdarma) alebo zadaj vlastný Gemini API kľúč.'}
+                </p>
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={onGoogleLogin}
+                  className="w-full min-h-[48px] border-2 border-slate-400/25 rounded-[14px] bg-white text-gray-800 shadow-[0_4px_0_#cbd5e1] text-[0.9rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer px-3.5 active:translate-y-0.5"
+                >
+                  <SvgIcon name="google" className="w-5 h-5" />
+                  <span>
+                    {authBusy
+                      ? 'Prihlasujem...'
+                      : 'Prihlásiť sa cez Google (10 rozpoznaní / deň)'}
+                  </span>
+                </button>
+                <div className="flex gap-2 items-center">
+                  <div className="relative flex items-center flex-1 min-w-0">
+                    <input
+                      type={showKey ? 'text' : 'password'}
+                      value={inlineKey}
+                      onChange={(e) => setInlineKey(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleInlineSaveAndRetry();
+                        }
+                      }}
+                      placeholder="Alebo vlastný kľúč (AIza... / AQ....)"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="w-full min-w-0 border-2 border-slate-400/30 rounded-[12px] bg-app text-ink py-2.5 pl-3 pr-11 text-[0.84rem] font-bold outline-none focus:border-brand-yellow select-text"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((v) => !v)}
+                      aria-label={showKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}
+                      className="absolute right-1.5 w-8 h-8 rounded-[10px] border-0 bg-transparent text-muted flex items-center justify-center cursor-pointer"
+                    >
+                      <SvgIcon name={showKey ? 'eyeOff' : 'eye'} className="w-5 h-5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleInlineSaveAndRetry}
+                    className="border-0 rounded-[12px] px-3.5 py-2.5 text-[0.82rem] font-black cursor-pointer whitespace-nowrap btn-3d-yellow"
+                  >
+                    Použiť kľúč
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {draft.mode === 'rate-limit' && (
+              <div
+                id="ai-rate-limit-box"
+                className="rounded-[18px] p-3.5 flex flex-col gap-2.5 bg-red-500/10 border-2 border-red-400/75 min-w-0 max-w-full break-words"
+              >
+                <div className="text-[0.9rem] font-black text-heading">
+                  Denný limit AI rozpoznaní vyčerpaný (0 / {draft.limit || 10})
+                </div>
+                <p className="m-0 text-[0.8rem] font-bold leading-[1.38] text-ink select-text break-words [overflow-wrap:anywhere]">
+                  {draft.errorMessage ||
+                    'Vyčerpal si denný limit 10 AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.'}
+                </p>
+                <div className="flex gap-2 items-center">
+                  <div className="relative flex items-center flex-1 min-w-0">
+                    <input
+                      type={showKey ? 'text' : 'password'}
+                      value={inlineKey}
+                      onChange={(e) => setInlineKey(e.target.value)}
+                      placeholder="Voliteľný vlastný kľúč (AIza... / AQ....)"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="w-full min-w-0 border-2 border-slate-400/30 rounded-[12px] bg-app text-ink py-2.5 pl-3 pr-11 text-[0.84rem] font-bold outline-none focus:border-brand-yellow select-text"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((v) => !v)}
+                      aria-label={showKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}
+                      className="absolute right-1.5 w-8 h-8 rounded-[10px] border-0 bg-transparent text-muted flex items-center justify-center cursor-pointer"
+                    >
+                      <SvgIcon name={showKey ? 'eyeOff' : 'eye'} className="w-5 h-5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleInlineSaveAndRetry}
+                    className="border-0 rounded-[12px] px-3.5 py-2.5 text-[0.82rem] font-black cursor-pointer whitespace-nowrap btn-3d-yellow"
+                  >
+                    Použiť kľúč
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {draft.mode === 'api-error' && (
+              <div
+                id="ai-error-box"
+                className="rounded-[18px] p-3.5 flex flex-col gap-2.5 bg-red-500/10 border-2 border-red-400/75 min-w-0 max-w-full break-words"
+              >
+                <div className="text-[0.9rem] font-black text-heading">
+                  {isSignedIn && !hasCustomKey
+                    ? 'Nepodarilo sa dokončiť AI rozpoznanie'
+                    : 'Nepodarilo sa identifikovať stroj cez Gemini AI'}
+                </div>
+                <p className="m-0 text-[0.8rem] font-bold leading-[1.38] text-ink select-text break-words [overflow-wrap:anywhere]">
+                  {draft.errorMessage ||
+                    'Skontroluj platnosť API kľúča alebo pripojenie na internet.'}
+                </p>
+                {isSignedIn && !hasCustomKey ? (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={onRetryAi}
+                      className="border-0 rounded-[12px] px-3.5 py-2.5 text-[0.82rem] font-black cursor-pointer btn-3d-yellow"
+                    >
+                      Skúsiť znova
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex gap-2 items-center">
+                    <div className="relative flex items-center flex-1 min-w-0">
+                      <input
+                        type={showKey ? 'text' : 'password'}
+                        value={inlineKey}
+                        onChange={(e) => setInlineKey(e.target.value)}
+                        placeholder="Vlastný kľúč (AIza... alebo AQ....)"
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="w-full min-w-0 border-2 border-slate-400/30 rounded-[12px] bg-app text-ink py-2.5 pl-3 pr-11 text-[0.84rem] font-bold outline-none focus:border-brand-yellow select-text"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowKey((v) => !v)}
+                        aria-label={showKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}
+                        className="absolute right-1.5 w-8 h-8 rounded-[10px] border-0 bg-transparent text-muted flex items-center justify-center cursor-pointer"
+                      >
+                        <SvgIcon name={showKey ? 'eyeOff' : 'eye'} className="w-5 h-5" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleInlineSaveAndRetry}
+                      className="border-0 rounded-[12px] px-3.5 py-2.5 text-[0.82rem] font-black cursor-pointer whitespace-nowrap btn-3d-yellow"
+                    >
+                      Skúsiť znova
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {draft.mode === 'gemini' && draft.isMachine === false && (
+              <div
+                id="ai-not-machine-box"
+                className="rounded-[18px] p-3.5 flex flex-col gap-2.5 bg-amber-500/12 border-2 border-amber-400/75 min-w-0 max-w-full break-words"
+              >
+                <div className="text-[0.9rem] font-black text-heading flex items-center gap-1.5">
+                  <SvgIcon name="ui-not-machine" className="w-6 h-6" />
+                  <span>Na fotke sa nepodarilo rozoznať pracovný stroj</span>
+                </div>
+                <p className="m-0 text-[0.8rem] font-bold leading-[1.38] text-ink break-words [overflow-wrap:anywhere]">
+                  AI na zábere rozpoznala: „
+                  {draft.detectedObjectLabel || 'iný objekt'}“. Tento objekt
+                  nepatrí medzi pracovné stroje. Odfoť stroj znova alebo fotku
+                  zruš.
+                </p>
+                <div>
+                  <button
+                    type="button"
+                    onClick={onRetake}
+                    className="border-0 rounded-[12px] px-3.5 py-2.5 text-[0.82rem] font-black inline-flex items-center gap-1.5 cursor-pointer btn-3d-yellow"
+                  >
+                    <SvgIcon name="ui-camera" className="w-[18px] h-[18px]" />
+                    <span>Odfotiť inú fotku</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Prepínač Skutočný stroj / Hračka */}
+        <div className="flex flex-col gap-[5px] min-w-0">
+          <label className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+            Zaradenie v garáži
+          </label>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup">
+            <button
+              type="button"
+              disabled={isAnalyzingNow}
+              onClick={() =>
+                onUpdateDraft({ isToyOrModel: false, isExactReplica: false })
+              }
+              className={`rounded-[14px] py-2.5 px-3 text-[0.84rem] font-black cursor-pointer transition border-2 ${
+                !isToyDraft
+                  ? 'bg-brand-yellow text-on-yellow border-transparent shadow-[0_3px_0_var(--ledge-yellow)]'
+                  : 'bg-elevated text-ink border-transparent shadow-[0_3px_0_var(--pill-ledge)]'
+              }`}
+            >
+              Skutočný stroj
+            </button>
+            <button
+              type="button"
+              disabled={isAnalyzingNow}
+              onClick={() => onUpdateDraft({ isToyOrModel: true })}
+              className={`rounded-[14px] py-2.5 px-3 text-[0.84rem] font-black cursor-pointer transition border-2 ${
+                isToyDraft
+                  ? 'bg-violet-500 text-white border-transparent shadow-[0_3px_0_#5b21b6]'
+                  : 'bg-elevated text-ink border-transparent shadow-[0_3px_0_var(--pill-ledge)]'
+              }`}
+            >
+              🧸 Hračka / model
+            </button>
+          </div>
+        </div>
+
+        {/* Horizontálne posúvateľný výber skupiny a podkategórie */}
+        <FilterBar
+          groups={CATEGORY_GROUPS}
+          selectedGroupId={selectedGroupObj.id}
+          selectedSubcategory={selectedSubName}
+          groupLabel={
+            isToyDraft
+              ? 'Typ stroja (hlavná skupina)'
+              : '1. Hlavná skupina stroja'
+          }
+          subcategoryLabel={
+            isToyDraft
+              ? `Podkategória hračky (${selectedGroupObj.label})`
+              : `2. Podkategória (${selectedGroupObj.label})`
+          }
+          onSelectGroup={(gId) => {
+            if (isAnalyzingNow) return;
+            const gObj = getGroupById(gId);
+            if (!gObj) return;
+            onUpdateDraft({
+              group: gObj.id,
+              category: gObj.subcategories[0].name,
+            });
+          }}
+          onSelectSubcategory={(catName) => {
+            if (isAnalyzingNow) return;
+            const resolved = normalizeTaxonomyPair(selectedGroupObj.id, catName);
+            onUpdateDraft({
+              group: resolved.group,
+              category: resolved.category,
+            });
+          }}
+        />
+
+        {/* Názov */}
+        <div className="flex flex-col gap-[5px] min-w-0">
+          <label
+            htmlFor="input-draft-exact-name"
+            className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+          >
+            {isToyDraft
+              ? 'Názov hračky / makety'
+              : 'Presný názov stroja (značka a model)'}
+          </label>
+          <input
+            id="input-draft-exact-name"
+            type="text"
+            disabled={isAnalyzingNow}
+            value={draft.exactName || ''}
+            onChange={(e) => onUpdateDraft({ exactName: e.target.value })}
+            placeholder={
+              isAnalyzingNow
+                ? 'AI rozpoznáva stroj...'
+                : isToyDraft
+                ? 'napr. Traktorbager JCB 3CX Eco alebo Plastový bager'
+                : 'napr. Traktorbager JCB 3CX Eco'
+            }
+            className="w-full border-2 border-elevated rounded-[14px] bg-app text-heading px-3.5 py-2.5 text-[0.98rem] font-black outline-none focus:border-brand-yellow select-text"
+          />
+        </div>
+
+        {/* Polia pre hračky */}
+        {isToyDraft && (
+          <>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="flex flex-col gap-[5px] min-w-0">
+                <label
+                  htmlFor="input-draft-toy-manufacturer"
+                  className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                >
+                  Výrobca hračky
+                </label>
+                <input
+                  id="input-draft-toy-manufacturer"
+                  type="text"
+                  value={draft.toyManufacturer || ''}
+                  onChange={(e) =>
+                    onUpdateDraft({ toyManufacturer: e.target.value })
+                  }
+                  placeholder="napr. Bruder, SIKU, LEGO"
+                  className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+                />
+              </div>
+              <div className="flex flex-col gap-[5px] min-w-0">
+                <label
+                  htmlFor="input-draft-toy-dimensions"
+                  className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                >
+                  Rozmery hračky
+                </label>
+                <input
+                  id="input-draft-toy-dimensions"
+                  type="text"
+                  value={draft.toyDimensions || ''}
+                  onChange={(e) =>
+                    onUpdateDraft({ toyDimensions: e.target.value })
+                  }
+                  placeholder="napr. 1:16 • 41 × 17 × 25 cm"
+                  className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-[5px] min-w-0">
+              <label
+                htmlFor="input-draft-original-name"
+                className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+              >
+                Názov originálu (pri presnej replike)
+              </label>
+              <input
+                id="input-draft-original-name"
+                type="text"
+                value={draft.originalMachineName || ''}
+                onChange={(e) =>
+                  onUpdateDraft({
+                    originalMachineName: e.target.value,
+                    isExactReplica: Boolean(e.target.value.trim()),
+                  })
+                }
+                placeholder="napr. JCB 3CX Eco (nechaj prázdne pri bežnej hračke)"
+                className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+              />
+            </div>
+          </>
+        )}
+
+        {/* Farba */}
+        <div className="flex flex-col gap-[5px] min-w-0">
+          <label
+            htmlFor="input-draft-color-name"
+            className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+          >
+            {isToyDraft ? 'Farba hračky' : 'Farba stroja'}
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              id="input-draft-color-hex"
+              type="color"
+              value={draft.colorHex || '#FFB800'}
+              onChange={(e) => onUpdateDraft({ colorHex: e.target.value })}
+              aria-label="Vzorka farby"
+              className="w-11 h-11 rounded-[12px] border-2 border-elevated bg-app p-1 cursor-pointer shrink-0"
+            />
+            <input
+              id="input-draft-color-name"
+              type="text"
+              value={draft.colorName || ''}
+              onChange={(e) => onUpdateDraft({ colorName: e.target.value })}
+              placeholder={
+                isAnalyzingNow
+                  ? 'Zisťujem farbu...'
+                  : 'napr. Stavebná žltá s čiernou'
+              }
+              className="flex-1 min-w-0 border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2.5 text-[0.88rem] font-bold outline-none focus:border-brand-yellow select-text"
+            />
+          </div>
+          <div className="flex items-center gap-2 pt-1 flex-wrap">
+            {COLOR_PRESETS.map((cp) => (
+              <button
+                key={cp.hex}
+                type="button"
+                title={cp.name}
+                onClick={() =>
+                  onUpdateDraft({ colorHex: cp.hex, colorName: cp.name })
+                }
+                style={{ backgroundColor: cp.hex }}
+                className="w-7 h-7 rounded-full border-2 border-white/30 cursor-pointer transition-transform active:scale-90"
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Pozícia GPS (iba pre reálne stroje) */}
+        {!isToyDraft && (
+          <div className="flex flex-col gap-[5px] min-w-0">
+            <label
+              htmlFor="input-draft-location"
+              className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+            >
+              Pozícia nálezu
+            </label>
+            <div className="flex items-center gap-2 bg-app border-2 border-elevated rounded-[14px] px-2.5 py-1.5">
+              <SvgIcon name="ui-map-pin" className="w-5 h-5" />
+              <input
+                id="input-draft-location"
+                type="text"
+                value={draft.location || ''}
+                onChange={(e) =>
+                  onUpdateDraft({
+                    location: e.target.value,
+                    gpsSource: 'Upravené',
+                  })
+                }
+                className="flex-1 min-w-0 border-0 bg-transparent text-ink text-[0.86rem] font-bold outline-none select-text"
+              />
+              <span className="text-[0.7rem] font-extrabold text-muted shrink-0">
+                {draft.gpsSource || 'GPS'}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onPreviewMap({
+                    exactName: draft.exactName,
+                    photo: draft.photoDataUrl,
+                    location: draft.location,
+                    lat: draft.lat,
+                    lng: draft.lng,
+                    gpsSource: draft.gpsSource,
+                    colorHex: draft.colorHex,
+                  })
+                }
+                className="border-0 rounded-[10px] bg-brand-yellow text-on-yellow px-2.5 py-1 text-[0.75rem] font-black cursor-pointer whitespace-nowrap"
+              >
+                Mapa
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Popisy */}
+        <div className="flex flex-col gap-[5px] min-w-0">
+          <label
+            htmlFor="input-draft-short-desc"
+            className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+          >
+            Stručný popis
+          </label>
+          <textarea
+            id="input-draft-short-desc"
+            rows={2}
+            value={draft.shortDescription || ''}
+            onChange={(e) =>
+              onUpdateDraft({ shortDescription: e.target.value })
+            }
+            placeholder={
+              isAnalyzingNow
+                ? 'Generujem stručný popis...'
+                : isToyDraft
+                ? 'Krátky opis hračky...'
+                : 'Krátky popis hlavného určenia stroja...'
+            }
+            className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow resize-y select-text"
+          />
+        </div>
+
+        {(!isToyDraft || showReplicaFields) && (
+          <div className="flex flex-col gap-[5px] min-w-0">
+            <label
+              htmlFor="input-draft-detailed-desc"
+              className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+            >
+              {isToyDraft
+                ? 'O skutočnom stroji (pri replike)'
+                : 'Detailnejšia charakteristika'}
+            </label>
+            <textarea
+              id="input-draft-detailed-desc"
+              rows={3}
+              value={draft.detailedDescription || ''}
+              onChange={(e) =>
+                onUpdateDraft({ detailedDescription: e.target.value })
+              }
+              placeholder={
+                isAnalyzingNow
+                  ? 'Generujem detailnú charakteristiku...'
+                  : isToyDraft
+                  ? 'Krátka zaujímavosť o skutočnej predlohe...'
+                  : 'Podrobnejší opis častí stroja a práce na stavbe...'
+              }
+              className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow resize-y select-text"
+            />
+          </div>
+        )}
+
+        {/* Technické údaje reálnych strojov */}
+        {!isToyDraft && (
+          <>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="flex flex-col gap-[5px] min-w-0">
+                <label
+                  htmlFor="input-draft-chassis"
+                  className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                >
+                  Podvozok
+                </label>
+                <input
+                  id="input-draft-chassis"
+                  type="text"
+                  value={draft.chassis || ''}
+                  onChange={(e) => onUpdateDraft({ chassis: e.target.value })}
+                  placeholder="napr. Kolesový 4x4 / Pásy"
+                  className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+                />
+              </div>
+              <div className="flex flex-col gap-[5px] min-w-0">
+                <label
+                  htmlFor="input-draft-weight"
+                  className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                >
+                  Hmotnosť
+                </label>
+                <input
+                  id="input-draft-weight"
+                  type="text"
+                  value={draft.weight || ''}
+                  onChange={(e) => onUpdateDraft({ weight: e.target.value })}
+                  placeholder="napr. 8 500 kg"
+                  className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-[5px] min-w-0">
+              <label
+                htmlFor="input-draft-capacity"
+                className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+              >
+                Výkon / Nosnosť / Dosah
+              </label>
+              <input
+                id="input-draft-capacity"
+                type="text"
+                value={draft.capacityOrReach || ''}
+                onChange={(e) =>
+                  onUpdateDraft({ capacityOrReach: e.target.value })
+                }
+                placeholder="napr. Dosah 6 m / Objem 8 m³"
+                className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+              />
+            </div>
+          </>
+        )}
+
+        {/* Akčné tlačidlo dole */}
+        {isAnalyzingNow ? (
+          <button
+            id="btn-save-machine"
+            type="button"
+            disabled
+            className="w-full min-h-[62px] border-0 rounded-[22px] text-[1.08rem] font-black btn-3d-orange opacity-65 cursor-not-allowed mt-1"
+          >
+            AI rozpoznáva stroj...
+          </button>
+        ) : !canSaveDraft ? (
+          <button
+            id="btn-cancel-draft"
+            type="button"
+            onClick={onCancel}
+            className="w-full min-h-[54px] border-0 rounded-[20px] bg-elevated text-ink text-[1rem] font-black cursor-pointer mt-1"
+          >
+            Zrušiť
+          </button>
+        ) : (
+          <button
+            id="btn-save-machine"
+            type="button"
+            onClick={onSave}
+            className="w-full min-h-[64px] border-0 rounded-[22px] px-5 text-[1.12rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-orange mt-1"
+          >
+            <SvgIcon name="ui-confirm-yes" className="w-8 h-8" />
+            <span>
+              {draft.isEditingExisting ? 'Uložiť zmeny' : 'Uložiť do garáže'}
+            </span>
+          </button>
+        )}
+      </section>
+    </main>
+  );
+}

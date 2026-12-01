@@ -1,0 +1,486 @@
+import React, { useState } from 'react';
+import { isMobileDevice } from '../auth.js';
+import {
+  getGeminiApiKey,
+  setGeminiApiKey,
+  validateGeminiApiKey,
+  discoverVisionModels,
+  getPreferredGeminiModel,
+  setPreferredGeminiModel,
+  getCachedVisionModels,
+  getDailyQuotaSnapshot,
+} from '../gemini.js';
+import {
+  MAX_NICKNAME_LENGTH,
+  getTopCategoryRankTitle,
+} from '../utils/garageHelpers.js';
+import SvgIcon from './SvgIcon.jsx';
+
+export default function SettingsModal({
+  theme,
+  user,
+  userNickname,
+  pendingNickname,
+  machines,
+  dailyQuota,
+  syncInfo,
+  authBusy,
+  authError,
+  onClose,
+  onSetTheme,
+  onGoogleLogin,
+  onGoogleLogout,
+  onSaveNickname,
+  onChangePendingNickname,
+  onClearGarage,
+  onToast,
+}) {
+  const [apiKeyDraft, setApiKeyDraft] = useState(() => getGeminiApiKey());
+  const [showKey, setShowKey] = useState(false);
+  const [preferredModel, setPreferredModel] = useState(() =>
+    getPreferredGeminiModel()
+  );
+  const [cachedModels, setCachedModels] = useState(() =>
+    getCachedVisionModels()
+  );
+  const [keyTestStatus, setKeyTestStatus] = useState(null);
+  const [nicknameDraft, setNicknameDraft] = useState(() =>
+    user ? userNickname || '' : pendingNickname || userNickname || ''
+  );
+
+  const hasCustomKey = Boolean(getGeminiApiKey());
+  const settingsQuota = user
+    ? dailyQuota?.uid === user.uid
+      ? dailyQuota
+      : getDailyQuotaSnapshot(user)
+    : null;
+  const userInitial = (
+    (user?.displayName || user?.email || 'U')[0] || 'U'
+  ).toUpperCase();
+  const activeRankTitle = getTopCategoryRankTitle(machines);
+
+  const defaultModelOptions =
+    cachedModels.length > 0
+      ? cachedModels
+      : [
+          { id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash (Hlavný)' },
+          {
+            id: 'gemini-3.5-flash-lite',
+            displayName: 'Gemini 3.5 Flash Lite (Záložný)',
+          },
+        ];
+
+  const handleTestKey = async () => {
+    const check = validateGeminiApiKey(apiKeyDraft);
+    if (!check.valid) {
+      setKeyTestStatus({ type: 'error', message: check.message });
+      return;
+    }
+    setKeyTestStatus({
+      type: 'loading',
+      message: 'Overujem kľúč a načítavam dostupné modely...',
+    });
+    try {
+      const discovered = await discoverVisionModels(check.key);
+      setGeminiApiKey(check.key);
+      setCachedModels(discovered.models || []);
+      setKeyTestStatus({
+        type: 'ok',
+        message: `Kľúč je platný ✓ Načítaných ${
+          discovered.models?.length || 0
+        } Gemini modelov.`,
+      });
+    } catch (err) {
+      setKeyTestStatus({
+        type: 'error',
+        message: err?.message || 'Test kľúča zlyhal.',
+      });
+    }
+  };
+
+  const handleSaveAll = async () => {
+    const rawKey = apiKeyDraft.trim();
+    if (rawKey) {
+      const check = validateGeminiApiKey(rawKey);
+      if (!check.valid) {
+        setKeyTestStatus({ type: 'error', message: check.message });
+        return;
+      }
+      setGeminiApiKey(check.key);
+    } else {
+      setGeminiApiKey('');
+    }
+    setPreferredGeminiModel(preferredModel);
+    await onSaveNickname(nicknameDraft);
+    if (!user) {
+      onChangePendingNickname(nicknameDraft);
+    }
+    onToast('Nastavenia uložené ✓');
+    onClose(true);
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Rodičovské nastavenia"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose(false);
+      }}
+      className="absolute inset-0 z-[60] bg-[#0a0c10]/92 backdrop-blur-md flex flex-col justify-end px-[18px] pt-[calc(16px+env(safe-area-inset-top,0px))] pb-[calc(20px+env(safe-area-inset-bottom,0px))]"
+    >
+      <div className="max-h-[88dvh] overflow-y-auto no-scrollbar bg-surface rounded-[28px] px-[18px] py-5 flex flex-col gap-4 shadow-2xl">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="m-0 text-[1.22rem] font-black text-heading flex items-center gap-2">
+            <SvgIcon name="ui-settings" className="w-6 h-6" />
+            <span>Rodičovské nastavenia</span>
+          </h2>
+          <button
+            id="btn-close-settings"
+            type="button"
+            onClick={onClose}
+            className="border-0 rounded-[16px] bg-elevated text-ink px-3.5 py-2 text-[0.86rem] font-extrabold cursor-pointer"
+          >
+            Hotovo
+          </button>
+        </div>
+
+        {/* Google účet a cloud */}
+        <div
+          id="google-account-card"
+          className="bg-app border-2 border-elevated rounded-[18px] p-3.5 flex flex-col gap-2.5"
+        >
+          {user ? (
+            <>
+              <div className="text-[0.78rem] font-extrabold text-muted uppercase tracking-[0.04em]">
+                Google účet a cloudová garáž
+              </div>
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="w-[42px] h-[42px] rounded-full object-cover shrink-0"
+                    />
+                  ) : (
+                    <span className="w-[42px] h-[42px] rounded-full bg-elevated text-brand-yellow flex items-center justify-center text-[1.05rem] font-black shrink-0">
+                      {userInitial}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[0.92rem] font-black text-heading truncate">
+                      {userNickname || user.displayName || 'Prihlásený používateľ'}
+                    </div>
+                    {activeRankTitle && (
+                      <div className="text-[0.74rem] font-extrabold text-brand-yellow">
+                        ⭐ {activeRankTitle}
+                      </div>
+                    )}
+                    <div className="text-[0.75rem] font-bold text-muted truncate">
+                      {user.email || ''}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  id="btn-google-logout"
+                  type="button"
+                  onClick={onGoogleLogout}
+                  className="border-0 rounded-[14px] bg-elevated text-ink px-3 py-2 text-[0.82rem] font-extrabold cursor-pointer shrink-0"
+                >
+                  Odhlásiť sa
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-[0.76rem] font-extrabold text-muted">
+                  <label htmlFor="input-settings-nickname">
+                    Meno v hlavičke garáže
+                  </label>
+                  <span>
+                    {nicknameDraft.length} / {MAX_NICKNAME_LENGTH}
+                  </span>
+                </div>
+                <div className="flex gap-2 items-center">
+                  <input
+                    id="input-settings-nickname"
+                    type="text"
+                    maxLength={MAX_NICKNAME_LENGTH}
+                    value={nicknameDraft}
+                    onChange={(e) =>
+                      setNicknameDraft(
+                        e.target.value.slice(0, MAX_NICKNAME_LENGTH)
+                      )
+                    }
+                    placeholder="napr. Jakubko"
+                    autoComplete="nickname"
+                    className="flex-1 min-w-0 border-2 border-elevated rounded-[14px] bg-surface text-ink px-3.5 py-2.5 text-[0.9rem] font-bold outline-none focus:border-brand-yellow select-text"
+                  />
+                  <button
+                    id="btn-save-nickname"
+                    type="button"
+                    onClick={() => onSaveNickname(nicknameDraft)}
+                    className="border-0 rounded-[12px] px-3.5 py-2.5 text-[0.82rem] font-black cursor-pointer whitespace-nowrap btn-3d-yellow"
+                  >
+                    Uložiť
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[0.78rem] font-extrabold text-muted">
+                <span>Dnešné AI rozpoznania:</span>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full font-black ${
+                    !hasCustomKey &&
+                    !settingsQuota?.unlimited &&
+                    settingsQuota?.remaining === 0
+                      ? 'bg-red-500/20 text-red-400'
+                      : 'bg-elevated text-ink'
+                  }`}
+                >
+                  {hasCustomKey
+                    ? 'Vlastný kľúč (∞)'
+                    : settingsQuota?.unlimited
+                    ? 'Neobmedzene (∞)'
+                    : `${settingsQuota?.remaining ?? 10} / ${
+                        settingsQuota?.limit ?? 10
+                      }`}
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-[0.78rem] font-extrabold text-muted uppercase tracking-[0.04em]">
+                Google účet a ukladanie dát (10 AI rozpoznaní / deň)
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-[0.76rem] font-extrabold text-muted">
+                  <label htmlFor="input-login-nickname">
+                    Zvoľ si svoje meno (max. {MAX_NICKNAME_LENGTH} znakov)
+                  </label>
+                  <span>
+                    {nicknameDraft.length} / {MAX_NICKNAME_LENGTH}
+                  </span>
+                </div>
+                <input
+                  id="input-login-nickname"
+                  type="text"
+                  maxLength={MAX_NICKNAME_LENGTH}
+                  value={nicknameDraft}
+                  onChange={(e) => {
+                    const val = e.target.value.slice(0, MAX_NICKNAME_LENGTH);
+                    setNicknameDraft(val);
+                    onChangePendingNickname(val);
+                  }}
+                  placeholder="napr. Jakubko, Kubko, Riško..."
+                  autoComplete="nickname"
+                  className="w-full border-2 border-elevated rounded-[14px] bg-surface text-ink px-3.5 py-2.5 text-[0.9rem] font-bold outline-none focus:border-brand-yellow select-text"
+                />
+              </div>
+
+              <button
+                id="btn-google-login"
+                type="button"
+                disabled={authBusy}
+                onClick={() => onGoogleLogin(false)}
+                className="w-full min-h-[48px] border-2 border-slate-400/25 rounded-[14px] bg-white text-gray-800 shadow-[0_4px_0_#cbd5e1] text-[0.92rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer px-3.5 active:translate-y-0.5 disabled:opacity-60"
+              >
+                <SvgIcon name="google" className="w-5 h-5" />
+                <span>
+                  {authBusy
+                    ? 'Prihlasujem cez Google...'
+                    : 'Prihlásiť sa cez Google účet'}
+                </span>
+              </button>
+
+              {(isMobileDevice() || authError) && (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => onGoogleLogin(true)}
+                  className="w-full border-0 rounded-[14px] bg-elevated text-ink px-3.5 py-2.5 text-[0.82rem] font-extrabold cursor-pointer disabled:opacity-60"
+                >
+                  Prihlásiť bez vyskakovacieho okna (presmerovaním)
+                </button>
+              )}
+            </>
+          )}
+
+          <div
+            id="account-sync-status"
+            className={`text-[0.76rem] font-extrabold leading-[1.35] break-words [overflow-wrap:anywhere] ${
+              syncInfo?.state === 'synced'
+                ? 'text-green-500'
+                : syncInfo?.state === 'error'
+                ? 'text-red-400'
+                : 'text-muted'
+            }`}
+          >
+            {syncInfo?.message ||
+              'Po prihlásení získavaš ukladanie v cloude a 10 AI rozpoznaní strojov denne zdarma bez zadávania API kľúča.'}
+          </div>
+
+          {authError && (
+            <div
+              id="auth-error-feedback"
+              className="mt-1 px-3 py-2 rounded-[12px] text-[0.79rem] font-extrabold bg-red-500/12 text-red-400 border border-red-400/45 break-words [overflow-wrap:anywhere]"
+            >
+              {authError}
+            </div>
+          )}
+        </div>
+
+        {/* Vlastný Gemini API kľúč */}
+        <div>
+          <label
+            htmlFor="input-gemini-key"
+            className="block text-[0.82rem] font-extrabold mb-1.5 text-muted"
+          >
+            Vlastný Gemini API kľúč (voliteľný – formát AIza... alebo AQ....)
+          </label>
+          <div className="relative flex items-center">
+            <input
+              id="input-gemini-key"
+              type={showKey ? 'text' : 'password'}
+              value={apiKeyDraft}
+              onChange={(e) => setApiKeyDraft(e.target.value)}
+              placeholder="AIza... alebo AQ...."
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink py-2.5 pl-3.5 pr-11 text-[0.9rem] font-bold outline-none focus:border-brand-yellow select-text"
+            />
+            <button
+              type="button"
+              onClick={() => setShowKey((v) => !v)}
+              aria-label={showKey ? 'Skryť API kľúč' : 'Zobraziť API kľúč'}
+              className="absolute right-1.5 w-8 h-8 rounded-[10px] border-0 bg-transparent text-muted flex items-center justify-center cursor-pointer"
+            >
+              <SvgIcon name={showKey ? 'eyeOff' : 'eye'} className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 flex-wrap mt-2">
+            <button
+              id="btn-test-gemini-key"
+              type="button"
+              onClick={handleTestKey}
+              className="border-0 rounded-[14px] bg-elevated text-ink px-3.5 py-2 text-[0.82rem] font-extrabold cursor-pointer"
+            >
+              Otestovať kľúč a načítať modely
+            </button>
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[0.75rem] font-extrabold text-brand-yellow underline"
+            >
+              Získať kľúč v AI Studiu ↗
+            </a>
+          </div>
+          {keyTestStatus && (
+            <div
+              id="key-test-feedback"
+              className={`mt-2 px-3 py-2 rounded-[12px] text-[0.79rem] font-extrabold leading-[1.35] break-words [overflow-wrap:anywhere] ${
+                keyTestStatus.type === 'ok'
+                  ? 'bg-green-500/15 text-green-400 border border-green-500/45'
+                  : keyTestStatus.type === 'error'
+                  ? 'bg-red-500/12 text-red-400 border border-red-400/45'
+                  : 'bg-elevated text-ink'
+              }`}
+            >
+              {keyTestStatus.message}
+            </div>
+          )}
+          <p className="m-0 mt-2 text-[0.74rem] text-muted font-bold">
+            Podporované sú kľúče z Google AI Studio vo formáte AIza... aj
+            AQ.... (min. 20 znakov). Kľúč je uložený iba v tvojom prehliadači.
+          </p>
+        </div>
+
+        {/* Model */}
+        <div>
+          <label
+            htmlFor="select-gemini-model"
+            className="block text-[0.82rem] font-extrabold mb-1.5 text-muted"
+          >
+            Model pre rozpoznávanie fotiek
+          </label>
+          <select
+            id="select-gemini-model"
+            value={preferredModel}
+            onChange={(e) => setPreferredModel(e.target.value)}
+            className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3.5 py-2.5 text-[0.9rem] font-bold outline-none focus:border-brand-yellow"
+          >
+            <option value="">Automaticky (najlepší dostupný model)</option>
+            {defaultModelOptions.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id}
+                {m.displayName && m.displayName !== m.id
+                  ? ` — ${m.displayName}`
+                  : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Téma */}
+        <div>
+          <div className="text-[0.82rem] font-extrabold mb-2 text-muted flex items-center gap-1.5">
+            <SvgIcon name="ui-theme-toggle" className="w-[18px] h-[18px]" />
+            <span>Dizajnový variant</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              id="btn-set-dark"
+              type="button"
+              onClick={() => onSetTheme('dark')}
+              className={`rounded-[16px] p-3 text-[0.86rem] font-extrabold cursor-pointer border-2 transition ${
+                theme === 'dark'
+                  ? 'border-brand-yellow bg-brand-yellow/15 text-ink'
+                  : 'border-transparent bg-app text-ink'
+              }`}
+            >
+              Tmavá industriálna (#14171C)
+            </button>
+            <button
+              id="btn-set-light"
+              type="button"
+              onClick={() => onSetTheme('light')}
+              className={`rounded-[16px] p-3 text-[0.86rem] font-extrabold cursor-pointer border-2 transition ${
+                theme === 'light'
+                  ? 'border-brand-yellow bg-brand-yellow/15 text-ink'
+                  : 'border-transparent bg-app text-ink'
+              }`}
+            >
+              Hravá svetlá (Ahojček!)
+            </button>
+          </div>
+        </div>
+
+        {/* Akcie */}
+        <div className="flex flex-col gap-2.5">
+          <button
+            id="btn-save-settings"
+            type="button"
+            onClick={handleSaveAll}
+            className="w-full min-h-[54px] border-0 rounded-[20px] text-[1.03rem] font-black inline-flex items-center justify-center gap-2 cursor-pointer btn-3d-yellow"
+          >
+            <SvgIcon name="ui-confirm-yes" className="w-6 h-6" />
+            <span>Uložiť nastavenia</span>
+          </button>
+
+          <button
+            id="btn-clear-garage"
+            type="button"
+            onClick={onClearGarage}
+            className="w-full border-0 rounded-[16px] bg-elevated text-red-400 px-3.5 py-2.5 text-[0.86rem] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <SvgIcon name="ui-trash" className="w-[18px] h-[18px]" />
+            <span>Vymazať všetky stroje</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
