@@ -20,6 +20,9 @@
   <body>
     <div id="app" class="app-shell" aria-live="polite"></div>
 
+    <!-- Native mobile rear camera capture only (no disk/gallery picker) -->
+    <input id="camera-capture-input" type="file" accept="image/*" capture="environment" hidden />
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

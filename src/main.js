@@ -28,6 +28,7 @@ import {
   signInWithGoogle,
   signOutFromGoogle,
   observeAuthState,
+  isMobileDevice,
 } from './auth.js';
 import {
   resolvePhotoLocation,
@@ -112,6 +113,7 @@ const state = {
 };
 
 const appEl = document.getElementById('app');
+const cameraCaptureInput = document.getElementById('camera-capture-input');
 let activeCameraStream = null;
 
 function triggerHaptic(ms = 18) {
@@ -643,6 +645,16 @@ function renderParkingScreen() {
                 <span>Áno, preparkovať</span>
               </button>
               <button
+                class="parking-action-btn is-gallery-save"
+                data-parking-save-gallery="${escapeHtml(item.id)}"
+                type="button"
+                title="Uložiť fotku do galérie mobilu"
+                aria-label="Uložiť fotku do galérie"
+              >
+                ${ICONS.saveGallery}
+                <span>Galéria</span>
+              </button>
+              <button
                 class="parking-action-btn is-danger"
                 data-parking-delete="${escapeHtml(item.id)}"
                 type="button"
@@ -666,13 +678,23 @@ function renderParkingScreen() {
           actionsHtml = `
             <div class="parking-card-actions">
               <button
-                class="parking-action-btn is-danger is-full"
+                class="parking-action-btn is-gallery-save"
+                data-parking-save-gallery="${escapeHtml(item.id)}"
+                type="button"
+                title="Uložiť fotku do galérie mobilu"
+                aria-label="Uložiť fotku do galérie"
+              >
+                ${ICONS.saveGallery}
+                <span>Uložiť do galérie</span>
+              </button>
+              <button
+                class="parking-action-btn is-danger"
                 data-parking-delete="${escapeHtml(item.id)}"
                 type="button"
                 ${busy ? 'disabled' : ''}
               >
                 <span class="btn-inline-icon-sm">${ICONS['ui-trash']}</span>
-                <span>Vymazať z parkoviska</span>
+                <span>Vymazať</span>
               </button>
             </div>
           `;
@@ -704,6 +726,16 @@ function renderParkingScreen() {
                 ${!state.isOnline || busy ? 'disabled' : ''}
               >
                 <span>${state.isOnline ? 'Rozpoznať' : 'Čaká na internet'}</span>
+              </button>
+              <button
+                class="parking-action-btn is-gallery-save"
+                data-parking-save-gallery="${escapeHtml(item.id)}"
+                type="button"
+                title="Uložiť fotku do galérie mobilu"
+                aria-label="Uložiť fotku do galérie"
+              >
+                ${ICONS.saveGallery}
+                <span>Galéria</span>
               </button>
               <button
                 class="parking-action-btn is-danger"
@@ -1210,6 +1242,10 @@ function renderMachineDetailScreen() {
         }
 
         <div class="card-manage-row">
+          <button class="mini-action-btn" data-detail-save-gallery="${escapeHtml(m.id)}" type="button" title="Uložiť fotku do galérie mobilu">
+            ${ICONS.saveGallery}
+            <span>Uložiť do galérie</span>
+          </button>
           <button class="mini-action-btn" data-edit-machine="${escapeHtml(m.id)}" type="button">
             <span>✎ Upraviť údaje</span>
           </button>
@@ -2522,6 +2558,28 @@ function bindEvents() {
     });
   });
 
+  document.querySelectorAll('[data-parking-save-gallery]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-parking-save-gallery');
+      const item = state.parkedPhotos.find((p) => p.id === id);
+      if (!item?.photoDataUrl) return;
+      triggerHaptic(16);
+      const label =
+        item.pendingConfirmDraft?.exactName || 'zaparkovany-stroj';
+      await savePhotoToDeviceGallery(item.photoDataUrl, label);
+    });
+  });
+
+  document.querySelectorAll('[data-detail-save-gallery]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-detail-save-gallery');
+      const m = state.machines.find((item) => item.id === id);
+      if (!m?.photo) return;
+      triggerHaptic(16);
+      await savePhotoToDeviceGallery(m.photo, m.exactName || m.name || 'stroj');
+    });
+  });
+
   // 2. Obrazovka podkategórií -> klik na podkategóriu otvorí zoznam strojov
   document.querySelectorAll('[data-open-subcategory]').forEach((tile) => {
     tile.addEventListener('click', () => {
@@ -3597,6 +3655,15 @@ async function startCameraStream(facingMode = 'environment') {
 
 function openCameraExperience() {
   state.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+
+  // Na mobile / tablete spusti priamo natívny fotoaparát (capture="environment") bez výberu galérie
+  if (isMobileDevice() && cameraCaptureInput) {
+    cameraCaptureInput.value = '';
+    cameraCaptureInput.click();
+    return;
+  }
+
+  // Na počítači použi vstavanú živú webkameru (getUserMedia), aby sa nedali nahrávať fotky z disku
   state.cameraModalOpen = true;
   state.cameraError = '';
   state.cameraInitializing = true;
@@ -3604,6 +3671,63 @@ function openCameraExperience() {
   render();
   startCameraStream(state.cameraFacingMode || 'environment');
 }
+
+async function savePhotoToDeviceGallery(photoUrl, label = 'stroj') {
+  if (!photoUrl) return;
+  const safeBase =
+    String(label || 'stroj')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .toLowerCase()
+      .slice(0, 32) || 'stroj';
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const filename = `garaz-${safeBase}-${stamp}.jpg`;
+
+  try {
+    const res = await fetch(photoUrl);
+    const blob = await res.blob();
+    const mimeType = blob.type || 'image/jpeg';
+    const file = new File([blob], filename, { type: mimeType });
+
+    // Na mobile otvorí natívne zdieľacie menu ("Uložiť obrázok" priamo do Fotogalérie)
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files: [file] })
+    ) {
+      await navigator.share({
+        files: [file],
+        title: `Garáž strojov – ${label}`,
+      });
+      return;
+    }
+
+    // Fallback: stiahnutie súboru priamo do zariadenia
+    const objUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+    showToast('Fotka uložená do zariadenia');
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    console.warn('[gallery-save] Nepodarilo sa uložiť fotku do galérie:', err);
+    showToast('Nepodarilo sa uložiť fotku do galérie');
+  }
+}
+
+cameraCaptureInput?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  await handleCapturedFileOrBlob(file);
+});
 
 function flipLiveCamera() {
   if (state.cameraInitializing || state.cameraCapturing) return;

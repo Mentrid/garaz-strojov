@@ -995,6 +995,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding-top: 2px;
 }
@@ -2140,6 +2141,7 @@ select {
 
 .parking-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -2184,6 +2186,19 @@ select {
 .parking-action-btn.is-confirm-yes:active:not(:disabled) {
   transform: translateY(2px);
   box-shadow: 0 1px 0 #15803d;
+}
+
+.parking-action-btn.is-gallery-save {
+  flex: 0 0 auto;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 4px 0 var(--pill-ledge);
+  padding: 8px 12px;
+}
+
+.parking-action-btn.is-gallery-save:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--pill-ledge);
 }
 
 .parking-action-btn.is-danger {
