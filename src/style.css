@@ -1293,16 +1293,82 @@ select {
   box-shadow: var(--surface-shadow);
 }
 
+.cat-selector-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .cat-selector-row {
   display: flex;
   gap: 7px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
-  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  padding: 2px 4px 6px;
+  min-width: 0;
+  width: 100%;
+  cursor: grab;
+  scroll-behavior: auto;
+}
+
+.cat-selector-row.is-dragging {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .cat-selector-row::-webkit-scrollbar {
   display: none;
+}
+
+.cat-scroll-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-54%);
+  z-index: 3;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  background: var(--bg-surface);
+  color: var(--text-heading);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
+  font-size: 1.15rem;
+  font-weight: 900;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0 0 2px;
+  transition: transform 0.12s ease, background-color 0.15s ease;
+}
+
+.cat-scroll-arrow[hidden] {
+  display: none;
+}
+
+.cat-scroll-arrow.is-left {
+  left: -4px;
+}
+
+.cat-scroll-arrow.is-right {
+  right: -4px;
+}
+
+.cat-scroll-arrow:hover {
+  background: var(--accent-yellow);
+  color: var(--text-on-yellow);
+  border-color: transparent;
+}
+
+.cat-scroll-arrow:active {
+  transform: translateY(-54%) scale(0.92);
 }
 
 .cat-select-chip {
@@ -1346,6 +1412,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
 }
 
 .field-label {

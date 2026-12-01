@@ -115,6 +115,7 @@ const state = {
 const appEl = document.getElementById('app');
 const cameraCaptureInput = document.getElementById('camera-capture-input');
 let activeCameraStream = null;
+const chipRowScrollState = { group: 0, subcategory: 0 };
 
 function triggerHaptic(ms = 18) {
   if ('vibrate' in navigator) {
@@ -403,6 +404,7 @@ function render() {
 
   appEl.innerHTML = renderHeader() + bodyHtml + modalsHtml;
   bindEvents();
+  setupHorizontalChipScrollers();
 
   if (state.cameraModalOpen && activeCameraStream) {
     const videoEl = document.getElementById('live-camera-video');
@@ -418,6 +420,130 @@ function render() {
       mountDetailMap(mapBox, state.mapModalMachine);
     }
   }
+}
+
+function setupHorizontalChipScrollers() {
+  document.querySelectorAll('.cat-selector-wrap').forEach((wrap) => {
+    const row = wrap.querySelector('.cat-selector-row');
+    const leftBtn = wrap.querySelector('.cat-scroll-arrow.is-left');
+    const rightBtn = wrap.querySelector('.cat-scroll-arrow.is-right');
+    if (!row) return;
+
+    const scrollKey = row.getAttribute('data-scroll-key') || '';
+
+    const updateArrows = () => {
+      const maxScroll = Math.max(0, row.scrollWidth - row.clientWidth);
+      if (leftBtn) leftBtn.hidden = row.scrollLeft <= 4;
+      if (rightBtn) rightBtn.hidden = maxScroll - row.scrollLeft <= 4;
+    };
+
+    // Obnov uloženú pozíciu a uisti sa, že vybraný čip zostane pekne v zábere (bez posunu stránky)
+    if (scrollKey && typeof chipRowScrollState[scrollKey] === 'number') {
+      row.scrollLeft = chipRowScrollState[scrollKey];
+    }
+    const selectedChip = row.querySelector('.cat-select-chip.is-selected');
+    if (selectedChip) {
+      const chipLeft = selectedChip.offsetLeft;
+      const chipRight = chipLeft + selectedChip.offsetWidth;
+      const pad = 34;
+      if (chipLeft < row.scrollLeft + pad) {
+        row.scrollLeft = Math.max(0, chipLeft - pad);
+      } else if (chipRight > row.scrollLeft + row.clientWidth - pad) {
+        row.scrollLeft = Math.max(0, chipRight - row.clientWidth + pad);
+      }
+      if (scrollKey) {
+        chipRowScrollState[scrollKey] = row.scrollLeft;
+      }
+    }
+
+    updateArrows();
+    requestAnimationFrame(updateArrows);
+
+    row.addEventListener(
+      'scroll',
+      () => {
+        if (scrollKey) chipRowScrollState[scrollKey] = row.scrollLeft;
+        updateArrows();
+      },
+      { passive: true }
+    );
+
+    // Koliesko myši posúva riadok horizontálne do strán
+    row.addEventListener(
+      'wheel',
+      (e) => {
+        if (row.scrollWidth <= row.clientWidth + 2) return;
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          row.scrollLeft += e.deltaY;
+          if (scrollKey) chipRowScrollState[scrollKey] = row.scrollLeft;
+          updateArrows();
+        }
+      },
+      { passive: false }
+    );
+
+    // Ťahanie myšou (click-and-drag) do strán na PC bez nechceného kliknutia na čip
+    let isDragging = false;
+    let didDrag = false;
+    let dragStartX = 0;
+    let dragStartScroll = 0;
+
+    row.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      isDragging = true;
+      didDrag = false;
+      dragStartX = e.clientX;
+      dragStartScroll = row.scrollLeft;
+      row.classList.add('is-dragging');
+    });
+
+    const stopMouseDrag = () => {
+      if (!isDragging) return;
+      isDragging = false;
+      row.classList.remove('is-dragging');
+    };
+
+    row.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - dragStartX;
+      if (Math.abs(dx) > 6) {
+        didDrag = true;
+      }
+      if (didDrag) {
+        row.scrollLeft = dragStartScroll - dx;
+        if (scrollKey) chipRowScrollState[scrollKey] = row.scrollLeft;
+        updateArrows();
+      }
+    });
+
+    row.addEventListener('pointerup', stopMouseDrag);
+    row.addEventListener('pointercancel', stopMouseDrag);
+    row.addEventListener('pointerleave', stopMouseDrag);
+
+    row.addEventListener(
+      'click',
+      (e) => {
+        if (didDrag) {
+          e.preventDefault();
+          e.stopPropagation();
+          didDrag = false;
+        }
+      },
+      true
+    );
+
+    // Bočné šípky ‹ / ›
+    [leftBtn, rightBtn].forEach((btn) => {
+      btn?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const dir = Number(btn.getAttribute('data-scroll-dir')) || 1;
+        const step = Math.max(150, Math.round(row.clientWidth * 0.65));
+        row.scrollBy({ left: dir * step, behavior: 'smooth' });
+      });
+    });
+  });
 }
 
 /* =========================================================
@@ -1717,7 +1843,11 @@ function renderAnalysisScreen() {
           <label class="field-label">${
             isToyDraft ? 'Typ stroja (hlavná skupina)' : '1. Hlavná skupina stroja'
           }</label>
-          <div class="cat-selector-row" role="radiogroup">${draftGroupChipsHtml}</div>
+          <div class="cat-selector-wrap">
+            <button class="cat-scroll-arrow is-left" type="button" data-scroll-dir="-1" aria-label="Posunúť skupiny doľava" hidden>‹</button>
+            <div class="cat-selector-row" role="radiogroup" data-scroll-key="group">${draftGroupChipsHtml}</div>
+            <button class="cat-scroll-arrow is-right" type="button" data-scroll-dir="1" aria-label="Posunúť skupiny doprava" hidden>›</button>
+          </div>
         </div>
 
         <div class="field-group">
@@ -1726,7 +1856,11 @@ function renderAnalysisScreen() {
               ? `Podkategória hračky (${escapeHtml(selectedGroupObj.label)})`
               : `2. Podkategória (${escapeHtml(selectedGroupObj.label)})`
           }</label>
-          <div class="cat-selector-row" role="radiogroup">${draftSubChipsHtml}</div>
+          <div class="cat-selector-wrap">
+            <button class="cat-scroll-arrow is-left" type="button" data-scroll-dir="-1" aria-label="Posunúť podkategórie doľava" hidden>‹</button>
+            <div class="cat-selector-row" role="radiogroup" data-scroll-key="subcategory">${draftSubChipsHtml}</div>
+            <button class="cat-scroll-arrow is-right" type="button" data-scroll-dir="1" aria-label="Posunúť podkategórie doprava" hidden>›</button>
+          </div>
         </div>
 
         <div class="field-group">
@@ -2807,6 +2941,7 @@ function bindEvents() {
       if (!gObj) return;
       state.draft.group = gObj.id;
       state.draft.category = gObj.subcategories[0].name;
+      chipRowScrollState.subcategory = 0;
       render();
     });
   });
