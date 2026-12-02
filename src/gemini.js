@@ -76,7 +76,7 @@ DVOJÚROVŇOVÁ STROMOVÁ TAXONÓMIA STROJOV (4 skupiny → 20 podkategórií):
 PRÍSNE PRAVIDLÁ PRE HRANIČNÉ PRÍPADY A AUTENTICITU:
 0. KONTROLA AUTENTICITY FOTKY (ZÁKAZ OBRAZOVIEK A 2D OBRÁZKOV — NAJVYŠŠIA PRIORITA!):
    - Skontroluj, či nejde o FOTKU OBRAZOVKY (TV, monitor, notebook, tablet, mobil — mriežka pixelov, moiré efekt, odlesk displeja, rám obrazovky, YouTube/video lišta, titulky, UI) ALEBO o ODFOTENÝ 2D OBRÁZOK (tlačená fotografia, plagát, stránka knihy, ilustrácia/kresba, krabica/obal od hračky).
-   - Ak ide o obrazovku alebo 2D obrázok → VŽDY vráť "status": "screen_or_picture", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.3) a hravú 1–2 vetnú hlášku v "retryHint".
+   - Ak ide o obrazovku alebo 2D obrázok → VŽDY vráť "status": "screen_or_picture", "confidence": "low", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [] a hravú 1–2 vetnú hlášku v "retryHint".
    - DÔLEŽITÉ: Fyzická 3D hračka alebo model (na koberci, stole, podlahe či v piesku) JE POVOLENÝ ("status": "ok", "isToyOrModel": true).
 1. TRAKTOR BAGER (RÝPADLO-NAKLADAČ):
    - Každý stroj s prednou nakladacou lopatou AJ zadným podkopovým ramenom (napr. JCB 3CX, JCB 4CX, CAT 428, CAT 432, Case 580, Komatsu WB93, Volvo BL71) VŽDY zaraď do "group": "stavba", "category": "Bagre" — NIKDY do "Traktory" ani do "Nakladače"!
@@ -95,11 +95,14 @@ PRÍSNE PRAVIDLÁ PRE HRANIČNÉ PRÍPADY A AUTENTICITU:
      * Nastav "toyManufacturer" (ak je rozpoznateľný; inak "") a "toyDimensions" (iba ak presný model spoľahlivo poznáš; inak "").
      * Ak ide o presnú licencovanú repliku skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion), nastav "isExactReplica": true, "originalMachineName": značka a model skutočného stroja, "name" a "exactName": značka a model, "detailedDescription": 1–2 zaujímavé vety o predlohe; pri bežnej hračke "isExactReplica": false, "originalMachineName": "", "detailedDescription": "".
      * VŽDY nechaj "chassis": "", "weight": "", "capacityOrReach": "" a "stats": [].
-4. SKUTOČNÝ PRACOVNÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" (0.0 až 1.0), presné "group" + "category", prázdne hračkárske polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "") a pole "stats" s presne 3 porovnávacími atribútmi.
+4. SKUTOČNÝ PRACOVNÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, presné "group" + "category", prázdne hračkárske polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": ""), pole "stats" s presne 3 porovnávacími atribútmi a úprimnú úroveň istoty "confidence" ("high", "medium", "low"):
+   - "high": skutočný výrobca aj presný model sú zreteľne čitateľné alebo jednoznačne rozpoznateľné.
+   - "medium": skutočný výrobca a typ stroja sú spoľahlivo rozpoznané, presný model je mierne neistý.
+   - "low": VŽDY nastav "confidence": "low", ak nevieš spoľahlivo určiť skutočného výrobcu (napr. stroj je prelakovaný vo farbách požičovne Loxam/Boels/Ramirent bez jasného OEM štítku) ALEBO ak si nie si istý presným modelom!
 5. NEJASNÁ FOTKA ALEBO ŽIADNY STROJ (NIKDY NEHÁDAJ NEZMYSLY!):
-   - Ak je fotka príliš rozmazaná, tmavá alebo je stroj príliš ďaleko na spoľahlivé určenie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.45) a hravú 1–2 vetnú hlášku v "retryHint".
-   - Ak na fotke NIE JE pracovný stroj ani jeho hračka (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.3) a hravú 1–2 vetnú hlášku v "retryHint".
-   - OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "group": null, "category": null, "stats": [], prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ opisovania osoby či tváre!
+   - Ak je fotka príliš rozmazaná, tmavá alebo je stroj príliš ďaleko na spoľahlivé určenie → nastav "status": "blurry", "confidence": "low", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [] a hravú 1–2 vetnú hlášku v "retryHint".
+   - Ak na fotke NIE JE pracovný stroj ani jeho hračka (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "confidence": "low", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [] a hravú 1–2 vetnú hlášku v "retryHint".
+   - OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "confidence": "low", "isMachine": false, "group": null, "category": null, "stats": [], prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ opisovania osoby či tváre!
 
 POROVNÁVACIE ATRIBÚTY ("stats") — IBA PRE SKUTOČNÉ STROJE ("isToyOrModel": false a "status": "ok"):
 - Vráť pole "stats" s PRESNE 3 objektmi v tomto poradí:
@@ -141,8 +144,8 @@ Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami PRESNE v uvedenom por
 - "name": PRÍSNE PRAVIDLO — výhradne značka a model stroja ("brand" + "model", napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Zetor 7745", "Tatra 815"), alebo iba skutočná značka ak model nie je známy (napr. "Wacker Neuson", "Takeuchi"). ZAKÁZANÉ uvádzať typ stroja (žiadne "Traktor bager", "Pásové rýpadlo", "minibager", "Nákladné auto"), iba ak nie je rozpoznateľná ani značka. Nikdy nepoužívaj slovo „traktorbagor“.
 - "exactName": rovnaká hodnota ako "name" (čistá značka a model stroja).
 - "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine", "screen_or_picture".
-- "confidence": číslo od 0.0 do 1.0 vyjadrujúce mieru istoty rozpoznania.
-- "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine", "screen_or_picture" alebo nízkej istote; pri jasnom stroji "").
+- "confidence": presne jedna z hodnôt "high", "medium", "low" (nastav "low", ak si nie si istý skutočným výrobcom — napr. prelakovaný stroj z požičovne — alebo presným modelom).
+- "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine", "screen_or_picture"; pri jasnom stroji "").
 - "isMachine": boolean (true iba keď "status" === "ok"; inak false).
 - "group": pri "status" === "ok" presne jedna z hodnôt "stavba", "nakladiaky", "pole-les", "mesto-zima"; inak null.
 - "category": pri "status" === "ok" presne jedna z 20 podkategórií uvedených vyššie; inak null.
@@ -225,7 +228,12 @@ const VISION_RESPONSE_SCHEMA = {
       type: 'STRING',
       enum: ['ok', 'blurry', 'not_a_machine', 'screen_or_picture'],
     },
-    confidence: { type: 'NUMBER' },
+    confidence: {
+      type: 'STRING',
+      enum: ['high', 'medium', 'low'],
+      description:
+        'Úroveň istoty identifikácie: "high", "medium" alebo "low". Nastav "low", ak si nie si istý skutočným výrobcom (napr. prelakovaný stroj z požičovne) alebo presným modelom.',
+    },
     retryHint: { type: 'STRING' },
     isMachine: { type: 'BOOLEAN' },
     group: {
@@ -610,16 +618,42 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
   }
 
   let confidence;
-  const parsedConf = Number(parsed?.confidence);
-  if (Number.isFinite(parsedConf) && parsed?.confidence !== null && parsed?.confidence !== '') {
-    confidence = Math.max(0, Math.min(1, parsedConf));
+  let confidenceLevel;
+  const rawConfStr =
+    typeof parsed?.confidence === 'string'
+      ? parsed.confidence.trim().toLowerCase()
+      : '';
+  if (rawConfStr === 'high') {
+    confidenceLevel = 'high';
+    confidence = status === 'ok' ? 0.9 : 0.2;
+  } else if (rawConfStr === 'medium') {
+    confidenceLevel = 'medium';
+    confidence = status === 'ok' ? 0.72 : 0.2;
+  } else if (rawConfStr === 'low') {
+    confidenceLevel = 'low';
+    // Pri potvrdenom stroji s nízkou istotou značky/modelu (0.55) otvorí potvrdzovaciu obrazovku;
+    // pri blurry/not_a_machine (0.2) otvorí obrazovku na opätovné odfotenie.
+    confidence = status === 'ok' ? 0.55 : 0.2;
   } else {
-    confidence = status === 'ok' ? 0.7 : 0.2;
+    const parsedConf = Number(parsed?.confidence);
+    if (
+      Number.isFinite(parsedConf) &&
+      parsed?.confidence !== null &&
+      parsed?.confidence !== ''
+    ) {
+      confidence = Math.max(0, Math.min(1, parsedConf));
+      confidenceLevel =
+        confidence >= 0.75 ? 'high' : confidence >= 0.45 ? 'medium' : 'low';
+    } else {
+      confidence = status === 'ok' ? 0.7 : 0.2;
+      confidenceLevel = status === 'ok' ? 'medium' : 'low';
+    }
   }
 
-  // Ochrana pred ukladaním nezmyslov pri veľmi nízkej istote
+  // Ochrana pred ukladaním nezmyslov pri veľmi nízkej numerickej istote
   if (status === 'ok' && confidence < 0.35) {
     status = 'blurry';
+    confidenceLevel = 'low';
   }
 
   const isMachine = status === 'ok';
@@ -706,6 +740,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     usedModel: modelId,
     status,
     confidence,
+    confidenceLevel,
     retryHint,
     isMachine,
     group: isMachine ? resolvedTaxonomy.group : '',

@@ -45,6 +45,10 @@ import {
   readAllowFileUploadPreference,
   writeAllowFileUploadPreference,
 } from '../src/utils/featureFlags.js';
+import identifyHandler, {
+  normalizeConfidenceLevel,
+  shouldEscalateToProModel,
+} from '../api/identify.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -606,8 +610,296 @@ test('AI image payload resolution (1600px @ 0.85), temperature 0.15, forced visu
       src.includes('Loxam') && src.includes('Boels') && src.includes('Ramirent'),
       `Missing Shape-over-Color rental company rule in ${label}`
     );
+    assert.ok(
+      src.includes("enum: ['high', 'medium', 'low']"),
+      `Missing confidence enum ['high', 'medium', 'low'] in ${label}`
+    );
   }
   assert.ok(!apiSrc.includes('firebase-admin'));
+});
+
+test('shouldEscalateToProModel triggers on low confidence or missing/rental brand-model, and never on non-machines', () => {
+  assert.equal(normalizeConfidenceLevel('high'), 'high');
+  assert.equal(normalizeConfidenceLevel('LOW'), 'low');
+  assert.equal(normalizeConfidenceLevel(0.2), 'low');
+  assert.equal(normalizeConfidenceLevel(0.9), 'high');
+
+  // High confidence + concrete OEM brand & model -> NO escalation
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'ok',
+      isMachine: true,
+      confidence: 'high',
+      brand: 'JCB',
+      model: '4CX',
+      name: 'JCB 4CX',
+    }),
+    false
+  );
+
+  // Low confidence on a real machine -> ESCALATE
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'ok',
+      isMachine: true,
+      confidence: 'low',
+      brand: 'Kubota',
+      model: 'KX019',
+      name: 'Kubota KX019',
+    }),
+    true
+  );
+
+  // Missing concrete brand/model (generic name only) -> ESCALATE
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'ok',
+      isMachine: true,
+      confidence: 'medium',
+      brand: '',
+      model: '',
+      name: 'Pásový minibager',
+    }),
+    true
+  );
+
+  // Rental brand only -> ESCALATE
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'ok',
+      isMachine: true,
+      confidence: 'medium',
+      brand: 'Loxam',
+      model: '',
+      name: 'Loxam',
+    }),
+    true
+  );
+
+  // Non-machine / blurry -> NEVER escalate
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'not_a_machine',
+      isMachine: false,
+      confidence: 'low',
+    }),
+    false
+  );
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'blurry',
+      isMachine: false,
+      confidence: 'low',
+    }),
+    false
+  );
+});
+
+test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back safely on Pro failure, and counts quota only once', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-key-1234567890';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader: (k, v) => {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  const makeReq = () => ({
+    method: 'POST',
+    headers: { authorization: 'Bearer fake-firebase-id-token' },
+    body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+  });
+
+  const flashLowJson = {
+    visualClues: {
+      markingsAndLogos: 'Loxam logo na červenom stroji',
+      colorSchemeAndDesign: 'Červený prelakovaný minibager',
+      chassisAndWorkPart: 'Gumové pásy a podkopové rameno',
+      environmentAndScale: 'Vonku na stavbe',
+    },
+    brand: '',
+    model: '',
+    name: 'Pásový minibager',
+    exactName: 'Pásový minibager',
+    status: 'ok',
+    confidence: 'low',
+    retryHint: '',
+    isMachine: true,
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: false,
+    isExactReplica: false,
+    originalMachineName: '',
+    toyManufacturer: '',
+    toyDimensions: '',
+    detectedObjectLabel: 'minibager',
+    categoryEmoji: '🚜',
+    colorName: 'Červená',
+    colorHex: '#DC2626',
+    shortDescription: 'Pásový minibager na stavbe.',
+    detailedDescription: 'Kompaktný pásový minibager.',
+    chassis: 'Gumové pásy',
+    weight: '2 t',
+    capacityOrReach: '0,06 m³',
+    stats: [
+      { label: 'Výkon motora', value: '16 HP', stars: 1 },
+      { label: 'Hmotnosť', value: '1,8 t', stars: 1 },
+      { label: 'Objem lyžice', value: '0,05 m³', stars: 1 },
+    ],
+  };
+
+  const proHighJson = {
+    ...flashLowJson,
+    brand: 'Takeuchi',
+    model: 'TB216',
+    name: 'Takeuchi TB216',
+    exactName: 'Takeuchi TB216',
+    confidence: 'high',
+  };
+
+  try {
+    // Case A: Flash returns confidence="low" -> escalates to gemini-2.5-pro and returns Pro result
+    const calledModelsA = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-2.5-flash:generateContent')) {
+        calledModelsA.push('gemini-2.5-flash');
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(flashLowJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-2.5-pro:generateContent')) {
+        calledModelsA.push('gemini-2.5-pro');
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(proHighJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const resA = makeRes();
+    await identifyHandler(makeReq(), resA);
+    assert.equal(resA.out.statusCode, 200);
+    assert.deepEqual(calledModelsA, ['gemini-2.5-flash', 'gemini-2.5-pro']);
+    assert.equal(resA.out.body.usedModel, 'gemini-2.5-pro');
+    assert.equal(resA.out.body.escalated, true);
+    assert.equal(resA.out.body.result.exactName, 'Takeuchi TB216');
+    assert.equal(resA.out.body.result.confidence, 'high');
+
+    // Case B: gemini-2.5-pro fails (HTTP 503) -> safely falls back to original gemini-2.5-flash result
+    const calledModelsB = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-2.5-flash:generateContent')) {
+        calledModelsB.push('gemini-2.5-flash');
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(flashLowJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-2.5-pro:generateContent')) {
+        calledModelsB.push('gemini-2.5-pro');
+        return new Response(JSON.stringify({ error: { message: 'Overloaded' } }), {
+          status: 503,
+        });
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const resB = makeRes();
+    await identifyHandler(makeReq(), resB);
+    assert.equal(resB.out.statusCode, 200);
+    assert.deepEqual(calledModelsB, ['gemini-2.5-flash', 'gemini-2.5-pro']);
+    assert.equal(resB.out.body.usedModel, 'gemini-2.5-flash');
+    assert.equal(resB.out.body.escalated, false);
+    assert.equal(resB.out.body.result.exactName, 'Pásový minibager');
+    assert.equal(resB.out.body.result.confidence, 'low');
+
+    // Case C: Flash returns high confidence + concrete brand & model -> NO Pro escalation
+    const calledModelsC = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-2.5-flash:generateContent')) {
+        calledModelsC.push('gemini-2.5-flash');
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(proHighJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Should not escalate to Pro when Flash is confident: ${u}`);
+    };
+
+    const resC = makeRes();
+    await identifyHandler(makeReq(), resC);
+    assert.equal(resC.out.statusCode, 200);
+    assert.deepEqual(calledModelsC, ['gemini-2.5-flash']);
+    assert.equal(resC.out.body.usedModel, 'gemini-2.5-flash');
+    assert.equal(resC.out.body.escalated, false);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+  }
 });
 
 
