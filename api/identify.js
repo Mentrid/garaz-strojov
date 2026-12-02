@@ -6,6 +6,7 @@ import {
   normalizeTaxonomyPair,
   getSubcategoryMeta,
   fixTraktorBagerSpelling,
+  stripMachineTypePrefixFromName,
 } from '../src/categories.js';
 
 const DAILY_LIMIT = 10;
@@ -130,11 +131,11 @@ Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
 - "toyDimensions": mierka a/alebo rozmery hračky, iba ak ich spoľahlivo poznáš; inak "".
 - "detectedObjectLabel": krátky slovenský názov objektu na fotke (pri ľuďoch/tvárach nechaj "").
 - "categoryEmoji": pri hračkách "🧸", pri skutočných strojoch jedno výstižné emoji (napr. "🚜", "🏗️", "🚛", "❄️").
-- "exactName": základný názov stroja vo formáte „Značka a model“ (napr. "JCB 3CX", "Caterpillar 320", "Zetor 7745", "Tatra 815"), ak sú značka a model z fotografie rozpoznateľné (bez zbytočného typu stroja pred značkou). Ak značka alebo model nie sú viditeľné, použi čistý slovenský typ stroja (napr. "Traktor bager", "Pásový bager", "Domiešavač"). Nikdy nepoužívaj nesprávne slovo „traktorbagor“.
+- "exactName": PRÍSNE PRAVIDLO — musí obsahovať VÝHRADNE značku a model stroja (napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Tatra 815"). V tomto poli je ZAKÁZANÉ uvádzať typ alebo kategóriu stroja (žiadne slová ako "Traktor bager", "Pásové rýpadlo", "pásový minibager", "Nákladné auto", "Autodomiešavač" pred alebo za značkou!). Ak nie je známy presný model, uveď IBA značku (napr. "Loxam" alebo "Wacker Neuson"). IBA v prípade, že z fotografie nie je rozpoznateľná ani značka, použi všeobecný slovenský typ stroja (napr. "Traktor bager", "Pásové rýpadlo"). Nikdy nepoužívaj nesprávne slovo „traktorbagor“.
 - "colorName": skutočná farba stroja/hračky z fotky po slovensky.
 - "colorHex": platný 6-miestny HEX kód hlavnej farby na fotke (napr. "#FFB800", "#DC2626", "#16A34A").
-- "shortDescription": 1 výstižná slovenská veta opisujúca stroj alebo hračku.
-- "detailedDescription": pri skutočnom stroji 2–3 vety o častiach a práci stroja; pri presnej replike 1–2 vety o skutočnej predlohe; pri bežných hračkách "".
+- "shortDescription": 1 výstižná slovenská veta, ktorá obsahuje presný typ stroja a jeho určenie (napr. "Traktor bager s prednou lyžicou a zadným kopacím ramenom." alebo "Pásové rýpadlo pripravené kopať základy na stavbe.").
+- "detailedDescription": pri skutočnom stroji 2–3 vety o type stroja, jeho častiach a práci; pri presnej replike 1–2 vety o skutočnej predlohe; pri bežných hračkách "".
 - "chassis": typ podvozku pri skutočnom stroji (pri hračkách "").
 - "weight": odhadovaná hmotnosť pri skutočnom stroji (pri hračkách "").
 - "capacityOrReach": hlavný technický údaj pri skutočnom stroji (pri hračkách "").`;
@@ -170,11 +171,15 @@ const RESPONSE_SCHEMA = {
     exactName: {
       type: 'STRING',
       description:
-        'Základný názov stroja vo formáte "Značka a model" (napr. "JCB 3CX", "Caterpillar 320", "Zetor 7745", "Tatra 815"), ak sú z fotografie rozpoznateľné; inak čistý typ stroja (napr. "Traktor bager"). Nikdy nepoužívaj tvar "traktorbagor".',
+        'Výhradne značka a model stroja (napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Tatra 815"), alebo iba značka ak model nie je známy (napr. "Wacker Neuson", "Loxam"). ZAKÁZANÉ uvádzať typ stroja (žiadne "Traktor bager", "Pásové rýpadlo", "minibager", "Nákladné auto"), iba ak nie je rozpoznateľná ani značka. Nikdy nepoužívaj tvar "traktorbagor".',
     },
     colorName: { type: 'STRING' },
     colorHex: { type: 'STRING' },
-    shortDescription: { type: 'STRING' },
+    shortDescription: {
+      type: 'STRING',
+      description:
+        'Stručná slovenská veta s presným typom stroja a bližším určením (napr. "Traktor bager..." alebo "Pásové rýpadlo...").',
+    },
     detailedDescription: { type: 'STRING' },
     chassis: { type: 'STRING' },
     weight: { type: 'STRING' },
@@ -729,6 +734,17 @@ export default async function handler(req, res) {
     ]
       .filter(Boolean)
       .join(' ');
+
+    if (typeof parsedResult.exactName === 'string') {
+      parsedResult.exactName = stripMachineTypePrefixFromName(
+        parsedResult.exactName
+      );
+    }
+    if (typeof parsedResult.originalMachineName === 'string') {
+      parsedResult.originalMachineName = stripMachineTypePrefixFromName(
+        parsedResult.originalMachineName
+      );
+    }
 
     const resolved = normalizeTaxonomyPair(
       parsedResult.group,

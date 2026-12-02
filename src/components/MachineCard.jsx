@@ -43,7 +43,10 @@ export default function MachineCard({ machine, onOpen }) {
         </span>
       </div>
 
-      <h2 className="m-0 text-[0.92rem] font-black leading-[1.2] text-heading line-clamp-2 break-words">
+      <h2
+        title={exactName}
+        className="m-0 w-full text-[0.94rem] font-black leading-[1.2] text-heading truncate"
+      >
         {exactName}
       </h2>
     </button>

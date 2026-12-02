@@ -476,6 +476,134 @@ export function fixTraktorBagerSpelling(value) {
     });
 }
 
+const LEADING_MACHINE_TYPE_PREFIXES = [
+  'traktor\\s+bager',
+  'traktorbager',
+  'pasove\\s+rypadlo',
+  'kolesove\\s+rypadlo',
+  'kracajuce\\s+rypadlo',
+  'minirypadlo',
+  'rypadlo',
+  'pasovy\\s+minibager',
+  'kolesovy\\s+minibager',
+  'pasovy\\s+bager',
+  'kolesovy\\s+bager',
+  'minibager',
+  'bager',
+  'smykom\\s+riadeny\\s+nakladac',
+  'celny\\s+nakladac',
+  'kolesovy\\s+nakladac',
+  'pasovy\\s+nakladac',
+  'teleskopicky\\s+manipulator',
+  'manipulator',
+  'nakladac',
+  'pasovy\\s+buldozer',
+  'buldozer',
+  'mobilny\\s+autozeriav',
+  'autozeriav',
+  'vezovy\\s+zeriav',
+  'zeriav',
+  'zdvihacia\\s+plosina',
+  'montazna\\s+plosina',
+  'pracovna\\s+plosina',
+  'autodomiesavac',
+  'domiesavac\\s+betonu',
+  'domiesavac',
+  'miesacka\\s+betonu',
+  'betonpumpa',
+  'vibracny\\s+cestny\\s+valec',
+  'cestny\\s+valec',
+  'asfaltovy\\s+finiser',
+  'cestna\\s+freza',
+  'grejder',
+  'stavebny\\s+sklapac',
+  'klbovy\\s+damper',
+  'sklapac',
+  'vyklapac',
+  'damper',
+  'nakladne\\s+auto',
+  'nakladny\\s+automobil',
+  'nakladiak',
+  'tahac\\s+s\\s+navesom',
+  'kamion',
+  'valnik',
+  'cisterna',
+  'odtahove\\s+vozidlo',
+  'odtahovka',
+  'autoprepravnik',
+  'vysokozdvizny\\s+vozik',
+  'paletovy\\s+vozik',
+  'polnohospodarsky\\s+traktor',
+  'lesny\\s+kolesovy\\s+traktor',
+  'lesny\\s+traktor',
+  'zahradny\\s+traktor',
+  'malotraktor',
+  'traktor',
+  'obilny\\s+kombajn',
+  'kombajn',
+  'silazna\\s+rezacka',
+  'harvester',
+  'vyvazacka\\s+dreva',
+  'vyvazacka',
+  'smetiarske\\s+auto',
+  'smetiarske\\s+vozidlo',
+  'zametacie\\s+auto',
+  'zametacie\\s+vozidlo',
+  'cistiace\\s+auto',
+  'snezny\\s+pluh',
+  'sypac',
+  'snezna\\s+freza',
+  'pasovy\\s+ratrak',
+  'ratrak',
+  'hasicske\\s+auto',
+  'pracovny\\s+stroj',
+];
+
+const LEADING_ADJECTIVES =
+  '(?:(?:zlty|zlta|zlte|oranzovy|oranzova|oranzove|cerveny|cervena|cervene|zeleny|zelena|zelene|modry|modra|modre|biely|biela|biele|cierny|cierna|cierne|sivy|siva|sive|stavebny|stavebna|stavebne|tazky|tazka|tazke|velky|velka|velke|maly|mala|male|hrackarsky|hrackarska|hrackarske|plastovy|plastova|plastove|kovovy|kovova|kovove|model|maketa)\\s+)*';
+
+const STANDALONE_TYPE_REGEX = new RegExp(
+  `^${LEADING_ADJECTIVES}(?:${LEADING_MACHINE_TYPE_PREFIXES.join('|')})$`,
+  'i'
+);
+
+const STRIP_TYPE_PREFIX_REGEX = new RegExp(
+  `^${LEADING_ADJECTIVES}(?:${LEADING_MACHINE_TYPE_PREFIXES.join('|')})(?:\\s*[-–—:]\\s*|\\s+)(.+)$`,
+  'i'
+);
+
+const NON_BRAND_REMAINDER_REGEX =
+  /^(?:s|so|na|pre|v|vo|do|bez|a|aj|pri|od|z|zo|po|ako)\b/i;
+
+/**
+ * Ak AI omylom vloží pred značku a model typ stroja (napr. „Traktor bager JCB 4CX“
+ * alebo „Pásové rýpadlo Komatsu PC138US“), odstráni úvodný typ a ponechá čistú značku a model.
+ * Ak v názve nie je žiadna značka (napr. samostatné „Traktor bager“), nechá ho nedotknutý.
+ */
+export function stripMachineTypePrefixFromName(value) {
+  if (typeof value !== 'string') return '';
+  const cleaned = fixTraktorBagerSpelling(value).replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+
+  const ascii = cleaned
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (STANDALONE_TYPE_REGEX.test(ascii)) return cleaned;
+
+  const match = ascii.match(STRIP_TYPE_PREFIX_REGEX);
+  if (!match || !match[1]) return cleaned;
+
+  const remainderAscii = match[1].trim();
+  if (!remainderAscii || remainderAscii.length < 2) return cleaned;
+  if (NON_BRAND_REMAINDER_REGEX.test(remainderAscii)) return cleaned;
+  if (STANDALONE_TYPE_REGEX.test(remainderAscii)) return cleaned;
+
+  // Slice the original string from the exact character offset so diacritics in the remainder are preserved
+  const prefixLen = ascii.length - match[1].length;
+  const originalRemainder = cleaned.slice(prefixLen).trim();
+  return originalRemainder.length >= 2 ? originalRemainder : cleaned;
+}
+
 /**
  * Normalizuje celý objekt stroja zo staršej verzie DB (Firestore, IndexedDB)
  * bez straty alebo orezania používateľských dát (vrátane názvu exactName a príznakov hračiek/makiet).

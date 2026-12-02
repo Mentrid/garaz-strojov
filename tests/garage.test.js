@@ -14,6 +14,7 @@ import {
   normalizeMachineRecord,
   getRankTitleForCategory,
   fixTraktorBagerSpelling,
+  stripMachineTypePrefixFromName,
 } from '../src/categories.js';
 import { ICONS, renderIcon } from '../src/icons.js';
 import { evaluateLocalDetections } from '../src/local-detector.js';
@@ -291,4 +292,20 @@ test('fixTraktorBagerSpelling corrects traktorbagor variants and preserves brand
   assert.equal(normalized.group, 'stavba');
   assert.equal(normalized.category, 'Bagre');
 });
+
+test('stripMachineTypePrefixFromName enforces Brand + Model only when brand is present', () => {
+  assert.equal(stripMachineTypePrefixFromName('Traktor bager JCB 4CX'), 'JCB 4CX');
+  assert.equal(stripMachineTypePrefixFromName('Traktorbagor JCB 3CX'), 'JCB 3CX');
+  assert.equal(stripMachineTypePrefixFromName('Pásové rýpadlo Komatsu PC138US'), 'Komatsu PC138US');
+  assert.equal(stripMachineTypePrefixFromName('Pásový minibager Wacker Neuson'), 'Wacker Neuson');
+  assert.equal(stripMachineTypePrefixFromName('Nákladné auto Tatra 815'), 'Tatra 815');
+  assert.equal(stripMachineTypePrefixFromName('Žltý stavebný bager Caterpillar 320'), 'Caterpillar 320');
+  assert.equal(stripMachineTypePrefixFromName('Loxam'), 'Loxam');
+  assert.equal(stripMachineTypePrefixFromName('Wacker Neuson'), 'Wacker Neuson');
+  // Standalone generic type without brand stays untouched
+  assert.equal(stripMachineTypePrefixFromName('Traktor bager'), 'Traktor bager');
+  assert.equal(stripMachineTypePrefixFromName('Pásové rýpadlo'), 'Pásové rýpadlo');
+  assert.equal(stripMachineTypePrefixFromName('Traktor bager na stavbe'), 'Traktor bager na stavbe');
+});
+
 

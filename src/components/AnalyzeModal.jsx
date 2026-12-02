@@ -661,7 +661,7 @@ export default function AnalyzeModal({
           >
             {isToyDraft
               ? 'Názov hračky / makety (značka a model)'
-              : 'Názov stroja (značka a model)'}
+              : 'Názov stroja (iba značka a model)'}
           </label>
           <input
             id="input-draft-exact-name"
@@ -673,8 +673,8 @@ export default function AnalyzeModal({
               isAnalyzingNow
                 ? 'AI rozpoznáva stroj...'
                 : isToyDraft
-                ? 'napr. Bruder JCB 3CX alebo Traktor bager'
-                : 'napr. JCB 3CX, Caterpillar 320, Zetor 7745'
+                ? 'napr. Bruder JCB 4CX alebo Wacker Neuson'
+                : 'napr. JCB 4CX, Komatsu PC138US, Wacker Neuson'
             }
             className="w-full border-2 border-elevated rounded-[14px] bg-app text-heading px-3.5 py-2.5 text-[0.98rem] font-black outline-none focus:border-brand-yellow select-text"
           />
@@ -858,8 +858,8 @@ export default function AnalyzeModal({
               isAnalyzingNow
                 ? 'Generujem stručný popis...'
                 : isToyDraft
-                ? 'Krátky opis hračky...'
-                : 'Krátky popis hlavného určenia stroja...'
+                ? 'napr. Hračkársky traktor bager s pohyblivou lyžicou...'
+                : 'napr. Traktor bager alebo pásové rýpadlo v akcii...'
             }
             className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow resize-y select-text"
           />
