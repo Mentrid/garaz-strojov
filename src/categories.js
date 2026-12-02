@@ -631,8 +631,200 @@ export function stripMachineTypePrefixFromName(value) {
 }
 
 /**
+ * Normalizuje názov stroja na porovnávací kľúč pre spájanie rovnakých modelov
+ * (bez ohľadu na veľkosť písmen a nadbytočné medzery).
+ */
+export function normalizeMachineNameKey(value) {
+  return String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Vráti zoznam všetkých nálezov/fotiek stroja (`entries`) so spätnou kompatibilitou
+ * pre staršie jedno-fotkové záznamy aj deduplikované Firestore dokumenty.
+ */
+export function getMachineEntries(record) {
+  if (!record || typeof record !== 'object') return [];
+  const topPhoto = record.photo || record.image || record.imageUrl || '';
+  const isToy =
+    Boolean(record.isToyOrModel) ||
+    normalizeSlovakKey(record.category) === 'moje hracky' ||
+    normalizeSlovakKey(record.category) === 'hracky';
+
+  if (Array.isArray(record.entries) && record.entries.length > 0) {
+    const normalized = record.entries
+      .map((entry, idx) => {
+        if (!entry || typeof entry !== 'object') return null;
+        const entryPhoto =
+          entry.photo ||
+          entry.image ||
+          entry.imageUrl ||
+          (idx === 0 ? topPhoto : '');
+        if (!entryPhoto) return null;
+        return {
+          id: entry.id || `entry-${record.id || 'm'}-${idx}`,
+          photo: entryPhoto,
+          location: isToy
+            ? ''
+            : String(entry.location ?? (idx === 0 ? record.location : '') ?? '').trim(),
+          lat: isToy
+            ? null
+            : typeof entry.lat === 'number'
+            ? entry.lat
+            : idx === 0 && typeof record.lat === 'number'
+            ? record.lat
+            : null,
+          lng: isToy
+            ? null
+            : typeof entry.lng === 'number'
+            ? entry.lng
+            : idx === 0 && typeof record.lng === 'number'
+            ? record.lng
+            : null,
+          gpsSource: isToy
+            ? ''
+            : String(entry.gpsSource ?? (idx === 0 ? record.gpsSource : '') ?? '').trim(),
+          createdAt: Number(entry.createdAt) || (idx === 0 ? Number(record.createdAt) || 0 : 0),
+        };
+      })
+      .filter(Boolean);
+
+    if (normalized.length > 0) return normalized;
+  }
+
+  if (!topPhoto) return [];
+
+  return [
+    {
+      id: `entry-${record.id || 'legacy'}-0`,
+      photo: topPhoto,
+      location: isToy ? '' : String(record.location || '').trim(),
+      lat: isToy ? null : typeof record.lat === 'number' ? record.lat : null,
+      lng: isToy ? null : typeof record.lng === 'number' ? record.lng : null,
+      gpsSource: isToy ? '' : String(record.gpsSource || '').trim(),
+      createdAt: Number(record.createdAt) || 0,
+    },
+  ];
+}
+
+/**
+ * Nájde existujúci stroj s rovnakým normalizovaným názvom, skupinou/podkategóriou
+ * a rovnakým režimom (skutočný stroj vs. hračka).
+ */
+export function findMatchingExistingMachine(machines = [], candidate = null) {
+  if (!Array.isArray(machines) || !candidate) return null;
+  const targetNameKey = normalizeMachineNameKey(
+    candidate.exactName || candidate.name
+  );
+  if (!targetNameKey) return null;
+
+  const targetTax = normalizeTaxonomyPair(
+    candidate.group,
+    candidate.category,
+    candidate.exactName || candidate.name
+  );
+  const targetIsToy =
+    Boolean(candidate.isToyOrModel) ||
+    normalizeSlovakKey(candidate.category) === 'moje hracky' ||
+    normalizeSlovakKey(candidate.category) === 'hracky';
+
+  for (const m of machines) {
+    if (!m || !m.id) continue;
+    if (candidate.existingId && m.id === candidate.existingId) continue;
+
+    const mNameKey = normalizeMachineNameKey(m.exactName || m.name);
+    if (!mNameKey || mNameKey !== targetNameKey) continue;
+
+    const mIsToy =
+      Boolean(m.isToyOrModel) ||
+      normalizeSlovakKey(m.category) === 'moje hracky' ||
+      normalizeSlovakKey(m.category) === 'hracky';
+    if (mIsToy !== targetIsToy) continue;
+
+    const mTax = normalizeTaxonomyPair(m.group, m.category, m.exactName || m.name);
+    if (mTax.group === targetTax.group && mTax.category === targetTax.category) {
+      return m;
+    }
+  }
+  return null;
+}
+
+/**
+ * Zlúči nový nález stroja do existujúceho záznamu rovnakého modelu.
+ * Najnovšia fotka sa zaradí na 1. miesto (`entries[0]`) ako titulka karty.
+ */
+export function buildMergedMachineRecord(existing, incoming) {
+  const existingEntries = getMachineEntries(existing);
+  const isToy = Boolean(existing.isToyOrModel);
+  const newCreatedAt = Number(incoming.createdAt) || Date.now();
+  const newEntry = {
+    id: `entry-${newCreatedAt}-${Math.random().toString(36).slice(2, 7)}`,
+    photo: incoming.photo || incoming.photoDataUrl || '',
+    location: isToy ? '' : String(incoming.location || '').trim(),
+    lat: isToy ? null : typeof incoming.lat === 'number' ? incoming.lat : null,
+    lng: isToy ? null : typeof incoming.lng === 'number' ? incoming.lng : null,
+    gpsSource: isToy ? '' : String(incoming.gpsSource || 'GPS').trim(),
+    createdAt: newCreatedAt,
+  };
+
+  const mergedEntries = newEntry.photo
+    ? [newEntry, ...existingEntries]
+    : existingEntries;
+  const cover = mergedEntries[0] || newEntry;
+
+  return normalizeMachineRecord({
+    ...existing,
+    photo: cover.photo || existing.photo,
+    location: isToy ? '' : cover.location || existing.location || '',
+    lat: isToy ? null : cover.lat ?? existing.lat ?? null,
+    lng: isToy ? null : cover.lng ?? existing.lng ?? null,
+    gpsSource: isToy ? '' : cover.gpsSource || existing.gpsSource || '',
+    createdAt: cover.createdAt || newCreatedAt,
+    colorName: existing.colorName || incoming.colorName || 'Stavebná žltá',
+    colorHex: existing.colorHex || incoming.colorHex || '#FFB800',
+    shortDescription: existing.shortDescription || incoming.shortDescription || '',
+    detailedDescription:
+      existing.detailedDescription || incoming.detailedDescription || '',
+    chassis: isToy ? '' : existing.chassis || incoming.chassis || '',
+    weight: isToy ? '' : existing.weight || incoming.weight || '',
+    capacityOrReach: isToy
+      ? ''
+      : existing.capacityOrReach || incoming.capacityOrReach || '',
+    entries: mergedEntries,
+  });
+}
+
+/**
+ * Odstráni jednu konkrétnu fotografiu z `entries` stroja.
+ * Ak ide o poslednú fotografiu, vráti `null` (celý záznam stroja treba zmazať).
+ */
+export function removeEntryFromMachine(machine, entryIndex) {
+  const entries = getMachineEntries(machine);
+  if (entries.length <= 1) return null;
+  const safeIdx = Math.max(0, Math.min(entryIndex, entries.length - 1));
+  const remaining = entries.filter((_, idx) => idx !== safeIdx);
+  if (remaining.length === 0) return null;
+
+  const isToy = Boolean(machine.isToyOrModel);
+  const cover = remaining[0];
+
+  return normalizeMachineRecord({
+    ...machine,
+    photo: cover.photo,
+    location: isToy ? '' : cover.location || '',
+    lat: isToy ? null : cover.lat ?? null,
+    lng: isToy ? null : cover.lng ?? null,
+    gpsSource: isToy ? '' : cover.gpsSource || '',
+    createdAt: cover.createdAt || machine.createdAt || Date.now(),
+    entries: remaining,
+  });
+}
+
+/**
  * Normalizuje celý objekt stroja zo staršej verzie DB (Firestore, IndexedDB)
- * bez straty alebo orezania používateľských dát (vrátane názvu exactName a príznakov hračiek/makiet).
+ * bez straty alebo orezania používateľských dát (vrátane názvu exactName, entries a príznakov hračiek/makiet).
  */
 export function normalizeMachineRecord(record) {
   if (!record || typeof record !== 'object') return record;
@@ -679,6 +871,13 @@ export function normalizeMachineRecord(record) {
 
   const resolved = normalizeTaxonomyPair(record.group, record.category, hintText);
   const subMeta = getSubcategoryMeta(resolved.category);
+  const hydratedEntries = getMachineEntries({
+    ...record,
+    isToyOrModel: inferredToy,
+    group: resolved.group,
+    category: resolved.category,
+  });
+  const cover = hydratedEntries[0] || null;
 
   return {
     ...record,
@@ -693,6 +892,8 @@ export function normalizeMachineRecord(record) {
     ...(cleanedDetailedDesc !== undefined
       ? { detailedDescription: cleanedDetailedDesc }
       : {}),
+    ...(cover?.photo ? { photo: cover.photo } : {}),
+    ...(hydratedEntries.length > 0 ? { entries: hydratedEntries } : {}),
     group: resolved.group,
     category: resolved.category,
     subcategoryIcon: resolved.subcategoryIcon,

@@ -15,6 +15,10 @@ import {
   getSubcategoryMeta,
   normalizeTaxonomyPair,
   normalizeMachineRecord,
+  getMachineEntries,
+  findMatchingExistingMachine,
+  buildMergedMachineRecord,
+  removeEntryFromMachine,
 } from './categories.js';
 import { getCategoryVisual } from './icons.js';
 import {
@@ -122,6 +126,7 @@ export default function App() {
   const [draft, setDraft] = useState(null);
   const [mapModalMachine, setMapModalMachine] = useState(null);
   const [lightboxMachine, setLightboxMachine] = useState(null);
+  const [lightboxInitialIndex, setLightboxInitialIndex] = useState(0);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
   const [currentUser, setCurrentUser] = useState(null);
@@ -153,6 +158,7 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState('');
 
   // Refs for fresh state access inside async operations and event listeners
+  const machinesRef = useRef(machines);
   const draftRef = useRef(draft);
   const screenRef = useRef(screen);
   const currentUserRef = useRef(currentUser);
@@ -169,6 +175,9 @@ export default function App() {
   const parkingBatchRunningRef = useRef(parkingBatchRunning);
   const parkingActiveIdRef = useRef(parkingActiveId);
 
+  useEffect(() => {
+    machinesRef.current = machines;
+  }, [machines]);
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
@@ -383,7 +392,7 @@ export default function App() {
       );
       const subMeta = getSubcategoryMeta(resolvedTaxonomy.category);
 
-      const machineRecord = normalizeMachineRecord({
+      let finalRecord = normalizeMachineRecord({
         id: recordId,
         exactName: (
           targetDraft.exactName ||
@@ -420,9 +429,65 @@ export default function App() {
         createdAt: targetDraft.createdAt || Date.now(),
       });
 
+      let mergedIntoExisting = false;
+      if (targetDraft.isEditingExisting) {
+        const existingEdited = machinesRef.current.find(
+          (item) => item.id === recordId
+        );
+        if (existingEdited) {
+          const existingEntries = getMachineEntries(existingEdited);
+          const editIdx = Math.max(
+            0,
+            Math.min(
+              Number(targetDraft.editingEntryIndex) || 0,
+              Math.max(0, existingEntries.length - 1)
+            )
+          );
+          const updatedEntries = existingEntries.map((entry, idx) =>
+            idx === editIdx
+              ? {
+                  ...entry,
+                  photo: targetDraft.photoDataUrl || entry.photo,
+                  location: isToy ? '' : finalRecord.location,
+                  lat: isToy ? null : finalRecord.lat,
+                  lng: isToy ? null : finalRecord.lng,
+                  gpsSource: isToy ? '' : finalRecord.gpsSource,
+                }
+              : {
+                  ...entry,
+                  location: isToy ? '' : entry.location,
+                  lat: isToy ? null : entry.lat,
+                  lng: isToy ? null : entry.lng,
+                  gpsSource: isToy ? '' : entry.gpsSource,
+                }
+          );
+          const cover = updatedEntries[0];
+          finalRecord = normalizeMachineRecord({
+            ...finalRecord,
+            photo: cover?.photo || finalRecord.photo,
+            location: isToy ? '' : cover?.location || finalRecord.location,
+            lat: isToy ? null : cover?.lat ?? finalRecord.lat,
+            lng: isToy ? null : cover?.lng ?? finalRecord.lng,
+            gpsSource: isToy ? '' : cover?.gpsSource || finalRecord.gpsSource,
+            createdAt: cover?.createdAt || finalRecord.createdAt,
+            entries: updatedEntries,
+          });
+        }
+      } else {
+        const existingMatch = findMatchingExistingMachine(
+          machinesRef.current,
+          finalRecord
+        );
+        if (existingMatch) {
+          finalRecord = buildMergedMachineRecord(existingMatch, finalRecord);
+          mergedIntoExisting = true;
+        }
+      }
+
       const activeUser = auth.currentUser || currentUserRef.current;
+      let savedRecord = finalRecord;
       try {
-        await saveMachineToDB(machineRecord, activeUser?.uid || null);
+        savedRecord = await saveMachineToDB(finalRecord, activeUser?.uid || null);
       } catch (err) {
         setSyncInfo({
           state: 'error',
@@ -432,49 +497,55 @@ export default function App() {
         });
       }
 
-      setMachines((prev) => {
-        const idx = prev.findIndex((item) => item.id === recordId);
+      const nextMachines = (() => {
+        const prev = machinesRef.current;
+        const idx = prev.findIndex((item) => item.id === savedRecord.id);
         if (idx >= 0) {
           const next = [...prev];
-          next[idx] = machineRecord;
+          next[idx] = savedRecord;
           return next;
         }
-        return [machineRecord, ...prev];
-      });
+        return [savedRecord, ...prev];
+      })();
+      machinesRef.current = nextMachines;
+      setMachines(nextMachines);
 
       if (targetDraft.parkingId) {
         await removeParkedPhotoById(targetDraft.parkingId);
       }
 
       if (silentNavigation) {
-        return machineRecord;
+        return savedRecord;
       }
 
       if (isToy) {
         setActiveGroup(TOYS_GROUP.id);
         setActiveSubcategory('');
       } else {
-        setActiveGroup(machineRecord.group);
-        setActiveSubcategory(machineRecord.category);
+        setActiveGroup(savedRecord.group);
+        setActiveSubcategory(savedRecord.category);
       }
-      setActiveMachineId(recordId);
+      setActiveMachineId(savedRecord.id);
       setDraft(null);
       draftRef.current = null;
       setScreen('detail');
+      const totalPhotos = getMachineEntries(savedRecord).length;
       showToast(
-        targetDraft.parkingId
+        mergedIntoExisting
+          ? `Pridaná ${totalPhotos}. fotka k „${savedRecord.exactName}“! 📸`
+          : targetDraft.parkingId
           ? isToy
             ? 'Preparkované do Hračiek! 🧸'
-            : `Preparkované do ${machineRecord.category}! ⭐`
+            : `Preparkované do ${savedRecord.category}! ⭐`
           : isToy
           ? activeUser
             ? 'Uložené do Hračiek! 🧸☁️'
             : 'Uložené do Hračiek! 🧸'
           : activeUser
-          ? `Uložené do ${machineRecord.category}! ☁️⭐`
-          : `Uložené do ${machineRecord.category}! ⭐`
+          ? `Uložené do ${savedRecord.category}! ☁️⭐`
+          : `Uložené do ${savedRecord.category}! ⭐`
       );
-      return machineRecord;
+      return savedRecord;
     },
     [removeParkedPhotoById, showToast]
   );
@@ -1620,20 +1691,34 @@ export default function App() {
     setScreen(activeSubcategory ? 'subcategory' : activeGroup ? 'group' : 'home');
   }, [activeGroup, activeMachineId, activeSubcategory, machines]);
 
-  const handleEditMachine = useCallback((m) => {
+  const handleEditMachine = useCallback((m, entryIndex = 0) => {
     if (!m) return;
     const isToy = isToyRecord(m);
     const resolved = normalizeTaxonomyPair(m.group, m.category, m.exactName);
+    const entries = getMachineEntries(m);
+    const safeIdx = Math.max(
+      0,
+      Math.min(Number(entryIndex) || 0, Math.max(0, entries.length - 1))
+    );
+    const activeEntry = entries[safeIdx] || {
+      photo: m.photo,
+      location: m.location,
+      lat: m.lat,
+      lng: m.lng,
+      gpsSource: m.gpsSource,
+      createdAt: m.createdAt,
+    };
     const editDraft = {
       _sessionToken: `${Date.now()}-${Math.random()}`,
       existingId: m.id,
+      editingEntryIndex: safeIdx,
       isEditingExisting: true,
       isToyOrModel: isToy,
       isExactReplica: Boolean(m.isExactReplica || m.originalMachineName),
       originalMachineName: m.originalMachineName || '',
       toyManufacturer: m.toyManufacturer || '',
       toyDimensions: m.toyDimensions || '',
-      photoDataUrl: m.photo,
+      photoDataUrl: activeEntry.photo || m.photo,
       aiBase64: '',
       mimeType: 'image/jpeg',
       analyzing: false,
@@ -1648,11 +1733,11 @@ export default function App() {
       chassis: m.chassis || '',
       weight: m.weight || '',
       capacityOrReach: m.capacityOrReach || '',
-      location: m.location || 'Poprad',
-      lat: m.lat ?? 49.0558,
-      lng: m.lng ?? 20.2986,
-      gpsSource: m.gpsSource || 'GPS',
-      createdAt: m.createdAt,
+      location: activeEntry.location || m.location || 'Poprad',
+      lat: activeEntry.lat ?? m.lat ?? 49.0558,
+      lng: activeEntry.lng ?? m.lng ?? 20.2986,
+      gpsSource: activeEntry.gpsSource || m.gpsSource || 'GPS',
+      createdAt: activeEntry.createdAt || m.createdAt,
     };
     setActiveMachineId(m.id);
     draftRef.current = editDraft;
@@ -1661,10 +1746,15 @@ export default function App() {
   }, []);
 
   const handleDeleteMachine = useCallback(
-    async (m) => {
+    async (m, { skipConfirm = false } = {}) => {
       if (!m) return;
       const label = m.exactName || m.name || 'stroj';
-      if (!window.confirm(`Naozaj chceš vymazať „${label}“ z garáže?`)) return;
+      if (
+        !skipConfirm &&
+        !window.confirm(`Naozaj chceš vymazať „${label}“ z garáže?`)
+      ) {
+        return;
+      }
 
       try {
         await deleteMachineFromDB(
@@ -1679,6 +1769,7 @@ export default function App() {
       }
 
       const nextMachines = machines.filter((item) => item.id !== m.id);
+      machinesRef.current = nextMachines;
       setMachines(nextMachines);
       setActiveMachineId(null);
 
@@ -1703,6 +1794,38 @@ export default function App() {
     [machines, showToast]
   );
 
+  const handleDeleteMachineEntry = useCallback(
+    async (m, entryIndex) => {
+      if (!m) return;
+      const updated = removeEntryFromMachine(m, entryIndex);
+      if (!updated) {
+        await handleDeleteMachine(m, { skipConfirm: true });
+        return;
+      }
+
+      const activeUser = auth.currentUser || currentUserRef.current;
+      let saved = updated;
+      try {
+        saved = await saveMachineToDB(updated, activeUser?.uid || null);
+      } catch (err) {
+        setSyncInfo({
+          state: 'error',
+          message:
+            err?.message ||
+            'Fotka bola odstránená lokálne (synchronizácia s cloudom zlyhala).',
+        });
+      }
+
+      const nextMachines = machines.map((item) =>
+        item.id === saved.id ? saved : item
+      );
+      machinesRef.current = nextMachines;
+      setMachines(nextMachines);
+      showToast('Fotka bola odstránená z galérie');
+    },
+    [handleDeleteMachine, machines, showToast]
+  );
+
   const handleClearGarage = useCallback(async () => {
     if (
       machines.length > 0 &&
@@ -1714,6 +1837,7 @@ export default function App() {
       const updated = await clearAllMachinesFromDB(
         (auth.currentUser || currentUserRef.current)?.uid || null
       );
+      machinesRef.current = updated || [];
       setMachines(updated || []);
     } catch (err) {
       setSyncInfo({
@@ -1721,6 +1845,7 @@ export default function App() {
         message:
           err?.message || 'Vymazanie v cloude zlyhalo, vymazané lokálne.',
       });
+      machinesRef.current = [];
       setMachines([]);
     }
     setActiveGroup('');
@@ -1784,11 +1909,17 @@ export default function App() {
     [activeSubcategory]
   );
 
+  const draftExistingMatch = useMemo(() => {
+    if (!draft || draft.isEditingExisting || draft.analyzing) return null;
+    return findMatchingExistingMachine(machines, draft);
+  }, [draft, machines]);
+
   const renderMainScreen = () => {
     if (screen === 'analysis' && draft) {
       return (
         <AnalyzeModal
           draft={draft}
+          existingMatch={draftExistingMatch}
           activeUser={activeUser}
           dailyQuota={dailyQuota}
           authBusy={authBusy}
@@ -1848,21 +1979,44 @@ export default function App() {
         <MachineDetailModal
           machine={activeMachine}
           onBack={handleBackFromDetail}
-          onOpenLightbox={() => setLightboxMachine(activeMachine)}
-          onOpenMap={() => {
-            triggerHaptic(20);
-            setMapModalMachine(activeMachine);
+          onOpenLightbox={(m, idx = 0) => {
+            setLightboxInitialIndex(idx);
+            setLightboxMachine(m || activeMachine);
           }}
-          onSaveToGallery={() => {
+          onOpenMap={(m, activeEntry) => {
+            triggerHaptic(20);
+            const target = m || activeMachine;
+            setMapModalMachine(
+              activeEntry
+                ? {
+                    ...target,
+                    photo: activeEntry.photo || target.photo,
+                    location: activeEntry.location || target.location,
+                    lat: activeEntry.lat ?? target.lat,
+                    lng: activeEntry.lng ?? target.lng,
+                    gpsSource: activeEntry.gpsSource || target.gpsSource,
+                  }
+                : target
+            );
+          }}
+          onSaveToGallery={(m, activeEntry) => {
             triggerHaptic(16);
+            const target = m || activeMachine;
             savePhotoToDeviceGallery(
-              activeMachine.photo,
-              activeMachine.exactName || activeMachine.name || 'stroj',
+              activeEntry?.photo || target.photo,
+              target.exactName || target.name || 'stroj',
               showToast
             );
           }}
-          onEdit={() => handleEditMachine(activeMachine)}
-          onDelete={() => handleDeleteMachine(activeMachine)}
+          onEdit={(m, entryIdx = 0) =>
+            handleEditMachine(m || activeMachine, entryIdx)
+          }
+          onDelete={(m, opts) =>
+            handleDeleteMachine(m || activeMachine, opts)
+          }
+          onDeleteEntry={(m, entryIdx) =>
+            handleDeleteMachineEntry(m || activeMachine, entryIdx)
+          }
         />
       );
     }
@@ -2036,6 +2190,7 @@ export default function App() {
       {lightboxMachine && (
         <PhotoLightboxModal
           machine={lightboxMachine}
+          initialIndex={lightboxInitialIndex}
           onClose={() => setLightboxMachine(null)}
         />
       )}

@@ -15,6 +15,10 @@ import {
   getRankTitleForCategory,
   fixTraktorBagerSpelling,
   stripMachineTypePrefixFromName,
+  getMachineEntries,
+  findMatchingExistingMachine,
+  buildMergedMachineRecord,
+  removeEntryFromMachine,
 } from '../src/categories.js';
 import { ICONS, renderIcon } from '../src/icons.js';
 import { evaluateLocalDetections } from '../src/local-detector.js';
@@ -307,5 +311,83 @@ test('stripMachineTypePrefixFromName enforces Brand + Model only when brand is p
   assert.equal(stripMachineTypePrefixFromName('Pásové rýpadlo'), 'Pásové rýpadlo');
   assert.equal(stripMachineTypePrefixFromName('Traktor bager na stavbe'), 'Traktor bager na stavbe');
 });
+
+test('duplicate machine matching, newest-first merging, legacy hydration, and per-entry removal', () => {
+  const legacy = {
+    id: 'm-jcb-1',
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: false,
+    photo: 'data:image/jpeg;base64,OLD',
+    location: 'Poprad',
+    lat: 49.055,
+    lng: 20.298,
+    gpsSource: 'GPS',
+    createdAt: 1000,
+  };
+
+  // Legacy 1-photo record synthesizes 1-element entries array
+  const legacyEntries = getMachineEntries(legacy);
+  assert.equal(legacyEntries.length, 1);
+  assert.equal(legacyEntries[0].photo, 'data:image/jpeg;base64,OLD');
+  assert.equal(legacyEntries[0].location, 'Poprad');
+
+  // Case/whitespace-insensitive match on same group+category+real/toy mode
+  const matched = findMatchingExistingMachine([legacy], {
+    exactName: '  jcb   4cx ',
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: false,
+  });
+  assert.equal(matched?.id, 'm-jcb-1');
+
+  // Toy must NEVER merge with real machine
+  const toyMismatch = findMatchingExistingMachine([legacy], {
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: true,
+  });
+  assert.equal(toyMismatch, null);
+
+  // Merge puts newest photo + location at index 0 as cover while keeping old entry at index 1
+  const merged = buildMergedMachineRecord(legacy, {
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: false,
+    photo: 'data:image/jpeg;base64,NEW',
+    location: 'Kežmarok',
+    lat: 49.135,
+    lng: 20.433,
+    gpsSource: 'GPS telefónu',
+    createdAt: 2000,
+  });
+  assert.equal(merged.id, 'm-jcb-1');
+  assert.equal(merged.entries.length, 2);
+  assert.equal(merged.photo, 'data:image/jpeg;base64,NEW');
+  assert.equal(merged.location, 'Kežmarok');
+  assert.equal(merged.entries[0].location, 'Kežmarok');
+  assert.equal(merged.entries[1].location, 'Poprad');
+
+  // Firestore deduplicated payload (entries[0] omits photo) hydrates cleanly
+  const hydrated = normalizeMachineRecord({
+    ...merged,
+    entries: merged.entries.map((e, i) => (i === 0 ? { ...e, photo: undefined } : e)),
+  });
+  assert.equal(hydrated.entries[0].photo, 'data:image/jpeg;base64,NEW');
+  assert.equal(hydrated.entries[1].photo, 'data:image/jpeg;base64,OLD');
+
+  // Removing cover photo (index 0) promotes previous entry to cover & updates top-level location
+  const afterRemoveCover = removeEntryFromMachine(merged, 0);
+  assert.equal(afterRemoveCover.entries.length, 1);
+  assert.equal(afterRemoveCover.photo, 'data:image/jpeg;base64,OLD');
+  assert.equal(afterRemoveCover.location, 'Poprad');
+
+  // Removing last photo returns null (signals whole machine deletion)
+  assert.equal(removeEntryFromMachine(afterRemoveCover, 0), null);
+});
+
 
 

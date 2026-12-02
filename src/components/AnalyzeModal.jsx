@@ -3,6 +3,7 @@ import {
   CATEGORY_GROUPS,
   getGroupById,
   normalizeTaxonomyPair,
+  getMachineEntries,
 } from '../categories.js';
 import { getCategoryVisual } from '../icons.js';
 import {
@@ -15,9 +16,16 @@ import { COLOR_PRESETS, isToyRecord } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
 import FilterBar from './FilterBar.jsx';
 
-function KidConfirmScreen({ draft, onConfirmSave, onRetake, onClose }) {
+function KidConfirmScreen({
+  draft,
+  existingMatch,
+  onConfirmSave,
+  onRetake,
+  onClose,
+}) {
   const machineName = (draft.exactName || 'pracovný stroj').trim();
   const catVisual = getCategoryVisual(draft.category || 'Špeciálne stroje');
+  const existingCount = existingMatch ? getMachineEntries(existingMatch).length : 0;
 
   return (
     <main
@@ -51,6 +59,13 @@ function KidConfirmScreen({ draft, onConfirmSave, onRetake, onClose }) {
           Je toto {machineName}?
         </h2>
 
+        {existingMatch && (
+          <div className="w-full rounded-[16px] px-3 py-2 bg-brand-yellow/15 border border-brand-yellow/45 text-[0.8rem] font-extrabold text-heading">
+            Tento model už máš v garáži ({existingCount}×) — táto fotka sa pridá
+            do jeho galérie!
+          </div>
+        )}
+
         <p className="m-0 text-[0.9rem] font-bold leading-[1.4] text-muted">
           {draft.retryHint ||
             'Ak je to správny stroj, uložme ho do tvojej garáže!'}
@@ -64,7 +79,7 @@ function KidConfirmScreen({ draft, onConfirmSave, onRetake, onClose }) {
             className="w-full min-h-[62px] border-0 rounded-[22px] px-4 text-[1.08rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-yellow"
           >
             <SvgIcon name="ui-confirm-yes" className="w-8 h-8" />
-            <span>Áno, uložiť</span>
+            <span>{existingMatch ? 'Áno, pridať fotku' : 'Áno, uložiť'}</span>
           </button>
 
           <button
@@ -181,6 +196,7 @@ function KidRetryScreen({ draft, onRetake, onClose }) {
 
 export default function AnalyzeModal({
   draft,
+  existingMatch,
   activeUser,
   dailyQuota,
   authBusy,
@@ -203,6 +219,7 @@ export default function AnalyzeModal({
       return (
         <KidConfirmScreen
           draft={draft}
+          existingMatch={existingMatch}
           onConfirmSave={onSave}
           onRetake={onRetake}
           onClose={onCancel}
@@ -953,6 +970,14 @@ export default function AnalyzeModal({
           </>
         )}
 
+        {!draft.isEditingExisting && existingMatch && canSaveDraft && (
+          <div className="rounded-[16px] px-3.5 py-2.5 bg-brand-yellow/15 border border-brand-yellow/45 text-[0.8rem] font-extrabold text-heading">
+            Model „{existingMatch.exactName}“ už máš v garáži (
+            {getMachineEntries(existingMatch).length}×) — táto fotka a jej poloha
+            sa pridajú do jeho galérie.
+          </div>
+        )}
+
         {/* Akčné tlačidlo dole */}
         {isAnalyzingNow ? (
           <button
@@ -981,7 +1006,11 @@ export default function AnalyzeModal({
           >
             <SvgIcon name="ui-confirm-yes" className="w-8 h-8" />
             <span>
-              {draft.isEditingExisting ? 'Uložiť zmeny' : 'Uložiť do garáže'}
+              {draft.isEditingExisting
+                ? 'Uložiť zmeny'
+                : existingMatch
+                ? 'Pridať do galérie stroja'
+                : 'Uložiť do garáže'}
             </span>
           </button>
         )}

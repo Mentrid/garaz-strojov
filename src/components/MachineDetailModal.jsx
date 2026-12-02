@@ -1,12 +1,56 @@
-import React from 'react';
-import { TOYS_GROUP } from '../categories.js';
+import React, { useEffect, useRef, useState } from 'react';
+import { TOYS_GROUP, getMachineEntries } from '../categories.js';
 import { getCategoryVisual, getGroupVisual } from '../icons.js';
-import { isToyRecord, buildSwatchStyleObj } from '../utils/garageHelpers.js';
+import {
+  isToyRecord,
+  buildSwatchStyleObj,
+  formatShortTimestamp,
+} from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
 
-export function PhotoLightboxModal({ machine, onClose }) {
+export function PhotoLightboxModal({ machine, initialIndex = 0, onClose }) {
+  const entries = getMachineEntries(machine);
+  const [activeIndex, setActiveIndex] = useState(initialIndex);
+  const touchStartRef = useRef(null);
+
+  useEffect(() => {
+    setActiveIndex(
+      Math.max(0, Math.min(initialIndex, Math.max(0, entries.length - 1)))
+    );
+  }, [machine?.id, initialIndex, entries.length]);
+
+  useEffect(() => {
+    if (!machine || entries.length <= 1) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev > 0 ? prev - 1 : entries.length - 1));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev < entries.length - 1 ? prev + 1 : 0));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [machine, entries.length]);
+
   if (!machine) return null;
+
+  const safeIdx = Math.max(0, Math.min(activeIndex, Math.max(0, entries.length - 1)));
+  const activeEntry = entries[safeIdx] || {
+    photo: machine.photo,
+    location: machine.location,
+    createdAt: machine.createdAt,
+  };
   const exactName = machine.exactName || machine.name || 'Stroj';
+  const tsLabel = formatShortTimestamp(activeEntry.createdAt);
+
+  const goPrev = () => {
+    setActiveIndex((prev) => (prev > 0 ? prev - 1 : entries.length - 1));
+  };
+  const goNext = () => {
+    setActiveIndex((prev) => (prev < entries.length - 1 ? prev + 1 : 0));
+  };
 
   return (
     <div
@@ -20,8 +64,15 @@ export function PhotoLightboxModal({ machine, onClose }) {
       className="absolute inset-0 z-[65] bg-[#0a0c10]/94 backdrop-blur-md flex flex-col justify-between px-[18px] pt-[calc(16px+env(safe-area-inset-top,0px))] pb-[calc(20px+env(safe-area-inset-bottom,0px))]"
     >
       <div className="flex items-center justify-between gap-3">
-        <div className="text-[1.05rem] font-black text-white truncate">
-          {exactName}
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="text-[1.05rem] font-black text-white truncate">
+            {exactName}
+          </div>
+          {entries.length > 1 && (
+            <span className="px-2 py-0.5 rounded-full bg-white/15 text-white text-[0.76rem] font-black shrink-0">
+              {safeIdx + 1} / {entries.length}
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -33,17 +84,66 @@ export function PhotoLightboxModal({ machine, onClose }) {
         </button>
       </div>
 
-      <div className="flex-1 flex items-center justify-center py-3">
+      <div
+        className="relative flex-1 flex items-center justify-center py-3 select-none"
+        onTouchStart={(e) => {
+          if (entries.length <= 1 || !e.touches?.[0]) return;
+          touchStartRef.current = {
+            x: e.touches[0].clientX,
+            y: e.touches[0].clientY,
+          };
+        }}
+        onTouchEnd={(e) => {
+          if (!touchStartRef.current || entries.length <= 1) return;
+          const endTouch = e.changedTouches?.[0];
+          if (!endTouch) {
+            touchStartRef.current = null;
+            return;
+          }
+          const dx = endTouch.clientX - touchStartRef.current.x;
+          const dy = endTouch.clientY - touchStartRef.current.y;
+          touchStartRef.current = null;
+          if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy)) {
+            if (dx < 0) goNext();
+            else goPrev();
+          }
+        }}
+      >
+        {entries.length > 1 && (
+          <button
+            type="button"
+            onClick={goPrev}
+            aria-label="Predchádzajúca fotka"
+            className="absolute left-1 top-1/2 -translate-y-1/2 z-[2] w-10 h-10 rounded-full border border-white/25 bg-black/65 text-white text-[1.45rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5"
+          >
+            ‹
+          </button>
+        )}
+
         <img
-          src={machine.photo}
+          src={activeEntry.photo}
           alt={exactName}
           className="max-w-full max-h-[74dvh] rounded-[22px] object-contain shadow-2xl"
         />
+
+        {entries.length > 1 && (
+          <button
+            type="button"
+            onClick={goNext}
+            aria-label="Ďalšia fotka"
+            className="absolute right-1 top-1/2 -translate-y-1/2 z-[2] w-10 h-10 rounded-full border border-white/25 bg-black/65 text-white text-[1.45rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5"
+          >
+            ›
+          </button>
+        )}
       </div>
 
-      <div className="text-center text-slate-400 text-[0.85rem] font-bold">
-        {machine.location ? `${machine.location} • ` : ''}Farba:{' '}
-        {machine.colorName || 'Stavebná žltá'}
+      <div className="text-center text-slate-300 text-[0.84rem] font-bold flex flex-col gap-0.5">
+        <div>
+          {activeEntry.location ? `${activeEntry.location} • ` : ''}
+          {tsLabel ? `${tsLabel} • ` : ''}Farba:{' '}
+          {machine.colorName || 'Stavebná žltá'}
+        </div>
       </div>
     </div>
   );
@@ -57,12 +157,54 @@ export default function MachineDetailModal({
   onSaveToGallery,
   onEdit,
   onDelete,
+  onDeleteEntry,
 }) {
+  const entries = getMachineEntries(machine);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [deleteChoiceOpen, setDeleteChoiceOpen] = useState(false);
+  const touchRef = useRef({ x: 0, y: 0, swiped: false });
+
+  useEffect(() => {
+    setActiveIndex(0);
+    setDeleteChoiceOpen(false);
+  }, [machine?.id]);
+
+  useEffect(() => {
+    if (activeIndex >= entries.length && entries.length > 0) {
+      setActiveIndex(entries.length - 1);
+    }
+  }, [activeIndex, entries.length]);
+
+  useEffect(() => {
+    if (!deleteChoiceOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setDeleteChoiceOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [deleteChoiceOpen]);
+
   if (!machine) return null;
 
   const isToy = isToyRecord(machine);
   const meta = getCategoryVisual(machine.category);
   const groupVis = getGroupVisual(machine.group || meta.groupId);
+  const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, entries.length - 1)));
+  const activeEntry = entries[safeIndex] || {
+    id: `entry-${machine.id}-0`,
+    photo: machine.photo,
+    location: machine.location || 'Poprad',
+    lat: machine.lat,
+    lng: machine.lng,
+    gpsSource: machine.gpsSource || 'GPS',
+    createdAt: machine.createdAt,
+  };
+  const hasMultiplePhotos = entries.length > 1;
+  const activeTimestamp = formatShortTimestamp(activeEntry.createdAt);
+
   const exactName =
     machine.exactName ||
     machine.name ||
@@ -100,6 +242,34 @@ export default function MachineDetailModal({
     });
   }
 
+  const goPrev = () => {
+    setActiveIndex((prev) => (prev > 0 ? prev - 1 : entries.length - 1));
+  };
+
+  const goNext = () => {
+    setActiveIndex((prev) => (prev < entries.length - 1 ? prev + 1 : 0));
+  };
+
+  const handleTouchStart = (e) => {
+    if (!hasMultiplePhotos || !e.touches?.[0]) return;
+    touchRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      swiped: false,
+    };
+  };
+
+  const handleTouchEnd = (e) => {
+    if (!hasMultiplePhotos || !e.changedTouches?.[0]) return;
+    const dx = e.changedTouches[0].clientX - touchRef.current.x;
+    const dy = e.changedTouches[0].clientY - touchRef.current.y;
+    if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy)) {
+      touchRef.current.swiped = true;
+      if (dx < 0) goNext();
+      else goPrev();
+    }
+  };
+
   return (
     <>
       <div className="flex items-center justify-between gap-2.5 px-[18px] pt-1 pb-2.5 shrink-0">
@@ -131,27 +301,110 @@ export default function MachineDetailModal({
           id={`detail-card-${machine.id}`}
           className="bg-surface rounded-[28px] p-4 flex flex-col gap-3.5 surface-card-shadow"
         >
-          <div
-            role="button"
-            tabIndex={0}
-            aria-label={`Zväčšiť fotku ${exactName}`}
-            onClick={() => onOpenLightbox(machine)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onOpenLightbox(machine);
-              }
-            }}
-            className="relative w-full aspect-[4/3] rounded-[22px] overflow-hidden bg-[#0c0f14] cursor-pointer"
-          >
-            <img
-              src={machine.photo}
-              alt={exactName}
-              className="w-full h-full object-cover block"
-            />
-            <span className="absolute right-2.5 bottom-2.5 px-2.5 py-1 rounded-full bg-black/70 text-white text-[0.72rem] font-extrabold backdrop-blur-sm">
-              Zväčšiť fotku
-            </span>
+          {/* Swipe galéria fotografií stroja */}
+          <div className="flex flex-col gap-2">
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label={`Zväčšiť fotku ${exactName}${
+                hasMultiplePhotos ? ` (${safeIndex + 1} z ${entries.length})` : ''
+              }`}
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleTouchEnd}
+              onClick={() => {
+                if (touchRef.current.swiped) {
+                  touchRef.current.swiped = false;
+                  return;
+                }
+                onOpenLightbox(machine, safeIndex);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenLightbox(machine, safeIndex);
+                } else if (hasMultiplePhotos && e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  goPrev();
+                } else if (hasMultiplePhotos && e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  goNext();
+                }
+              }}
+              className="relative w-full aspect-[4/3] rounded-[22px] overflow-hidden bg-[#0c0f14] cursor-pointer touch-pan-y select-none"
+            >
+              <img
+                src={activeEntry.photo}
+                alt={exactName}
+                className="w-full h-full object-cover block"
+              />
+
+              {hasMultiplePhotos && (
+                <>
+                  <button
+                    id="btn-gallery-prev"
+                    type="button"
+                    aria-label="Predchádzajúca fotka"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      goPrev();
+                    }}
+                    className="absolute left-2 top-1/2 -translate-y-1/2 z-[2] w-9 h-9 rounded-full border border-white/30 bg-black/60 text-white text-[1.35rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5 backdrop-blur-sm active:scale-90 transition"
+                  >
+                    ‹
+                  </button>
+                  <button
+                    id="btn-gallery-next"
+                    type="button"
+                    aria-label="Ďalšia fotka"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      goNext();
+                    }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 z-[2] w-9 h-9 rounded-full border border-white/30 bg-black/60 text-white text-[1.35rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5 backdrop-blur-sm active:scale-90 transition"
+                  >
+                    ›
+                  </button>
+                  <span
+                    id="gallery-counter-pill"
+                    className="absolute left-2.5 bottom-2.5 px-2.5 py-1 rounded-full bg-black/70 text-white text-[0.74rem] font-black backdrop-blur-sm"
+                  >
+                    {safeIndex + 1} / {entries.length}
+                  </span>
+                </>
+              )}
+
+              <span className="absolute right-2.5 bottom-2.5 px-2.5 py-1 rounded-full bg-black/70 text-white text-[0.72rem] font-extrabold backdrop-blur-sm">
+                Zväčšiť fotku
+              </span>
+            </div>
+
+            {/* Bodkový indikátor pod obrázkom pri viacerých fotkách */}
+            {hasMultiplePhotos && (
+              <div
+                aria-label="Prepínanie fotiek stroja"
+                className="flex items-center justify-center gap-2 pt-0.5"
+              >
+                <div className="flex items-center gap-1.5">
+                  {entries.map((entry, idx) => (
+                    <button
+                      key={entry.id || idx}
+                      type="button"
+                      aria-label={`Zobraziť fotku ${idx + 1} z ${entries.length}`}
+                      aria-current={idx === safeIndex ? 'true' : 'false'}
+                      onClick={() => setActiveIndex(idx)}
+                      className={`h-2 rounded-full border-0 p-0 cursor-pointer transition-all ${
+                        idx === safeIndex
+                          ? 'w-5 bg-brand-yellow'
+                          : 'w-2 bg-muted/45 hover:bg-muted/75'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="text-[0.72rem] font-extrabold text-muted">
+                  Potiahni do strany ({safeIndex + 1}/{entries.length})
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col gap-2">
@@ -176,6 +429,12 @@ export default function MachineDetailModal({
               {isToy && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-500/18 text-badge-toy border border-violet-500/40 text-[0.76rem] font-extrabold">
                   {isReplica ? '🧸 Presná replika' : '🧸 Hračka'}
+                </span>
+              )}
+
+              {activeTimestamp && isToy && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-elevated text-muted text-[0.74rem] font-extrabold">
+                  {activeTimestamp}
                 </span>
               )}
             </div>
@@ -282,18 +541,32 @@ export default function MachineDetailModal({
             )}
           </div>
 
+          {/* Dynamická poloha a čas aktuálne zobrazenej fotografie */}
           {!isToy && (
             <button
               id={`pos-btn-${machine.id}`}
               type="button"
-              onClick={() => onOpenMap(machine)}
-              className="w-full border-0 rounded-[18px] bg-elevated text-ink px-3.5 py-3 flex items-center justify-between gap-2.5 cursor-pointer btn-3d-pill"
+              onClick={() => onOpenMap(machine, activeEntry)}
+              className="w-full border-0 rounded-[18px] bg-elevated text-ink px-3.5 py-3 flex items-center justify-between gap-2.5 cursor-pointer btn-3d-pill text-left"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <SvgIcon name="ui-map-pin" className="w-6 h-6" />
-                <span className="text-[0.88rem] font-extrabold truncate">
-                  {machine.location || 'Poprad'}
-                </span>
+                <div className="flex flex-col min-w-0">
+                  <span
+                    id="detail-active-location"
+                    className="text-[0.88rem] font-extrabold truncate"
+                  >
+                    {activeEntry.location || machine.location || 'Poprad'}
+                  </span>
+                  {activeTimestamp && (
+                    <span
+                      id="detail-active-timestamp"
+                      className="text-[0.72rem] font-bold text-muted truncate"
+                    >
+                      Odfotené: {activeTimestamp}
+                    </span>
+                  )}
+                </div>
               </div>
               <span className="px-3 py-1 rounded-full bg-brand-yellow text-on-yellow text-[0.78rem] font-black shrink-0">
                 Mapa →
@@ -304,8 +577,8 @@ export default function MachineDetailModal({
           <div className="flex items-center justify-between flex-wrap gap-2 pt-0.5">
             <button
               type="button"
-              onClick={() => onSaveToGallery(machine)}
-              title="Uložiť fotku do galérie mobilu"
+              onClick={() => onSaveToGallery(machine, activeEntry)}
+              title="Uložiť aktuálnu fotku do galérie mobilu"
               className="border-0 rounded-[14px] bg-elevated text-ink px-3 py-2 text-[0.8rem] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <SvgIcon name="saveGallery" className="w-4 h-4" />
@@ -313,14 +586,21 @@ export default function MachineDetailModal({
             </button>
             <button
               type="button"
-              onClick={() => onEdit(machine)}
+              onClick={() => onEdit(machine, safeIndex)}
               className="border-0 rounded-[14px] bg-elevated text-ink px-3 py-2 text-[0.8rem] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <span>✎ Upraviť údaje</span>
             </button>
             <button
+              id="btn-detail-delete"
               type="button"
-              onClick={() => onDelete(machine)}
+              onClick={() => {
+                if (hasMultiplePhotos) {
+                  setDeleteChoiceOpen(true);
+                } else {
+                  onDelete(machine);
+                }
+              }}
               className="border-0 rounded-[14px] bg-red-500/15 text-badge-danger px-3 py-2 text-[0.8rem] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <SvgIcon name="ui-trash" className="w-4 h-4" />
@@ -329,6 +609,58 @@ export default function MachineDetailModal({
           </div>
         </article>
       </main>
+
+      {/* Modál výberu mazania pri stroji s viacerými fotkami */}
+      {deleteChoiceOpen && hasMultiplePhotos && (
+        <div
+          id="delete-choice-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Možnosti vymazania stroja"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDeleteChoiceOpen(false);
+          }}
+          className="absolute inset-0 z-[72] bg-[#0a0c10]/85 backdrop-blur-sm flex items-end justify-center px-[18px] pb-[calc(22px+env(safe-area-inset-bottom,0px))]"
+        >
+          <div className="w-full bg-surface rounded-[26px] p-5 flex flex-col gap-3 shadow-2xl border border-elevated">
+            <h3 className="m-0 text-[1.1rem] font-black text-heading text-center">
+              Čo chceš vymazať z „{exactName}“?
+            </h3>
+            <p className="m-0 text-[0.82rem] font-bold text-muted text-center">
+              Tento model má uložených {entries.length} fotografií.
+            </p>
+            <button
+              id="btn-delete-single-photo"
+              type="button"
+              onClick={async () => {
+                setDeleteChoiceOpen(false);
+                await onDeleteEntry?.(machine, safeIndex);
+              }}
+              className="w-full min-h-[52px] border-0 rounded-[18px] bg-brand-yellow text-on-yellow px-4 text-[0.94rem] font-black cursor-pointer btn-3d-yellow"
+            >
+              Vymazať len túto fotku ({safeIndex + 1} / {entries.length})
+            </button>
+            <button
+              id="btn-delete-whole-machine"
+              type="button"
+              onClick={async () => {
+                setDeleteChoiceOpen(false);
+                await onDelete(machine, { skipConfirm: true });
+              }}
+              className="w-full min-h-[48px] border-0 rounded-[16px] bg-red-500/15 text-badge-danger px-4 text-[0.9rem] font-black cursor-pointer"
+            >
+              Vymazať celý stroj (všetkých {entries.length} fotiek)
+            </button>
+            <button
+              type="button"
+              onClick={() => setDeleteChoiceOpen(false)}
+              className="w-full min-h-[44px] border-0 rounded-[16px] bg-elevated text-muted text-[0.88rem] font-extrabold cursor-pointer"
+            >
+              Zrušiť
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

@@ -183,3 +183,46 @@ export function compressImageFile(fileOrBlob, maxDim = 1150, quality = 0.84) {
     img.src = url;
   });
 }
+
+/**
+ * Recompresses an existing JPEG/PNG data URL to fit within target max dimensions and JPEG quality.
+ * Used when merging multiple photos into a single machine record to stay safely under Firestore's 1 MiB limit.
+ */
+export function recompressDataUrl(dataUrl, maxDim = 850, quality = 0.72) {
+  if (
+    typeof dataUrl !== 'string' ||
+    !dataUrl.startsWith('data:image/') ||
+    typeof document === 'undefined' ||
+    typeof Image === 'undefined'
+  ) {
+    return Promise.resolve(dataUrl);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(16, Math.round(width * ratio));
+          height = Math.max(16, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        resolve(compressed.length < dataUrl.length ? compressed : dataUrl);
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}

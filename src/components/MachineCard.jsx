@@ -1,4 +1,5 @@
 import React from 'react';
+import { getMachineEntries } from '../categories.js';
 import { getCategoryVisual } from '../icons.js';
 import { isToyRecord } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
@@ -6,6 +7,9 @@ import SvgIcon from './SvgIcon.jsx';
 export default function MachineCard({ machine, onOpen }) {
   const isToy = isToyRecord(machine);
   const subVis = getCategoryVisual(machine.category);
+  const entries = getMachineEntries(machine);
+  const coverPhoto = entries[0]?.photo || machine.photo;
+  const photoCount = entries.length;
   const exactName =
     machine.exactName ||
     machine.name ||
@@ -16,16 +20,49 @@ export default function MachineCard({ machine, onOpen }) {
       id={`tile-${machine.id}`}
       type="button"
       onClick={() => onOpen(machine)}
-      aria-label={`Otvoriť kartu ${isToy ? 'hračky' : 'stroja'} ${exactName} (${subVis.label})`}
+      aria-label={`Otvoriť kartu ${isToy ? 'hračky' : 'stroja'} ${exactName} (${subVis.label}${
+        photoCount > 1 ? `, ${photoCount} fotiek` : ''
+      })`}
       className="bg-surface text-ink border-0 rounded-[22px] p-2.5 pb-3 flex flex-col gap-2 text-left cursor-pointer surface-card-shadow transition-transform duration-150 active:translate-y-0.5 overflow-hidden"
     >
       <div className="relative w-full aspect-[4/3] rounded-[16px] overflow-hidden bg-[#0e1116]">
         <img
-          src={machine.photo}
+          src={coverPhoto}
           alt={exactName}
           loading="lazy"
           className="w-full h-full object-cover block"
         />
+        {photoCount > 1 && (
+          <span
+            data-photo-count={photoCount}
+            title={`Počet fotografií tohto modelu: ${photoCount}`}
+            className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-black/75 text-white border border-white/25 backdrop-blur-sm inline-flex items-center gap-1 text-[0.72rem] font-black leading-none shadow-sm"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              className="w-3.5 h-3.5 shrink-0"
+              aria-hidden="true"
+            >
+              <rect
+                x="2.5"
+                y="5"
+                width="11"
+                height="11"
+                rx="2.2"
+                stroke="currentColor"
+                strokeWidth="1.8"
+              />
+              <path
+                d="M6.5 5V4.2A1.7 1.7 0 0 1 8.2 2.5h7.6A1.7 1.7 0 0 1 17.5 4.2v7.6a1.7 1.7 0 0 1-1.7 1.7H15"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span>{photoCount}×</span>
+          </span>
+        )}
         {isToy && (
           <span
             title="Hračka / maketa"

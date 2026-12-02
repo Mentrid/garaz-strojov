@@ -9,7 +9,11 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db as firestoreDb } from './firebase.js';
-import { normalizeMachineRecord } from './categories.js';
+import {
+  normalizeMachineRecord,
+  getMachineEntries,
+} from './categories.js';
+import { recompressDataUrl } from './exif-gps.js';
 
 const DB_NAME = 'garaz_strojov_db';
 const DB_VERSION = 6;
@@ -218,24 +222,97 @@ export async function saveUserNickname(uid, nickname) {
   }
 }
 
+const FIRESTORE_SAFE_DOC_BYTES = 880_000;
+const RECOMPRESS_STEPS = [
+  { maxDim: 850, quality: 0.72 },
+  { maxDim: 720, quality: 0.64 },
+  { maxDim: 600, quality: 0.56 },
+  { maxDim: 480, quality: 0.48 },
+];
+
+/**
+ * Pripraví záznam pre zápis do Firestore bez duplikácie Base64 fotky v entries[0]
+ * (hlavná fotka je v `photo`, entries[0] ju automaticky preberá pri načítaní).
+ */
+export function prepareMachineForFirestore(machine, uid = null) {
+  const normalized = normalizeMachineRecord(machine);
+  const entries = getMachineEntries(normalized);
+  const compactEntries = entries.map((entry, idx) =>
+    sanitizeForFirestore({
+      id: entry.id,
+      ...(idx > 0 ? { photo: entry.photo } : {}),
+      location: entry.location,
+      lat: entry.lat,
+      lng: entry.lng,
+      gpsSource: entry.gpsSource,
+      createdAt: entry.createdAt,
+    })
+  );
+
+  return sanitizeForFirestore({
+    ...normalized,
+    photo: entries[0]?.photo || normalized.photo || '',
+    entries: compactEntries,
+    ...(uid ? { uid } : {}),
+    updatedAt: Date.now(),
+  });
+}
+
+function estimatePayloadBytes(obj) {
+  try {
+    return JSON.stringify(obj).length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Zabezpečí, aby viac-fotkový záznam stroja bezpečne zapadol pod 1 MiB limit dokumentu vo Firestore
+ * (cieľ < 880 kB) postupnou inteligentnou kompresiou fotografií v galérii.
+ */
+export async function fitMachineEntriesForFirestore(
+  rawMachine,
+  maxBytes = FIRESTORE_SAFE_DOC_BYTES
+) {
+  let machine = normalizeMachineRecord(rawMachine);
+  let entries = getMachineEntries(machine);
+  if (entries.length <= 1) return machine;
+
+  if (estimatePayloadBytes(prepareMachineForFirestore(machine)) <= maxBytes) {
+    return machine;
+  }
+
+  for (const step of RECOMPRESS_STEPS) {
+    const nextEntries = await Promise.all(
+      entries.map(async (entry) => ({
+        ...entry,
+        photo: await recompressDataUrl(entry.photo, step.maxDim, step.quality),
+      }))
+    );
+    entries = nextEntries;
+    machine = normalizeMachineRecord({
+      ...machine,
+      photo: entries[0]?.photo || machine.photo,
+      entries,
+    });
+    if (estimatePayloadBytes(prepareMachineForFirestore(machine)) <= maxBytes) {
+      return machine;
+    }
+  }
+
+  return machine;
+}
+
 let activeUnsubscribe = null;
 let syncRunCounter = 0;
 
 async function uploadMachinesSafely(uid, items) {
   for (const rawItem of items) {
     if (!rawItem?.id || isLegacySeedId(rawItem.id)) continue;
-    const item = normalizeMachineRecord(rawItem);
+    const item = await fitMachineEntriesForFirestore(rawItem);
     try {
       const ref = doc(firestoreDb, 'users', uid, 'machines', item.id);
-      await setDoc(
-        ref,
-        sanitizeForFirestore({
-          ...item,
-          uid,
-          updatedAt: Date.now(),
-        }),
-        { merge: true }
-      );
+      await setDoc(ref, prepareMachineForFirestore(item, uid), { merge: true });
     } catch {
       // Skip individual oversized or failed doc instead of aborting entire login sync
     }
@@ -373,7 +450,7 @@ export async function syncUserGarage(user, { onMachines, onSyncState } = {}) {
 }
 
 export async function saveMachineToDB(rawMachine, uid = null) {
-  const machine = normalizeMachineRecord(rawMachine);
+  const machine = await fitMachineEntriesForFirestore(rawMachine);
   const db = await openDB();
   await new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -385,11 +462,7 @@ export async function saveMachineToDB(rawMachine, uid = null) {
   if (uid) {
     await setDoc(
       doc(firestoreDb, 'users', uid, 'machines', machine.id),
-      sanitizeForFirestore({
-        ...machine,
-        uid,
-        updatedAt: Date.now(),
-      }),
+      prepareMachineForFirestore(machine, uid),
       { merge: true }
     );
   }
