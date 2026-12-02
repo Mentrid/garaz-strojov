@@ -68,9 +68,9 @@ export default function MachineCard({ machine, onOpen }) {
       aria-label={`Otvoriť kartu ${isToy ? 'hračky' : 'stroja'} ${exactName} (${subVis.label}${
         photoCount > 1 ? `, ${photoCount} fotiek` : ''
       })`}
-      className="bg-surface text-ink border-0 rounded-[22px] p-2.5 pb-3 flex flex-col gap-2 text-left cursor-pointer surface-card-shadow transition-transform duration-150 active:translate-y-0.5 overflow-hidden"
+      className="w-full min-w-0 bg-surface text-ink border-0 rounded-[22px] p-2.5 pb-3 flex flex-col gap-2 text-left cursor-pointer surface-card-shadow transition-transform duration-150 active:translate-y-0.5 overflow-hidden"
     >
-      <div className="relative w-full aspect-[4/3] rounded-[16px] overflow-hidden bg-[#0e1116]">
+      <div className="relative w-full aspect-[4/3] shrink-0 rounded-[16px] overflow-hidden bg-[#0e1116]">
         <img
           src={coverPhoto}
           alt={exactName}

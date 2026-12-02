@@ -81,11 +81,13 @@ export default function MachineGrid({
         <>
           <main
             aria-label={ariaLabel}
-            className="flex-1 min-h-0 overflow-y-auto no-scrollbar grid grid-cols-2 content-start gap-3 px-[18px] pt-1.5 pb-[112px]"
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y no-scrollbar px-[18px] pt-1.5"
           >
-            {machines.map((m) => (
-              <MachineCard key={m.id} machine={m} onOpen={onOpenMachine} />
-            ))}
+            <div className="grid grid-cols-2 auto-rows-max items-stretch gap-3 pb-[112px]">
+              {machines.map((m) => (
+                <MachineCard key={m.id} machine={m} onOpen={onOpenMachine} />
+              ))}
+            </div>
           </main>
 
           <div className="absolute left-0 right-0 bottom-0 px-[18px] pt-3 pb-[calc(18px+env(safe-area-inset-bottom,0px))] bg-gradient-to-t from-app via-app/95 to-transparent pointer-events-none z-10">
