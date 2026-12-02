@@ -1,12 +1,16 @@
-const CACHE_NAME = 'garaz-strojov-v15';
+const CACHE_NAME = 'garaz-strojov-v16';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/icons/ui-hardhat.svg',
   '/icons/group-parkovisko.svg',
+  '/icons/favicon-32.png',
+  '/icons/apple-touch-icon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/icon-maskable-192.png',
+  '/icons/icon-maskable-512.png',
 ];
 
 self.addEventListener('install', (event) => {
