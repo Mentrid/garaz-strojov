@@ -66,7 +66,7 @@ export default function SettingsModal({
     cachedModels.length > 0
       ? cachedModels
       : [
-          { id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash (Hlavný)' },
+          { id: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash (Hlavný)' },
           {
             id: 'gemini-3.5-flash-lite',
             displayName: 'Gemini 3.5 Flash Lite (Záložný)',

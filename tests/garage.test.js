@@ -695,7 +695,7 @@ test('shouldEscalateToProModel triggers on low confidence or missing/rental bran
   );
 });
 
-test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back safely on Pro failure, and counts quota only once', async () => {
+test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon on low confidence, falls back safely on Argon failure and primary outage', async () => {
   const prevFetch = globalThis.fetch;
   const prevApiKey = process.env.GEMINI_API_KEY;
   const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
@@ -770,7 +770,7 @@ test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back 
     ],
   };
 
-  const proHighJson = {
+  const argonHighJson = {
     ...flashLowJson,
     brand: 'Takeuchi',
     model: 'TB216',
@@ -780,9 +780,10 @@ test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back 
   };
 
   try {
-    // Case A: Flash returns confidence="low" -> escalates to gemini-2.5-pro and returns Pro result
+    // Case A: gemini-3.8-flash returns confidence="low" -> escalates to gemini-4-argon with temperature 0.15
     const calledModelsA = [];
-    globalThis.fetch = async (url) => {
+    const seenTempsA = [];
+    globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
         return new Response(
@@ -792,8 +793,9 @@ test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back 
           { status: 200 }
         );
       }
-      if (u.includes('gemini-2.5-flash:generateContent')) {
-        calledModelsA.push('gemini-2.5-flash');
+      if (u.includes('gemini-3.8-flash:generateContent')) {
+        calledModelsA.push('gemini-3.8-flash');
+        seenTempsA.push(JSON.parse(init.body).generationConfig.temperature);
         return new Response(
           JSON.stringify({
             candidates: [{ content: { parts: [{ text: JSON.stringify(flashLowJson) }] } }],
@@ -801,11 +803,12 @@ test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back 
           { status: 200 }
         );
       }
-      if (u.includes('gemini-2.5-pro:generateContent')) {
-        calledModelsA.push('gemini-2.5-pro');
+      if (u.includes('gemini-4-argon:generateContent')) {
+        calledModelsA.push('gemini-4-argon');
+        seenTempsA.push(JSON.parse(init.body).generationConfig.temperature);
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(proHighJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(argonHighJson) }] } }],
           }),
           { status: 200 }
         );
@@ -816,13 +819,14 @@ test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back 
     const resA = makeRes();
     await identifyHandler(makeReq(), resA);
     assert.equal(resA.out.statusCode, 200);
-    assert.deepEqual(calledModelsA, ['gemini-2.5-flash', 'gemini-2.5-pro']);
-    assert.equal(resA.out.body.usedModel, 'gemini-2.5-pro');
+    assert.deepEqual(calledModelsA, ['gemini-3.8-flash', 'gemini-4-argon']);
+    assert.deepEqual(seenTempsA, [0.15, 0.15]);
+    assert.equal(resA.out.body.usedModel, 'gemini-4-argon');
     assert.equal(resA.out.body.escalated, true);
     assert.equal(resA.out.body.result.exactName, 'Takeuchi TB216');
     assert.equal(resA.out.body.result.confidence, 'high');
 
-    // Case B: gemini-2.5-pro fails (HTTP 503) -> safely falls back to original gemini-2.5-flash result
+    // Case B: gemini-4-argon fails (HTTP 503) -> safely falls back to original gemini-3.8-flash result
     const calledModelsB = [];
     globalThis.fetch = async (url) => {
       const u = String(url);
@@ -834,8 +838,8 @@ test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back 
           { status: 200 }
         );
       }
-      if (u.includes('gemini-2.5-flash:generateContent')) {
-        calledModelsB.push('gemini-2.5-flash');
+      if (u.includes('gemini-3.8-flash:generateContent')) {
+        calledModelsB.push('gemini-3.8-flash');
         return new Response(
           JSON.stringify({
             candidates: [{ content: { parts: [{ text: JSON.stringify(flashLowJson) }] } }],
@@ -843,8 +847,8 @@ test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back 
           { status: 200 }
         );
       }
-      if (u.includes('gemini-2.5-pro:generateContent')) {
-        calledModelsB.push('gemini-2.5-pro');
+      if (u.includes('gemini-4-argon:generateContent')) {
+        calledModelsB.push('gemini-4-argon');
         return new Response(JSON.stringify({ error: { message: 'Overloaded' } }), {
           status: 503,
         });
@@ -855,13 +859,13 @@ test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back 
     const resB = makeRes();
     await identifyHandler(makeReq(), resB);
     assert.equal(resB.out.statusCode, 200);
-    assert.deepEqual(calledModelsB, ['gemini-2.5-flash', 'gemini-2.5-pro']);
-    assert.equal(resB.out.body.usedModel, 'gemini-2.5-flash');
+    assert.deepEqual(calledModelsB, ['gemini-3.8-flash', 'gemini-4-argon']);
+    assert.equal(resB.out.body.usedModel, 'gemini-3.8-flash');
     assert.equal(resB.out.body.escalated, false);
     assert.equal(resB.out.body.result.exactName, 'Pásový minibager');
     assert.equal(resB.out.body.result.confidence, 'low');
 
-    // Case C: Flash returns high confidence + concrete brand & model -> NO Pro escalation
+    // Case C: gemini-3.8-flash returns high confidence + concrete brand & model -> NO escalation
     const calledModelsC = [];
     globalThis.fetch = async (url) => {
       const u = String(url);
@@ -873,24 +877,60 @@ test('api/identify.js escalates to gemini-2.5-pro on low confidence, falls back 
           { status: 200 }
         );
       }
-      if (u.includes('gemini-2.5-flash:generateContent')) {
-        calledModelsC.push('gemini-2.5-flash');
+      if (u.includes('gemini-3.8-flash:generateContent')) {
+        calledModelsC.push('gemini-3.8-flash');
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(proHighJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(argonHighJson) }] } }],
           }),
           { status: 200 }
         );
       }
-      throw new Error(`Should not escalate to Pro when Flash is confident: ${u}`);
+      throw new Error(`Should not escalate when gemini-3.8-flash is confident: ${u}`);
     };
 
     const resC = makeRes();
     await identifyHandler(makeReq(), resC);
     assert.equal(resC.out.statusCode, 200);
-    assert.deepEqual(calledModelsC, ['gemini-2.5-flash']);
-    assert.equal(resC.out.body.usedModel, 'gemini-2.5-flash');
+    assert.deepEqual(calledModelsC, ['gemini-3.8-flash']);
+    assert.equal(resC.out.body.usedModel, 'gemini-3.8-flash');
     assert.equal(resC.out.body.escalated, false);
+
+    // Case D: gemini-3.8-flash fails with network outage -> falls back to gemini-3.5-flash-lite
+    const calledModelsD = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-3.8-flash:generateContent')) {
+        calledModelsD.push('gemini-3.8-flash');
+        throw new Error('ECONNRESET temporary outage');
+      }
+      if (u.includes('gemini-3.5-flash-lite:generateContent')) {
+        calledModelsD.push('gemini-3.5-flash-lite');
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(argonHighJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const resD = makeRes();
+    await identifyHandler(makeReq(), resD);
+    assert.equal(resD.out.statusCode, 200);
+    assert.equal(calledModelsD.includes('gemini-3.8-flash'), true);
+    assert.equal(calledModelsD.at(-1), 'gemini-3.5-flash-lite');
+    assert.equal(resD.out.body.usedModel, 'gemini-3.5-flash-lite');
+    assert.equal(resD.out.body.escalated, false);
   } finally {
     globalThis.fetch = prevFetch;
     if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;

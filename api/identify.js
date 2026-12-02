@@ -21,14 +21,14 @@ const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const FIRESTORE_OAUTH_SCOPE = 'https://www.googleapis.com/auth/datastore';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
-// 1. Primary model: gemini-2.5-flash
-// 2. Fallback model on 503 / 429 / 404: gemini-3.5-flash-lite
-// 3. Escalation model on low confidence / missing brand+model: gemini-2.5-pro
+// 1. Primary model: gemini-3.8-flash
+// 2. Fallback model on network error / 503 / 429 / 404: gemini-3.5-flash-lite
+// 3. Escalation model on low confidence / missing brand+model: gemini-4-argon
 const SERVER_MODEL_CHAIN = [
-  'gemini-2.5-flash',
+  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
 ];
-const PRO_ESCALATION_MODEL = 'gemini-2.5-pro';
+const PRO_ESCALATION_MODEL = 'gemini-4-argon';
 const PRIMARY_RETRY_DELAY_MS = 600;
 const GEMINI_REQUEST_TIMEOUT_MS = 25000;
 const PRO_ESCALATION_TIMEOUT_MS = 30000;
@@ -610,8 +610,8 @@ function isGenericOrMissingBrandModelName(name) {
 }
 
 /**
- * Rozhodne, či sa má výsledok zo základného modelu (`gemini-2.5-flash`) automaticky
- * eskalovať na výkonnejší model `gemini-2.5-pro`.
+ * Rozhodne, či sa má výsledok zo základného modelu (`gemini-3.8-flash`) automaticky
+ * eskalovať na výkonnejší model `gemini-4-argon`.
  * Eskaluje sa, keď je na fotke stroj (`isMachine: true`) a zároveň:
  *  - `confidence === "low"`, ALEBO
  *  - pri reálnom stroji chýba konkrétna značka/model (alebo ide iba o názov požičovne či všeobecný typ stroja).
@@ -916,9 +916,9 @@ export default async function handler(req, res) {
     });
   }
 
-  // 5b. Automatic escalation to `gemini-2.5-pro` when fast model is uncertain (`confidence === "low"`)
+  // 5b. Automatic escalation to `gemini-4-argon` when fast model is uncertain (`confidence === "low"`)
   // or failed to identify a concrete real-machine brand/model (same image, prompt & temperature: 0.15).
-  // Falls back safely to the original Flash result if Pro fails (timeout, rate-limit, etc.).
+  // Falls back safely to the original Flash result if `gemini-4-argon` fails (timeout, rate-limit, etc.).
   let escalated = false;
   if (shouldEscalateToProModel(parsedResult)) {
     try {
@@ -955,7 +955,7 @@ export default async function handler(req, res) {
         }
       }
     } catch {
-      // Safe fallback: keep original result from gemini-2.5-flash / gemini-3.5-flash-lite
+      // Safe fallback: keep original result from gemini-3.8-flash / gemini-3.5-flash-lite
     }
   }
 
