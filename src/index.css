@@ -374,3 +374,30 @@
   height: 100%;
   display: block;
 }
+
+/* Porovnávacie atribúty na karte stroja (zlaté hviezdičky 1–5 ★) */
+.machine-card-stats {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-theme='light'] .machine-card-stats {
+  border-top-color: rgba(15, 23, 42, 0.09);
+}
+
+.stat-star-filled {
+  color: #f59e0b;
+  text-shadow: 0 1px 2px rgba(245, 158, 11, 0.35);
+}
+
+[data-theme='light'] .stat-star-filled {
+  color: #e58e00;
+  text-shadow: 0 1px 1px rgba(180, 83, 9, 0.22);
+}
+
+.stat-star-empty {
+  color: rgba(148, 163, 184, 0.3);
+}
+
+[data-theme='light'] .stat-star-empty {
+  color: rgba(100, 116, 139, 0.28);
+}

@@ -4,6 +4,7 @@ import {
   getGroupById,
   normalizeTaxonomyPair,
   getMachineEntries,
+  normalizeMachineStats,
 } from '../categories.js';
 import { getCategoryVisual } from '../icons.js';
 import {
@@ -967,6 +968,66 @@ export default function AnalyzeModal({
                 className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
               />
             </div>
+
+            {(() => {
+              const draftStats = normalizeMachineStats(draft.stats, {
+                isToy: false,
+                category: draft.category,
+              });
+              if (draftStats.length === 0) return null;
+              return (
+                <div className="flex flex-col gap-2 min-w-0">
+                  <span className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                    Porovnávacie atribúty (hodnota a hviezdičky)
+                  </span>
+                  <div className="flex flex-col gap-2">
+                    {draftStats.map((stat, idx) => (
+                      <div
+                        key={`${stat.key || idx}-${stat.label}`}
+                        className="flex items-center gap-2 bg-app border-2 border-elevated rounded-[14px] px-2.5 py-1.5"
+                      >
+                        <span className="text-[0.76rem] font-extrabold text-muted shrink-0 max-w-[38%] truncate">
+                          {stat.label}
+                        </span>
+                        <input
+                          type="text"
+                          aria-label={`Hodnota atribútu ${stat.label}`}
+                          value={stat.value}
+                          onChange={(e) => {
+                            const nextStats = draftStats.map((s, sIdx) =>
+                              sIdx === idx ? { ...s, value: e.target.value } : s
+                            );
+                            onUpdateDraft({ stats: nextStats });
+                          }}
+                          className="flex-1 min-w-0 border-0 bg-transparent text-ink text-[0.84rem] font-black outline-none select-text"
+                        />
+                        <select
+                          aria-label={`Hviezdičky atribútu ${stat.label}`}
+                          value={stat.stars}
+                          onChange={(e) => {
+                            const stars = Math.max(
+                              1,
+                              Math.min(5, Number(e.target.value) || 3)
+                            );
+                            const nextStats = draftStats.map((s, sIdx) =>
+                              sIdx === idx ? { ...s, stars } : s
+                            );
+                            onUpdateDraft({ stats: nextStats });
+                          }}
+                          className="border border-elevated rounded-[10px] bg-surface text-brand-yellow px-1.5 py-1 text-[0.78rem] font-black outline-none shrink-0"
+                        >
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <option key={n} value={n}>
+                              {'★'.repeat(n)} ({n})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </>
         )}
 

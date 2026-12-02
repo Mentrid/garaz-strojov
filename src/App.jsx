@@ -19,6 +19,7 @@ import {
   findMatchingExistingMachine,
   buildMergedMachineRecord,
   removeEntryFromMachine,
+  normalizeMachineStats,
 } from './categories.js';
 import { getCategoryVisual } from './icons.js';
 import {
@@ -406,6 +407,13 @@ export default function App() {
       );
       const subMeta = getSubcategoryMeta(resolvedTaxonomy.category);
 
+      const cleanStats = isToy
+        ? []
+        : normalizeMachineStats(targetDraft.stats, {
+            isToy: false,
+            category: resolvedTaxonomy.category,
+          });
+
       let finalRecord = normalizeMachineRecord({
         id: recordId,
         exactName: (
@@ -435,6 +443,7 @@ export default function App() {
         capacityOrReach: isToy
           ? ''
           : (targetDraft.capacityOrReach || 'Štandardný výkon').trim(),
+        ...(cleanStats.length > 0 ? { stats: cleanStats } : {}),
         location: isToy ? '' : (targetDraft.location || 'Poprad').trim(),
         lat: isToy ? null : targetDraft.lat ?? 49.0558,
         lng: isToy ? null : targetDraft.lng ?? 20.2986,
@@ -722,6 +731,7 @@ export default function App() {
         chassis: '',
         weight: '',
         capacityOrReach: '',
+        stats: [],
         location: 'Zisťujem polohu...',
         lat: 49.0512,
         lng: 20.2967,
@@ -1811,6 +1821,12 @@ export default function App() {
       chassis: m.chassis || '',
       weight: m.weight || '',
       capacityOrReach: m.capacityOrReach || '',
+      stats: isToy
+        ? []
+        : normalizeMachineStats(m.stats, {
+            isToy: false,
+            category: resolved.category,
+          }),
       location: activeEntry.location || m.location || 'Poprad',
       lat: activeEntry.lat ?? m.lat ?? 49.0558,
       lng: activeEntry.lng ?? m.lng ?? 20.2986,

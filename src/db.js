@@ -249,10 +249,22 @@ export function prepareMachineForFirestore(machine, uid = null) {
     })
   );
 
+  const compactStats = Array.isArray(normalized.stats)
+    ? normalized.stats.map((stat) =>
+        sanitizeForFirestore({
+          key: stat.key,
+          label: stat.label,
+          value: stat.value,
+          stars: stat.stars,
+        })
+      )
+    : undefined;
+
   return sanitizeForFirestore({
     ...normalized,
     photo: entries[0]?.photo || normalized.photo || '',
     entries: compactEntries,
+    ...(compactStats && compactStats.length > 0 ? { stats: compactStats } : {}),
     ...(uid ? { uid } : {}),
     updatedAt: Date.now(),
   });

@@ -1,8 +1,49 @@
 import React from 'react';
-import { getMachineEntries } from '../categories.js';
+import {
+  getMachineEntries,
+  normalizeMachineStats,
+  getShortStatLabel,
+} from '../categories.js';
 import { getCategoryVisual } from '../icons.js';
 import { isToyRecord } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
+
+function StatMiniIcon({ statKey }) {
+  if (statKey === 'power') {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="currentColor"
+        className="w-3 h-3 shrink-0 text-amber-400"
+        aria-hidden="true"
+      >
+        <path d="M9.3 1.5L3.2 8.7h4.1l-.7 5.8 6.2-7.3H8.7l.6-5.7z" />
+      </svg>
+    );
+  }
+  if (statKey === 'weight') {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="currentColor"
+        className="w-3 h-3 shrink-0 text-sky-400"
+        aria-hidden="true"
+      >
+        <path d="M8 2.2a2.1 2.1 0 0 0-1.7 3.3H4.1L2.5 13.5h11l-1.6-8H9.7A2.1 2.1 0 0 0 8 2.2zm0 1.4a.7.7 0 1 1 0 1.4.7.7 0 0 1 0-1.4z" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      className="w-3 h-3 shrink-0 text-emerald-400"
+      aria-hidden="true"
+    >
+      <path d="M10.8 2.1a3.2 3.2 0 0 0-3.8 4.4L2.6 10.9a1.4 1.4 0 1 0 2 2l4.4-4.4a3.2 3.2 0 0 0 4.4-3.8l-1.8 1.8-1.5-.4-.4-1.5 1.1-2.5z" />
+    </svg>
+  );
+}
 
 export default function MachineCard({ machine, onOpen }) {
   const isToy = isToyRecord(machine);
@@ -14,6 +55,10 @@ export default function MachineCard({ machine, onOpen }) {
     machine.exactName ||
     machine.name ||
     (isToy ? 'Hračkársky stroj' : 'Pracovný stroj');
+  const stats = normalizeMachineStats(machine.stats, {
+    isToy,
+    category: machine.category,
+  });
 
   return (
     <button
@@ -86,6 +131,47 @@ export default function MachineCard({ machine, onOpen }) {
       >
         {exactName}
       </h2>
+
+      {!isToy && stats.length > 0 && (
+        <div
+          data-card-stats="true"
+          className="machine-card-stats w-full pt-1.5 flex flex-col gap-1"
+        >
+          {stats.map((stat, idx) => {
+            const shortLabel = getShortStatLabel(stat, idx, machine.category);
+            return (
+              <div
+                key={`${stat.key || idx}-${stat.label}`}
+                title={`${stat.label}: ${stat.value}`}
+                className="flex items-center justify-between gap-1.5 min-w-0 leading-none"
+              >
+                <span className="inline-flex items-center gap-1 min-w-0 text-[0.67rem] font-extrabold text-muted">
+                  <StatMiniIcon statKey={stat.key} />
+                  <span className="truncate">{shortLabel}</span>
+                </span>
+                <span
+                  aria-label={`${stat.label}: ${stat.stars} z 5 hviezdičiek`}
+                  className="inline-flex items-center gap-[1px] shrink-0 text-[0.72rem] tracking-[-0.04em]"
+                >
+                  {[1, 2, 3, 4, 5].map((starIndex) => (
+                    <span
+                      key={starIndex}
+                      className={
+                        starIndex <= stat.stars
+                          ? 'stat-star-filled'
+                          : 'stat-star-empty'
+                      }
+                      aria-hidden="true"
+                    >
+                      ★
+                    </span>
+                  ))}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </button>
   );
 }

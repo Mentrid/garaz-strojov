@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { TOYS_GROUP, getMachineEntries } from '../categories.js';
+import {
+  TOYS_GROUP,
+  getMachineEntries,
+  normalizeMachineStats,
+} from '../categories.js';
 import { getCategoryVisual, getGroupVisual } from '../icons.js';
 import {
   isToyRecord,
@@ -223,6 +227,10 @@ export default function MachineDetailModal({
   const originalMachineName = String(machine.originalMachineName || '').trim();
   const toyManufacturer = String(machine.toyManufacturer || '').trim();
   const toyDimensions = String(machine.toyDimensions || '').trim();
+  const machineStats = normalizeMachineStats(machine.stats, {
+    isToy,
+    category: machine.category,
+  });
 
   const toyCells = [];
   if (isToy) {
@@ -502,6 +510,32 @@ export default function MachineDetailModal({
                   </p>
                 </div>
 
+                {machineStats.length > 0 && (
+                  <div
+                    data-detail-stats="true"
+                    className="flex flex-col gap-1.5"
+                  >
+                    <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.05em] text-muted">
+                      Technické parametre
+                    </span>
+                    <div className="bg-surface rounded-[16px] px-3.5 py-2.5 flex flex-col divide-y divide-elevated/80">
+                      {machineStats.map((stat, idx) => (
+                        <div
+                          key={`${stat.key || idx}-${stat.label}`}
+                          className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0"
+                        >
+                          <span className="text-[0.82rem] font-bold text-muted">
+                            {stat.label}:
+                          </span>
+                          <span className="text-[0.86rem] font-black text-heading text-right">
+                            {stat.value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="bg-surface rounded-[14px] px-3 py-2.5 flex flex-col gap-0.5">
                     <span className="text-[0.66rem] font-extrabold uppercase tracking-[0.04em] text-muted">
@@ -520,22 +554,26 @@ export default function MachineDetailModal({
                       {machine.chassis || 'Stavebný podvozok'}
                     </span>
                   </div>
-                  <div className="bg-surface rounded-[14px] px-3 py-2.5 flex flex-col gap-0.5">
-                    <span className="text-[0.66rem] font-extrabold uppercase tracking-[0.04em] text-muted">
-                      Hmotnosť
-                    </span>
-                    <span className="text-[0.84rem] font-black text-ink break-words">
-                      {machine.weight || 'Neuvedená'}
-                    </span>
-                  </div>
-                  <div className="bg-surface rounded-[14px] px-3 py-2.5 flex flex-col gap-0.5">
-                    <span className="text-[0.66rem] font-extrabold uppercase tracking-[0.04em] text-muted">
-                      Výkon / Dosah
-                    </span>
-                    <span className="text-[0.84rem] font-black text-ink break-words">
-                      {machine.capacityOrReach || machine.powerStat || 'Štandardný'}
-                    </span>
-                  </div>
+                  {machineStats.length === 0 && (
+                    <>
+                      <div className="bg-surface rounded-[14px] px-3 py-2.5 flex flex-col gap-0.5">
+                        <span className="text-[0.66rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                          Hmotnosť
+                        </span>
+                        <span className="text-[0.84rem] font-black text-ink break-words">
+                          {machine.weight || 'Neuvedená'}
+                        </span>
+                      </div>
+                      <div className="bg-surface rounded-[14px] px-3 py-2.5 flex flex-col gap-0.5">
+                        <span className="text-[0.66rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                          Výkon / Dosah
+                        </span>
+                        <span className="text-[0.84rem] font-black text-ink break-words">
+                          {machine.capacityOrReach || machine.powerStat || 'Štandardný'}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </>
             )}

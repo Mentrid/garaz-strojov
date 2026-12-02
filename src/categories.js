@@ -752,6 +752,110 @@ export function findMatchingExistingMachine(machines = [], candidate = null) {
 }
 
 /**
+ * Špecifický 3. porovnávací atribút práce pre každú z 20 podkategórií strojov
+ * (kategória „Hračky“ tieto atribúty nemá).
+ */
+export const SUBCATEGORY_WORK_STAT_SPEC = {
+  Bagre: { label: 'Objem lyžice', shortLabel: 'Lyžica', unit: 'm³', example: '0,3 m³' },
+  Nakladače: { label: 'Nosnosť nakladača', shortLabel: 'Nosnosť', unit: 't', example: '4,5 t' },
+  Buldozéry: { label: 'Šírka radlice', shortLabel: 'Radlica', unit: 'm', example: '3,6 m' },
+  'Žeriavy a plošiny': { label: 'Nosnosť / Dosah', shortLabel: 'Dosah', unit: 'm', example: '35 m' },
+  'Miešačky a betón': { label: 'Objem bubna', shortLabel: 'Bubon', unit: 'm³', example: '8 m³' },
+  'Valce a cestári': { label: 'Šírka valca', shortLabel: 'Valec', unit: 'm', example: '2,1 m' },
+  'Špeciálne stroje': { label: 'Pracovný dosah', shortLabel: 'Dosah', unit: 'm', example: '15 m' },
+  Sklápače: { label: 'Nosnosť korby', shortLabel: 'Korba', unit: 't', example: '15 t' },
+  'Kamióny a valníky': { label: 'Nosnosť nákladu', shortLabel: 'Náklad', unit: 't', example: '24 t' },
+  Cisterny: { label: 'Objem nádrže', shortLabel: 'Nádrž', unit: 'tis. l', example: '18 tis. l' },
+  'Odťahovky a prepravníky': { label: 'Nosnosť plošiny', shortLabel: 'Plošina', unit: 't', example: '12 t' },
+  'Vysokozdvižné vozíky': { label: 'Nosnosť vidiel', shortLabel: 'Vidly', unit: 't', example: '3 t' },
+  Traktory: { label: 'Ťažná sila', shortLabel: 'Ťah', unit: 't', example: '12 t' },
+  'Kombajny a zberače': { label: 'Šírka lišty', shortLabel: 'Lišta', unit: 'm', example: '7,5 m' },
+  'Lesné stroje': { label: 'Dosah ramena', shortLabel: 'Rameno', unit: 'm', example: '10 m' },
+  'Kosačky a záhrada': { label: 'Šírka záberu', shortLabel: 'Záber', unit: 'm', example: '1,2 m' },
+  Smetiari: { label: 'Objem nadstavby', shortLabel: 'Objem', unit: 'm³', example: '20 m³' },
+  'Zametacie a čistiace autá': { label: 'Objem zásobníka', shortLabel: 'Zásobník', unit: 'm³', example: '5 m³' },
+  'Snežné pluhy a sypače': { label: 'Šírka radlice', shortLabel: 'Radlica', unit: 'm', example: '3,2 m' },
+  'Ratraky a horské stroje': { label: 'Šírka radlice', shortLabel: 'Radlica', unit: 'm', example: '4,5 m' },
+};
+
+export function getWorkStatSpecForCategory(categoryName) {
+  const sub = getSubcategoryMeta(categoryName);
+  return (
+    SUBCATEGORY_WORK_STAT_SPEC[sub?.name] ||
+    SUBCATEGORY_WORK_STAT_SPEC[categoryName] || {
+      label: 'Pracovný výkon',
+      shortLabel: 'Práca',
+      unit: '',
+      example: '10 t',
+    }
+  );
+}
+
+export function getShortStatLabel(stat, idx, categoryName = '') {
+  if (stat?.key === 'power' || idx === 0) return 'Výkon';
+  if (stat?.key === 'weight' || idx === 1) return 'Hmotnosť';
+  const spec = getWorkStatSpecForCategory(categoryName);
+  const rawLabel = String(stat?.label || '').trim();
+  if (
+    rawLabel &&
+    normalizeSlovakKey(rawLabel) === normalizeSlovakKey(spec.label)
+  ) {
+    return spec.shortLabel;
+  }
+  if (rawLabel && rawLabel.length <= 12) return rawLabel;
+  return spec.shortLabel || rawLabel || 'Práca';
+}
+
+/**
+ * Normalizuje pole 3 porovnávacích atribútov (`stats`) pre reálne pracovné stroje.
+ * Pre hračky (`isToy === true`) alebo staršie záznamy bez `stats` vráti prázdne pole `[]`.
+ */
+export function normalizeMachineStats(
+  rawStats,
+  { isToy = false, category = '' } = {}
+) {
+  if (isToy) return [];
+  if (!Array.isArray(rawStats) || rawStats.length === 0) return [];
+
+  const workSpec = getWorkStatSpecForCategory(category);
+  const defaultMeta = [
+    { key: 'power', label: 'Výkon motora' },
+    { key: 'weight', label: 'Hmotnosť' },
+    { key: 'work', label: workSpec.label },
+  ];
+
+  const normalized = [];
+  for (let i = 0; i < Math.min(rawStats.length, 3); i += 1) {
+    const item = rawStats[i];
+    if (!item || typeof item !== 'object') continue;
+    const fallback = defaultMeta[i] || defaultMeta[2];
+    const label = fixTraktorBagerSpelling(
+      String(item.label || item.name || fallback.label).trim()
+    );
+    const value = fixTraktorBagerSpelling(
+      String(item.value ?? '').trim()
+    );
+    const parsedStars = Number(item.stars);
+    const stars = Number.isFinite(parsedStars)
+      ? Math.max(1, Math.min(5, Math.round(parsedStars)))
+      : 3;
+
+    if (!label || !value) continue;
+    normalized.push({
+      key:
+        item.key === 'power' || item.key === 'weight' || item.key === 'work'
+          ? item.key
+          : fallback.key,
+      label,
+      value,
+      stars,
+    });
+  }
+
+  return normalized;
+}
+
+/**
  * Zlúči nový nález stroja do existujúceho záznamu rovnakého modelu.
  * Najnovšia fotka sa zaradí na 1. miesto (`entries[0]`) ako titulka karty.
  */
@@ -774,6 +878,20 @@ export function buildMergedMachineRecord(existing, incoming) {
     : existingEntries;
   const cover = mergedEntries[0] || newEntry;
 
+  const existingStats = normalizeMachineStats(existing.stats, {
+    isToy,
+    category: existing.category,
+  });
+  const incomingStats = normalizeMachineStats(incoming.stats, {
+    isToy,
+    category: existing.category || incoming.category,
+  });
+  const mergedStats = isToy
+    ? []
+    : existingStats.length > 0
+    ? existingStats
+    : incomingStats;
+
   return normalizeMachineRecord({
     ...existing,
     photo: cover.photo || existing.photo,
@@ -792,6 +910,7 @@ export function buildMergedMachineRecord(existing, incoming) {
     capacityOrReach: isToy
       ? ''
       : existing.capacityOrReach || incoming.capacityOrReach || '',
+    ...(mergedStats.length > 0 ? { stats: mergedStats } : {}),
     entries: mergedEntries,
   });
 }
@@ -824,7 +943,7 @@ export function removeEntryFromMachine(machine, entryIndex) {
 
 /**
  * Normalizuje celý objekt stroja zo staršej verzie DB (Firestore, IndexedDB)
- * bez straty alebo orezania používateľských dát (vrátane názvu exactName, entries a príznakov hračiek/makiet).
+ * bez straty alebo orezania používateľských dát (vrátane názvu exactName, entries, stats a príznakov hračiek/makiet).
  */
 export function normalizeMachineRecord(record) {
   if (!record || typeof record !== 'object') return record;
@@ -878,8 +997,12 @@ export function normalizeMachineRecord(record) {
     category: resolved.category,
   });
   const cover = hydratedEntries[0] || null;
+  const normalizedStats = normalizeMachineStats(record.stats, {
+    isToy: inferredToy,
+    category: resolved.category,
+  });
 
-  return {
+  const normalizedRecord = {
     ...record,
     ...(cleanedExactName !== undefined ? { exactName: cleanedExactName } : {}),
     ...(cleanedName !== undefined ? { name: cleanedName } : {}),
@@ -900,6 +1023,14 @@ export function normalizeMachineRecord(record) {
     isToyOrModel: inferredToy,
     categoryEmoji: inferredToy ? '🧸' : record.categoryEmoji || subMeta.emoji || '🚜',
   };
+
+  if (normalizedStats.length > 0) {
+    normalizedRecord.stats = normalizedStats;
+  } else {
+    delete normalizedRecord.stats;
+  }
+
+  return normalizedRecord;
 }
 
 export function getRankTitleForCategory(categoryName) {

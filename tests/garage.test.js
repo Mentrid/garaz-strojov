@@ -19,6 +19,9 @@ import {
   findMatchingExistingMachine,
   buildMergedMachineRecord,
   removeEntryFromMachine,
+  SUBCATEGORY_WORK_STAT_SPEC,
+  getWorkStatSpecForCategory,
+  normalizeMachineStats,
 } from '../src/categories.js';
 import { ICONS, renderIcon } from '../src/icons.js';
 import { evaluateLocalDetections } from '../src/local-detector.js';
@@ -422,6 +425,76 @@ test('temporary test file-upload feature flag defaults ON, toggles via storage, 
     readAllowFileUploadPreference(mockStorage, { VITE_ALLOW_FILE_UPLOAD: 'false' }),
     false
   );
+});
+
+test('3 comparative machine stats cover all 20 subcategories, clamp stars 1-5, exclude toys, and exist in AI schemas', () => {
+  for (const subName of ALL_SUBCATEGORY_NAMES) {
+    assert.ok(
+      SUBCATEGORY_WORK_STAT_SPEC[subName]?.label,
+      `Missing work stat spec for subcategory: ${subName}`
+    );
+    assert.ok(
+      getWorkStatSpecForCategory(subName)?.shortLabel,
+      `Missing shortLabel for subcategory: ${subName}`
+    );
+  }
+
+  const normalized = normalizeMachineStats(
+    [
+      { label: 'Výkon motora', value: '110 HP', stars: 3 },
+      { label: 'Hmotnosť', value: '8,5 t', stars: 9 },
+      { label: 'Objem lyžice', value: '0,3 m³', stars: 0 },
+    ],
+    { isToy: false, category: 'Bagre' }
+  );
+  assert.equal(normalized.length, 3);
+  assert.deepEqual(
+    normalized.map((s) => [s.key, s.label, s.value, s.stars]),
+    [
+      ['power', 'Výkon motora', '110 HP', 3],
+      ['weight', 'Hmotnosť', '8,5 t', 5],
+      ['work', 'Objem lyžice', '0,3 m³', 1],
+    ]
+  );
+
+  // Toys and legacy records without stats produce empty array
+  assert.deepEqual(
+    normalizeMachineStats(normalized, { isToy: true, category: 'Bagre' }),
+    []
+  );
+  assert.deepEqual(
+    normalizeMachineStats(undefined, { isToy: false, category: 'Bagre' }),
+    []
+  );
+
+  // normalizeMachineRecord keeps stats on real machines and strips them on toys
+  const realRec = normalizeMachineRecord({
+    id: 'm-stat-1',
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: false,
+    photo: 'data:image/jpeg;base64,A',
+    stats: normalized,
+  });
+  assert.equal(realRec.stats?.length, 3);
+
+  const toyRec = normalizeMachineRecord({
+    id: 'm-stat-toy',
+    exactName: 'Bruder JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: true,
+    photo: 'data:image/jpeg;base64,B',
+    stats: normalized,
+  });
+  assert.equal(toyRec.stats, undefined);
+
+  // Both API and client Gemini schemas include stats
+  const apiSrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
+  const geminiSrc = fs.readFileSync(path.join(rootDir, 'src/gemini.js'), 'utf8');
+  assert.ok(apiSrc.includes('stats: {') && apiSrc.includes('Objem lyžice'));
+  assert.ok(geminiSrc.includes('stats: {') && geminiSrc.includes('Objem lyžice'));
 });
 
 

@@ -7,6 +7,7 @@ import {
   normalizeSlovakKey,
   fixTraktorBagerSpelling,
   stripMachineTypePrefixFromName,
+  normalizeMachineStats,
 } from './categories.js';
 
 const API_KEY_STORAGE = 'garaz_gemini_api_key';
@@ -61,9 +62,9 @@ DVOJÚROVŇOVÁ STROMOVÁ TAXONÓMIA STROJOV (4 skupiny → 20 podkategórií):
 Pravidlá klasifikácie ("status", "group", "category", "isToyOrModel" a "confidence"):
 0. KONTROLA AUTENTICITY FOTKY (ZÁKAZ OBRAZOVIEK A 2D OBRÁZKOV — NAJVYŠŠIA PRIORITA!):
    - Dôkladne skontroluj, či nejde o FOTKU OBRAZOVKY (TV, monitor, notebook, tablet, mobil — mriežka pixelov, moiré efekt, odlesk displeja, rám obrazovky, YouTube/video lišta, tlačidlo play, titulky, logo TV alebo rozhranie aplikácie) ALEBO o ODFOTENÝ 2D OBRÁZOK (tlačená fotografia, plagát na stene, stránka knihy, ilustrácia/kresba, krabica/obal od hračky — viditeľný okraj papiera, lesk fotopapiera, prehnutie, štruktúra tlače, plochá 2D perspektíva, reklamný text alebo grafika).
-   - Ak ide o obrazovku, tlačenú fotku, plagát, knihu, krabicu alebo kresbu → VŽDY vráť "status": "screen_or_picture", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, nízku "confidence" (pod 0.3) a do "retryHint" napíš krátku hravú 1–2 vetnú hlášku v slovenčine pre 3-ročné dieťa (napr. že stroj na plagáte alebo v televízore nevie naštartovať, nech odfotíme skutočný stroj vonku alebo jeho hračku).
+   - Ak ide o obrazovku, tlačenú fotku, plagát, knihu, krabicu alebo kresbu → VŽDY vráť "status": "screen_or_picture", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.3) a do "retryHint" napíš krátku hravú 1–2 vetnú hlášku v slovenčine pre 3-ročné dieťa (napr. že stroj na plagáte alebo v televízore nevie naštartovať, nech odfotíme skutočný stroj vonku alebo jeho hračku).
    - DÔLEŽITÉ ODLÍŠENIE: Fyzická 3D hračka alebo model pracovného stroja (položený na koberci, stole, podlahe či v piesku) JE POVOLENÝ ("status": "ok", "isToyOrModel": true). Zamietaj iba ploché 2D obrázky, obaly/krabice, knihy, kresby a displeje!
-1. SKUTOČNÝ PRACOVNÝ ALEBO ÚŽITKOVÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" od 0.0 do 1.0, vyber presne jednu zo 4 skupín "group" a presne jednu z 20 podkategórií "category" vyššie (pre netypické pracovné stroje použi "group": "stavba" a "category": "Špeciálne stroje") a vyplň štandardné polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "").
+1. SKUTOČNÝ PRACOVNÝ ALEBO ÚŽITKOVÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" od 0.0 do 1.0, vyber presne jednu zo 4 skupín "group" a presne jednu z 20 podkategórií "category" vyššie (pre netypické pracovné stroje použi "group": "stavba" a "category": "Špeciálne stroje") a vyplň štandardné polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "") aj pole "stats" s presne 3 porovnávacími atribútmi.
 2. FYZICKÁ 3D MAKETA ALEBO HRAČKA PRACOVNÉHO STROJA (napr. Bruder bager, SIKU traktor, LEGO Technic žeriav, plastový sklápač na piesok, kovový model domiešavača):
    - Nastav "status": "ok", "isMachine": true, "isToyOrModel": true.
    - Nastav "group" a "category" presne podľa typu pracovného stroja z 20 podkategórií vyššie (napr. hračkársky bager → "group": "stavba", "category": "Bagre"; hračkársky traktor → "group": "pole-les", "category": "Traktory").
@@ -74,11 +75,44 @@ Pravidlá klasifikácie ("status", "group", "category", "isToyOrModel" a "confid
      * Nastav "isExactReplica": true, "originalMachineName": značka a model skutočného stroja (napr. "JCB 3CX"), "exactName": značka a model (napr. "Bruder JCB 3CX" alebo "JCB 3CX"), "shortDescription": 1 výstižná veta o hračke, "detailedDescription": 1–2 zaujímavé vety o skutočnej predlohe.
    - Ak ide o OSTATNÚ / BEŽNÚ HRAČKU stroja:
      * Nastav "isExactReplica": false, "originalMachineName": "", "exactName": čistý krátky typ hračky (napr. "Traktor bager", "Plastový sklápač"), "shortDescription": 1 jednoduchá veta, "detailedDescription": "".
-   - Pri všetkých hračkách ("isToyOrModel": true) nechaj "chassis": "", "weight": "", "capacityOrReach": "".
-3. Ak je fotka príliš rozmazaná, príliš tmavá alebo je objekt príliš ďaleko na spoľahlivé rozpoznanie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, nízku "confidence" (pod 0.45) a do "retryHint" napíš krátku veselú 1–2 vetnú hlášku pre 3-ročné dieťa.
-4. Ak na fotke NIE JE pracovný stroj ani hračka pracovného stroja (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, stena, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, nízku "confidence" a do "retryHint" napíš hravú 1–2 vetnú hlášku pre 3-ročné dieťa (že hľadáme bager, traktor, žeriav alebo nákladiak).
-5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
+   - Pri všetkých hračkách ("isToyOrModel": true) nechaj "chassis": "", "weight": "", "capacityOrReach": "" a "stats": [].
+3. Ak je fotka príliš rozmazaná, príliš tmavá alebo je objekt príliš ďaleko na spoľahlivé rozpoznanie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.45) a do "retryHint" napíš krátku veselú 1–2 vetnú hlášku pre 3-ročné dieťa.
+4. Ak na fotke NIE JE pracovný stroj ani hračka pracovného stroja (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, stena, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" a do "retryHint" napíš hravú 1–2 vetnú hlášku pre 3-ročné dieťa (že hľadáme bager, traktor, žeriav alebo nákladiak).
+5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
 6. PRAVOPISNÉ PRAVIDLO: Nikdy nepoužívaj nesprávny tvar „traktorbagor“ (ani jeho skloňovanie). Pre tento typ stroja vždy používaj výhradne správny slovenský tvar „traktor bager“ (v množnom čísle „traktor bagre“).
+
+POROVNÁVACIE ATRIBÚTY ("stats") — IBA PRE SKUTOČNÉ STROJE ("isToyOrModel": false a "status": "ok"):
+- Vráť pole "stats" s PRESNE 3 objektmi v tomto poradí:
+  1. {"label": "Výkon motora", "value": "<odhad v HP, napr. 110 HP>", "stars": <1..5>}
+  2. {"label": "Hmotnosť", "value": "<odhad v tonách so slovenskou desatinnou čiarkou, napr. 8,5 t>", "stars": <1..5>}
+  3. Špecifický atribút práce presne podľa zvolenej podkategórie "category" s reálnou odhadnutou hodnotou a jednotkou:
+     - Bagre → "Objem lyžice" (v m³, napr. "0,3 m³")
+     - Nakladače → "Nosnosť nakladača" (v t, napr. "4,5 t")
+     - Buldozéry → "Šírka radlice" (v m, napr. "3,6 m")
+     - Žeriavy a plošiny → "Nosnosť / Dosah" (v m alebo t, napr. "35 m" alebo "40 t")
+     - Miešačky a betón → "Objem bubna" (v m³, napr. "8 m³")
+     - Valce a cestári → "Šírka valca" (v m, napr. "2,1 m")
+     - Špeciálne stroje → "Pracovný dosah" (v m alebo t, napr. "15 m")
+     - Sklápače → "Nosnosť korby" (v t, napr. "15 t")
+     - Kamióny a valníky → "Nosnosť nákladu" (v t, napr. "24 t")
+     - Cisterny → "Objem nádrže" (v tis. l, napr. "18 tis. l")
+     - Odťahovky a prepravníky → "Nosnosť plošiny" (v t, napr. "12 t")
+     - Vysokozdvižné vozíky → "Nosnosť vidiel" (v t, napr. "3 t")
+     - Traktory → "Ťažná sila" (v t, napr. "12 t")
+     - Kombajny a zberače → "Šírka lišty" (v m, napr. "7,5 m")
+     - Lesné stroje → "Dosah ramena" (v m, napr. "10 m")
+     - Kosačky a záhrada → "Šírka záberu" (v m, napr. "1,2 m")
+     - Smetiari → "Objem nadstavby" (v m³, napr. "20 m³")
+     - Zametacie a čistiace autá → "Objem zásobníka" (v m³, napr. "5 m³")
+     - Snežné pluhy a sypače → "Šírka radlice" (v m, napr. "3,2 m")
+     - Ratraky a horské stroje → "Šírka radlice" (v m, napr. "4,5 m")
+- STUPNICA HVIEZDIČIEK ("stars", celé číslo 1 až 5 v rámci danej podkategórie):
+  * 1 = mini (najmenšie / kompaktné stroje v podkategórii, napr. minibager 1–3 t)
+  * 2 = malý (menšie stroje, napr. menší kolesový bager / malotraktor)
+  * 3 = stredný (bežná stredná trieda, napr. JCB 3CX/4CX, štandardný 20 t bager alebo bežný sklápač)
+  * 4 = veľký (výkonné veľké stroje, napr. 30–40 t pásové rýpadlo, veľký ťahač alebo silný traktor 250+ HP)
+  * 5 = gigant (ťažké / najväčšie stroje v podkategórii, napr. lomový gigant, ťažký buldozér či najväčší kombajn)
+- Pre hračky ("isToyOrModel": true) alebo ne-stroje ("status" !== "ok") vráť VŽDY prázdne pole "stats": [].
 
 Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
 - "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine", "screen_or_picture".
@@ -101,7 +135,8 @@ Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
 - "detailedDescription": pri skutočnom stroji 2–3 vety o type stroja, jeho častiach a práci; pri presnej replike 1–2 vety o skutočnej predlohe; pri bežných hračkách "".
 - "chassis": typ podvozku pri skutočnom stroji (pri hračkách "").
 - "weight": odhadovaná hmotnosť pri skutočnom stroji (pri hračkách "").
-- "capacityOrReach": hlavný technický údaj pri skutočnom stroji (pri hračkách "").`;
+- "capacityOrReach": hlavný technický údaj pri skutočnom stroji (pri hračkách "").
+- "stats": pole 3 objektov { "label", "value", "stars" } pre skutočný stroj (pre hračky a ne-stroje []).`;
 }
 
 export const MACHINE_VISION_PROMPT = buildMachineVisionPrompt();
@@ -149,6 +184,20 @@ const VISION_RESPONSE_SCHEMA = {
     chassis: { type: 'STRING' },
     weight: { type: 'STRING' },
     capacityOrReach: { type: 'STRING' },
+    stats: {
+      type: 'ARRAY',
+      description:
+        'Pre skutočné pracovné stroje (isToyOrModel === false) presne 3 porovnávacie atribúty: 1. Výkon motora (v HP), 2. Hmotnosť (v t), 3. Špecifický atribút práce pre danú podkategóriu; každý s hodnotením stars 1–5 (1=mini, 2=malý, 3=stredný, 4=veľký, 5=gigant). Pre hračky alebo ne-stroje vráť prázdne pole [].',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          label: { type: 'STRING' },
+          value: { type: 'STRING' },
+          stars: { type: 'INTEGER' },
+        },
+        required: ['label', 'value', 'stars'],
+      },
+    },
   },
   required: [
     'status',
@@ -170,6 +219,7 @@ const VISION_RESPONSE_SCHEMA = {
     'chassis',
     'weight',
     'capacityOrReach',
+    'stats',
   ],
 };
 
@@ -573,6 +623,12 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     weight: isMachine && !isToyOrModel ? parsed?.weight || parsed?.powerStat || '' : '',
     capacityOrReach:
       isMachine && !isToyOrModel ? parsed?.capacityOrReach || parsed?.reachStat || '' : '',
+    stats: isMachine
+      ? normalizeMachineStats(parsed?.stats, {
+          isToy: isToyOrModel,
+          category: resolvedTaxonomy.category,
+        })
+      : [],
     ...extra,
   };
 }
@@ -601,6 +657,7 @@ function buildEmptyErrorResult(mode, errorMessage, extra = {}) {
     chassis: '',
     weight: '',
     capacityOrReach: '',
+    stats: [],
     errorMessage,
     ...extra,
   };
