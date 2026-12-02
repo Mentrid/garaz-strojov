@@ -8,9 +8,14 @@ export const CATEGORY_GROUPS = [
   {
     id: 'stavba',
     label: 'Stavba',
+    subtitle: 'Bagre, žeriavy...',
+    subtitleClass: 'text-[#2b1b00]',
     icon: 'group-stavba',
     bg: '#FFB800',
     ledge: '#9E7200',
+    cardLedge: '#B46900',
+    gradient: 'linear-gradient(180deg, #ffde59 0%, #ffb703 58%, #e5980b 100%)',
+    badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #fff4cc 68%, #ffd970 100%)',
     text: '#1F1600',
     subcategories: [
       {
@@ -60,9 +65,14 @@ export const CATEGORY_GROUPS = [
   {
     id: 'nakladiaky',
     label: 'Nákladiaky',
+    subtitle: 'Sklápače, cisterny...',
+    subtitleClass: 'text-white/95',
     icon: 'group-nakladiaky',
     bg: '#FF5500',
     ledge: '#822700',
+    cardLedge: '#9A2500',
+    gradient: 'linear-gradient(180deg, #ff7e47 0%, #f94c10 58%, #d93805 100%)',
+    badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #ffe6db 68%, #ffb494 100%)',
     text: '#FFFFFF',
     subcategories: [
       {
@@ -100,9 +110,14 @@ export const CATEGORY_GROUPS = [
   {
     id: 'pole-les',
     label: 'Pole a les',
+    subtitle: 'Traktory, kombajny...',
+    subtitleClass: 'text-white/95',
     icon: 'group-pole-les',
     bg: '#2ECC71',
     ledge: '#188A48',
+    cardLedge: '#0E7032',
+    gradient: 'linear-gradient(180deg, #52e389 0%, #22c55e 58%, #159a47 100%)',
+    badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #dcfce7 68%, #9be9b7 100%)',
     text: '#052E16',
     subcategories: [
       {
@@ -134,9 +149,14 @@ export const CATEGORY_GROUPS = [
   {
     id: 'mesto-zima',
     label: 'Mesto a zima',
+    subtitle: 'Smetiari, pluhy...',
+    subtitleClass: 'text-[#052f3a]',
     icon: 'group-mesto-zima',
     bg: '#00D8F1',
     ledge: '#007A89',
+    cardLedge: '#00738A',
+    gradient: 'linear-gradient(180deg, #62f2ff 0%, #06cbe5 58%, #00a3bf 100%)',
+    badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #dffaff 68%, #9ae9f7 100%)',
     text: '#04252E',
     subcategories: [
       {
@@ -173,6 +193,9 @@ export const TOYS_GROUP = {
   icon: 'group-hracky',
   bg: '#8B5CF6',
   ledge: '#5B21B6',
+  cardLedge: '#4C1D95',
+  gradient: 'linear-gradient(180deg, #b882ff 0%, #8b4cf6 58%, #6d28d9 100%)',
+  badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #f3e8ff 68%, #d8b4fe 100%)',
   text: '#FFFFFF',
 };
 
@@ -182,6 +205,9 @@ export const PARKING_GROUP = {
   icon: 'group-parkovisko',
   bg: '#2563EB',
   ledge: '#1E3A8A',
+  cardLedge: '#1E3A8A',
+  gradient: 'linear-gradient(180deg, #64a8ff 0%, #2563eb 58%, #1d4ed8 100%)',
+  badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #e0f2fe 68%, #93c5fd 100%)',
   text: '#FFFFFF',
 };
 

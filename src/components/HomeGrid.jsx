@@ -3,37 +3,6 @@ import { CATEGORY_GROUPS, TOYS_GROUP, PARKING_GROUP } from '../categories.js';
 import { computeTaxonomyCounts } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
 
-const GROUP_CARD_THEMES = {
-  stavba: {
-    subtitle: 'Bagre, žeriavy...',
-    subtitleClass: 'text-[#2b1b00]',
-    gradient: 'linear-gradient(180deg, #ffde59 0%, #ffb703 58%, #e5980b 100%)',
-    ledge: '#b46900',
-    badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #fff4cc 68%, #ffd970 100%)',
-  },
-  nakladiaky: {
-    subtitle: 'Sklápače, cisterny...',
-    subtitleClass: 'text-white/95',
-    gradient: 'linear-gradient(180deg, #ff7e47 0%, #f94c10 58%, #d93805 100%)',
-    ledge: '#9a2500',
-    badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #ffe6db 68%, #ffb494 100%)',
-  },
-  'pole-les': {
-    subtitle: 'Traktory, kombajny...',
-    subtitleClass: 'text-white/95',
-    gradient: 'linear-gradient(180deg, #52e389 0%, #22c55e 58%, #159a47 100%)',
-    ledge: '#0e7032',
-    badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #dcfce7 68%, #9be9b7 100%)',
-  },
-  'mesto-zima': {
-    subtitle: 'Smetiari, pluhy...',
-    subtitleClass: 'text-[#052f3a]',
-    gradient: 'linear-gradient(180deg, #62f2ff 0%, #06cbe5 58%, #00a3bf 100%)',
-    ledge: '#00738a',
-    badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #dffaff 68%, #9ae9f7 100%)',
-  },
-};
-
 export default function HomeGrid({
   machines,
   parkedCount,
@@ -58,13 +27,12 @@ export default function HomeGrid({
         >
           {CATEGORY_GROUPS.map((g) => {
             const groupCount = counts.byGroup.get(g.id) || 0;
-            const visual = GROUP_CARD_THEMES[g.id] || {
-              subtitle: '',
-              subtitleClass: 'text-white/95',
-              gradient: `linear-gradient(180deg, ${g.bg} 0%, ${g.bg} 100%)`,
-              ledge: g.ledge,
-              badgeBg: 'radial-gradient(circle at 35% 28%, #ffffff 0%, #f1f5f9 100%)',
-            };
+            const gradient =
+              g.gradient || `linear-gradient(180deg, ${g.bg} 0%, ${g.bg} 100%)`;
+            const cardLedge = g.cardLedge || g.ledge;
+            const badgeBg =
+              g.badgeBg ||
+              'radial-gradient(circle at 35% 28%, #ffffff 0%, #f1f5f9 100%)';
 
             return (
               <button
@@ -74,8 +42,8 @@ export default function HomeGrid({
                 onClick={() => onOpenGroup(g.id)}
                 aria-label={`Otvoriť kategóriu ${g.label} (${groupCount})`}
                 style={{
-                  background: visual.gradient,
-                  boxShadow: `inset 0 2px 2px rgba(255,255,255,0.55), 0 6px 0 ${visual.ledge}, 0 12px 20px rgba(0,0,0,0.26)`,
+                  background: gradient,
+                  boxShadow: `inset 0 2px 2px rgba(255,255,255,0.55), 0 6px 0 ${cardLedge}, 0 12px 20px rgba(0,0,0,0.26)`,
                 }}
                 className="relative rounded-[26px] px-2.5 pt-11 pb-3.5 min-h-[126px] flex flex-col items-center justify-end gap-0.5 cursor-pointer text-center card-3d-glossy"
               >
@@ -89,7 +57,7 @@ export default function HomeGrid({
 
                 {/* Kruhový odznak s ikonou presahujúci cez horný okraj karty */}
                 <span
-                  style={{ background: visual.badgeBg }}
+                  style={{ background: badgeBg }}
                   className="absolute left-1/2 -top-[34px] -translate-x-1/2 w-[70px] h-[70px] rounded-full border-[3px] border-white shadow-[0_6px_14px_rgba(0,0,0,0.22),inset_0_2px_4px_rgba(255,255,255,0.9)] p-2.5 flex items-center justify-center pointer-events-none z-10"
                 >
                   <SvgIcon name={g.icon} className="w-full h-full" />
@@ -105,11 +73,13 @@ export default function HomeGrid({
                 <span className="relative z-[1] text-[1.16rem] font-black tracking-[-0.015em] leading-[1.15] text-white card-title-shadow break-words">
                   {g.label}
                 </span>
-                {visual.subtitle && (
+                {g.subtitle && (
                   <span
-                    className={`relative z-[1] text-[0.74rem] font-extrabold leading-[1.2] ${visual.subtitleClass}`}
+                    className={`relative z-[1] text-[0.74rem] font-extrabold leading-[1.2] ${
+                      g.subtitleClass || 'text-white/95'
+                    }`}
                   >
-                    {visual.subtitle}
+                    {g.subtitle}
                   </span>
                 )}
               </button>
@@ -129,10 +99,8 @@ export default function HomeGrid({
             onClick={onOpenToys}
             aria-label={`Otvoriť kategóriu ${TOYS_GROUP.label} (${counts.toysCount})`}
             style={{
-              background:
-                'linear-gradient(180deg, #b882ff 0%, #8b4cf6 58%, #6d28d9 100%)',
-              boxShadow:
-                'inset 0 2px 2px rgba(255,255,255,0.52), 0 6px 0 #4c1d95, 0 12px 20px rgba(0,0,0,0.26)',
+              background: TOYS_GROUP.gradient,
+              boxShadow: `inset 0 2px 2px rgba(255,255,255,0.52), 0 6px 0 ${TOYS_GROUP.cardLedge}, 0 12px 20px rgba(0,0,0,0.26)`,
             }}
             className="relative w-full rounded-[24px] px-3.5 py-2.5 flex items-center gap-3.5 cursor-pointer text-left card-3d-glossy"
           >
@@ -150,10 +118,7 @@ export default function HomeGrid({
             )}
 
             <span
-              style={{
-                background:
-                  'radial-gradient(circle at 35% 28%, #ffffff 0%, #f3e8ff 68%, #d8b4fe 100%)',
-              }}
+              style={{ background: TOYS_GROUP.badgeBg }}
               className="relative z-[1] w-[58px] h-[58px] rounded-full border-[3px] border-white shadow-[0_5px_12px_rgba(0,0,0,0.22)] p-2 flex items-center justify-center shrink-0"
             >
               <SvgIcon name={TOYS_GROUP.icon} className="w-full h-full" />
@@ -176,10 +141,8 @@ export default function HomeGrid({
             onClick={onOpenParking}
             aria-label={`Otvoriť priečinok ${PARKING_GROUP.label} (${parkedCount})`}
             style={{
-              background:
-                'linear-gradient(180deg, #64a8ff 0%, #2563eb 58%, #1d4ed8 100%)',
-              boxShadow:
-                'inset 0 2px 2px rgba(255,255,255,0.52), 0 6px 0 #1e3a8a, 0 12px 20px rgba(0,0,0,0.26)',
+              background: PARKING_GROUP.gradient,
+              boxShadow: `inset 0 2px 2px rgba(255,255,255,0.52), 0 6px 0 ${PARKING_GROUP.cardLedge}, 0 12px 20px rgba(0,0,0,0.26)`,
             }}
             className="relative w-full rounded-[24px] px-3.5 py-2.5 flex items-center gap-3.5 cursor-pointer text-left card-3d-glossy"
           >
@@ -191,17 +154,12 @@ export default function HomeGrid({
             </span>
 
             {/* Okrúhly odznak s počtom v pravom hornom rohu */}
-            <span
-              className="absolute -top-2.5 -right-1.5 min-w-[30px] h-[30px] px-2 rounded-full bg-gradient-to-b from-[#93c5fd] to-[#2563eb] border-[2.5px] border-white text-white text-[0.82rem] font-black shadow-md inline-flex items-center justify-center z-10"
-            >
+            <span className="absolute -top-2.5 -right-1.5 min-w-[30px] h-[30px] px-2 rounded-full bg-gradient-to-b from-[#93c5fd] to-[#2563eb] border-[2.5px] border-white text-white text-[0.82rem] font-black shadow-md inline-flex items-center justify-center z-10">
               {parkedCount}
             </span>
 
             <span
-              style={{
-                background:
-                  'radial-gradient(circle at 35% 28%, #ffffff 0%, #e0f2fe 68%, #93c5fd 100%)',
-              }}
+              style={{ background: PARKING_GROUP.badgeBg }}
               className="relative z-[1] w-[58px] h-[58px] rounded-full border-[3px] border-white shadow-[0_5px_12px_rgba(0,0,0,0.22)] p-2 flex items-center justify-center shrink-0"
             >
               <SvgIcon name={PARKING_GROUP.icon} className="w-full h-full" />
