@@ -15,13 +15,20 @@ export default function Header({
   onToggleTheme,
   onOpenSettings,
 }) {
-  const kicker = theme === 'light' ? 'Ahojček!' : 'GARÁŽ';
+  const isLight = theme === 'light';
+  const kicker = isLight ? 'Ahojček!' : 'GARÁŽ';
   const nickname = sanitizeNickname(userNickname);
   const rankTitle = getTopCategoryRankTitle(machines);
   const userInitial = ((nickname || user?.displayName || user?.email || 'U')[0] || 'U').toUpperCase();
 
   return (
-    <header className="flex items-center justify-between gap-2.5 px-[18px] pt-[calc(14px+env(safe-area-inset-top,0px))] pb-2.5 shrink-0">
+    <header
+      className={`flex items-center justify-between gap-2.5 px-[18px] pt-[calc(14px+env(safe-area-inset-top,0px))] pb-2.5 shrink-0 transition-colors ${
+        isLight
+          ? 'bg-white/45 backdrop-blur-[8px] border-b border-white/45 text-heading'
+          : ''
+      }`}
+    >
       <div className="flex items-center gap-2.5 min-w-0">
         <button
           id="btn-hardhat-home"
@@ -38,14 +45,20 @@ export default function Header({
             <h1
               id="header-user-name"
               title={nickname}
-              className="m-0 text-[1.18rem] font-black tracking-[-0.02em] text-brand-yellow truncate"
+              className={`m-0 text-[1.18rem] font-black tracking-[-0.02em] truncate ${
+                isLight ? 'text-heading' : 'text-brand-yellow'
+              }`}
             >
               {nickname}
             </h1>
             <span
               id="header-rank-title"
               className={`text-[0.73rem] font-extrabold truncate mt-0.5 ${
-                rankTitle ? 'text-heading' : 'text-muted'
+                isLight
+                  ? 'text-slate-700'
+                  : rankTitle
+                  ? 'text-heading'
+                  : 'text-muted'
               }`}
             >
               {rankTitle || 'Garáž strojov'}
@@ -53,10 +66,18 @@ export default function Header({
           </div>
         ) : (
           <div className="flex flex-col leading-[1.08] min-w-0">
-            <span className="text-[0.68rem] font-extrabold tracking-[0.06em] uppercase text-muted">
+            <span
+              className={`text-[0.68rem] font-extrabold tracking-[0.06em] uppercase ${
+                isLight ? 'text-slate-700' : 'text-muted'
+              }`}
+            >
               {kicker}
             </span>
-            <h1 className="m-0 text-[1.18rem] font-black tracking-[-0.02em] text-brand-yellow truncate">
+            <h1
+              className={`m-0 text-[1.18rem] font-black tracking-[-0.02em] truncate ${
+                isLight ? 'text-heading' : 'text-brand-yellow'
+              }`}
+            >
               Garáž strojov
             </h1>
           </div>
