@@ -156,6 +156,114 @@
   }
 }
 
+/* =========================================================
+   DREVENÁ HORNÁ LIŠTA A PLASTICKÉ 3D KARTY (HLAVNÁ OBRAZOVKA)
+   ========================================================= */
+.wood-header-board {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 226, 184, 0.06) 0px,
+      rgba(255, 226, 184, 0.06) 2px,
+      rgba(45, 22, 8, 0.08) 2px,
+      rgba(45, 22, 8, 0.08) 5px
+    ),
+    linear-gradient(180deg, #9c6835 0%, #8b5a2b 42%, #6d4423 76%, #5c3a21 100%);
+  border: 2px solid #3d2210;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 232, 198, 0.4),
+    inset 0 -3px 0 rgba(45, 22, 8, 0.45),
+    0 5px 0 #3d2210,
+    0 10px 20px rgba(0, 0, 0, 0.34);
+}
+
+.wood-header-btn {
+  border: 2px solid rgba(45, 22, 8, 0.72);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.55),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.2),
+    0 3px 0 rgba(45, 22, 8, 0.8),
+    0 5px 10px rgba(0, 0, 0, 0.25);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+}
+
+.wood-header-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.4),
+    0 1px 0 rgba(45, 22, 8, 0.8);
+}
+
+.wood-trophy-medallion {
+  background: linear-gradient(180deg, #cf9655 0%, #9b6531 55%, #75471e 100%);
+  border: 2.5px solid #3d2210;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 238, 208, 0.5),
+    inset 0 -2px 2px rgba(45, 22, 8, 0.45),
+    0 4px 0 #3d2210,
+    0 7px 14px rgba(0, 0, 0, 0.35);
+}
+
+.card-3d-glossy {
+  border: 1.5px solid rgba(255, 255, 255, 0.48);
+  border-bottom: 4px solid rgba(0, 0, 0, 0.25);
+  transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.12s ease;
+}
+
+.card-3d-glossy:hover {
+  filter: brightness(1.03);
+}
+
+.card-3d-glossy:active:not(:disabled) {
+  transform: translateY(3px);
+}
+
+.card-gloss-sheen {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(255, 255, 255, 0.12) 48%,
+    rgba(255, 255, 255, 0) 56%
+  );
+}
+
+.card-title-shadow {
+  text-shadow:
+    0 2px 0 rgba(0, 0, 0, 0.32),
+    0 1px 4px rgba(0, 0, 0, 0.24);
+}
+
+.header-text-shadow {
+  text-shadow:
+    0 2px 0 #3d2210,
+    0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.btn-3d-cta-pill {
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #ff7947 0%, #f5441c 54%, #d92d0e 100%);
+  border: 3px solid rgba(255, 255, 255, 0.92);
+  color: #ffffff;
+  box-shadow:
+    inset 0 3px 2px rgba(255, 255, 255, 0.55),
+    inset 0 -4px 0 rgba(130, 22, 0, 0.35),
+    0 6px 0 #9d1e07,
+    0 12px 24px rgba(0, 0, 0, 0.34);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.15s ease;
+}
+
+.btn-3d-cta-pill:hover {
+  filter: brightness(1.04);
+}
+
+.btn-3d-cta-pill:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.45),
+    0 2px 0 #9d1e07,
+    0 5px 12px rgba(0, 0, 0, 0.28);
+}
+
 /* Skrytie scrollbarov na mobilných zónach */
 .no-scrollbar {
   scrollbar-width: none;
