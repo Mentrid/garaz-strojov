@@ -126,6 +126,13 @@
   max-height: 100dvh;
   margin: 0 auto;
   background-color: var(--bg-app);
+  /* Ilustrované pozadie – v tmavom režime so stmavujúcim prekryvom kvôli čitateľnosti */
+  background-image:
+    linear-gradient(rgba(11, 14, 19, 0.6), rgba(11, 14, 19, 0.6)),
+    url('/bg-watercolor.jpg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -133,15 +140,11 @@
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-/* Akvarelové pozadie pre svetlý režim s jemným svetlým prekryvom */
+/* Svetlý režim – jemný svetlý prekryv */
 [data-theme='light'] .app-shell {
   background-image:
     linear-gradient(rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.15)),
     url('/bg-watercolor.jpg');
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-attachment: fixed;
 }
 
 @media (min-width: 500px) {
