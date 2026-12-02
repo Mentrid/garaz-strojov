@@ -68,6 +68,11 @@ import {
   formatParkedCountLabel,
   savePhotoToDeviceGallery,
 } from './utils/garageHelpers.js';
+import {
+  isTestFileUploadFeatureAvailable,
+  readAllowFileUploadPreference,
+  writeAllowFileUploadPreference,
+} from './utils/featureFlags.js';
 
 import Header from './components/Header.jsx';
 import HomeGrid from './components/HomeGrid.jsx';
@@ -147,6 +152,11 @@ export default function App() {
   const [nicknameModalInitial, setNicknameModalInitial] = useState('');
 
   // Live in-app camera state (desktop webcam; mobile uses native capture="environment")
+  const testFileUploadFeatureEnabled = isTestFileUploadFeatureAvailable();
+  const [allowFileUpload, setAllowFileUpload] = useState(() =>
+    readAllowFileUploadPreference()
+  );
+  const [captureSourceModalOpen, setCaptureSourceModalOpen] = useState(false);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [cameraStream, setCameraStream] = useState(null);
   const [cameraFacingMode, setCameraFacingMode] = useState('environment');
@@ -167,6 +177,7 @@ export default function App() {
   const authBusyRef = useRef(authBusy);
   const pendingNicknameRef = useRef(pendingNickname);
   const settingsModalOpenRef = useRef(settingsModalOpen);
+  const allowFileUploadRef = useRef(allowFileUpload);
   const cameraModalOpenRef = useRef(cameraModalOpen);
   const cameraFacingModeRef = useRef(cameraFacingMode);
   const cameraCapturingRef = useRef(cameraCapturing);
@@ -202,6 +213,9 @@ export default function App() {
   useEffect(() => {
     settingsModalOpenRef.current = settingsModalOpen;
   }, [settingsModalOpen]);
+  useEffect(() => {
+    allowFileUploadRef.current = allowFileUpload;
+  }, [allowFileUpload]);
   useEffect(() => {
     cameraModalOpenRef.current = cameraModalOpen;
   }, [cameraModalOpen]);
@@ -904,7 +918,30 @@ export default function App() {
     [stopCameraStream]
   );
 
-  const openCameraExperience = useCallback(() => {
+  const handleToggleAllowFileUpload = useCallback(
+    (nextEnabled) => {
+      if (!testFileUploadFeatureEnabled) {
+        setAllowFileUpload(false);
+        allowFileUploadRef.current = false;
+        return;
+      }
+      const saved = writeAllowFileUploadPreference(nextEnabled);
+      setAllowFileUpload(saved);
+      allowFileUploadRef.current = saved;
+      if (!saved) {
+        setCaptureSourceModalOpen(false);
+      }
+      showToast(
+        saved
+          ? 'Testovací režim zapnutý: môžeš nahrávať fotky z PC / telefónu 🧪'
+          : 'Nahrávanie fotiek zo súboru vypnuté — aktívny je iba fotoaparát 📷'
+      );
+    },
+    [showToast, testFileUploadFeatureEnabled]
+  );
+
+  const openCameraDirect = useCallback(() => {
+    setCaptureSourceModalOpen(false);
     setIsOnline(
       typeof navigator !== 'undefined' ? navigator.onLine !== false : true
     );
@@ -923,6 +960,35 @@ export default function App() {
     setCameraCapturing(false);
     startCameraStream(cameraFacingModeRef.current || 'environment');
   }, [startCameraStream]);
+
+  const openFilePickerUpload = useCallback(() => {
+    if (!allowFileUploadRef.current) return;
+    setCaptureSourceModalOpen(false);
+    if (cameraModalOpenRef.current) {
+      closeCameraExperience();
+    }
+    setIsOnline(
+      typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+    );
+    const galleryInput = document.getElementById('gallery-upload-input');
+    if (!galleryInput) {
+      showToast('Výber fotky zo súboru nie je v tomto prehliadači dostupný.');
+      return;
+    }
+    galleryInput.value = '';
+    galleryInput.click();
+  }, [closeCameraExperience, showToast]);
+
+  const openCameraExperience = useCallback(() => {
+    if (allowFileUploadRef.current) {
+      setIsOnline(
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+      );
+      setCaptureSourceModalOpen(true);
+      return;
+    }
+    openCameraDirect();
+  }, [openCameraDirect]);
 
   const flipLiveCamera = useCallback(() => {
     if (cameraCapturingRef.current) return;
@@ -1412,10 +1478,17 @@ export default function App() {
     };
 
     const nativeCameraInput = document.getElementById('camera-capture-input');
+    const galleryUploadInput = document.getElementById('gallery-upload-input');
     const handleNativeCameraChange = async (e) => {
       const file = e.target.files?.[0];
       e.target.value = '';
       if (!file) return;
+      await handleCapturedFileOrBlob(file);
+    };
+    const handleGalleryUploadChange = async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || !allowFileUploadRef.current) return;
       await handleCapturedFileOrBlob(file);
     };
 
@@ -1424,6 +1497,7 @@ export default function App() {
     window.addEventListener('unhandledrejection', handleUnhandledRejection);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     nativeCameraInput?.addEventListener('change', handleNativeCameraChange);
+    galleryUploadInput?.addEventListener('change', handleGalleryUploadChange);
 
     const unsubscribeAuth = observeAuthState(
       (user) => {
@@ -1564,6 +1638,7 @@ export default function App() {
       window.removeEventListener('unhandledrejection', handleUnhandledRejection);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       nativeCameraInput?.removeEventListener('change', handleNativeCameraChange);
+      galleryUploadInput?.removeEventListener('change', handleGalleryUploadChange);
       if (typeof unsubscribeAuth === 'function') unsubscribeAuth();
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       stopCameraStream();
@@ -1582,6 +1657,8 @@ export default function App() {
       if (e.key !== 'Escape') return;
       if (cameraModalOpen) {
         closeCameraExperience();
+      } else if (captureSourceModalOpen) {
+        setCaptureSourceModalOpen(false);
       } else if (nicknameModalOpen) {
         setNicknameModalOpen(false);
       } else if (lightboxMachine) {
@@ -1597,6 +1674,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     cameraModalOpen,
+    captureSourceModalOpen,
     closeCameraExperience,
     lightboxMachine,
     mapModalMachine,
@@ -2206,6 +2284,9 @@ export default function App() {
           syncInfo={syncInfo}
           authBusy={authBusy}
           authError={authError}
+          testFileUploadFeatureEnabled={testFileUploadFeatureEnabled}
+          allowFileUpload={allowFileUpload}
+          onToggleAllowFileUpload={handleToggleAllowFileUpload}
           onClose={handleSettingsClose}
           onSetTheme={(nextTheme) => setTheme(nextTheme)}
           onGoogleLogin={handleGoogleSignIn}
@@ -2239,6 +2320,66 @@ export default function App() {
         />
       )}
 
+      {captureSourceModalOpen && allowFileUpload && (
+        <div
+          id="capture-source-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Vybrať spôsob pridania fotky"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCaptureSourceModalOpen(false);
+          }}
+          className="absolute inset-0 z-[72] bg-[#0a0c10]/85 backdrop-blur-sm flex items-end justify-center px-[18px] pb-[calc(22px+env(safe-area-inset-bottom,0px))]"
+        >
+          <div className="w-full max-w-[420px] bg-surface rounded-[26px] p-5 flex flex-col gap-3 shadow-2xl border border-elevated">
+            <div className="flex items-center justify-center gap-2">
+              <h3 className="m-0 text-[1.1rem] font-black text-heading text-center">
+                Ako chceš pridať fotku stroja?
+              </h3>
+              <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-brand-yellow border border-amber-400/45 text-[0.68rem] font-black shrink-0">
+                TEST
+              </span>
+            </div>
+            <p className="m-0 text-[0.8rem] font-bold text-muted text-center">
+              Nahrávanie zo súboru je dočasne zapnuté na testovanie (dá sa
+              vypnúť v Nastaveniach).
+            </p>
+            <button
+              id="btn-source-camera"
+              type="button"
+              onClick={() => {
+                triggerHaptic(20);
+                openCameraDirect();
+              }}
+              className="w-full min-h-[54px] border-0 rounded-[18px] px-4 text-[0.98rem] font-black cursor-pointer btn-3d-orange inline-flex items-center justify-center gap-2"
+            >
+              <span aria-hidden="true">📷</span>
+              <span>Odfotiť kamerou</span>
+            </button>
+            <button
+              id="btn-source-file"
+              type="button"
+              onClick={() => {
+                triggerHaptic(18);
+                openFilePickerUpload();
+              }}
+              className="w-full min-h-[54px] border-0 rounded-[18px] px-4 text-[0.98rem] font-black cursor-pointer btn-3d-yellow inline-flex items-center justify-center gap-2"
+            >
+              <span aria-hidden="true">📁</span>
+              <span>Vybrať fotku z PC / telefónu</span>
+            </button>
+            <button
+              id="btn-source-cancel"
+              type="button"
+              onClick={() => setCaptureSourceModalOpen(false)}
+              className="w-full min-h-[44px] border-0 rounded-[16px] bg-elevated text-muted text-[0.88rem] font-extrabold cursor-pointer"
+            >
+              Zrušiť
+            </button>
+          </div>
+        </div>
+      )}
+
       {cameraModalOpen && (
         <LiveCameraModal
           stream={cameraStream}
@@ -2248,13 +2389,14 @@ export default function App() {
           initializing={cameraInitializing}
           capturing={cameraCapturing}
           hasMultiple={cameraHasMultiple}
+          allowFileUpload={allowFileUpload}
           onClose={() => {
             triggerHaptic(14);
             closeCameraExperience();
           }}
           onRetry={() => {
             triggerHaptic(18);
-            openCameraExperience();
+            openCameraDirect();
           }}
           onFlip={() => {
             triggerHaptic(16);
@@ -2263,6 +2405,10 @@ export default function App() {
           onCapture={(videoEl) => {
             triggerHaptic(26);
             captureFrameFromLiveCamera(videoEl);
+          }}
+          onPickFromFile={() => {
+            triggerHaptic(18);
+            openFilePickerUpload();
           }}
         />
       )}

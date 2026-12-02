@@ -26,6 +26,9 @@ export default function SettingsModal({
   syncInfo,
   authBusy,
   authError,
+  testFileUploadFeatureEnabled = false,
+  allowFileUpload = false,
+  onToggleAllowFileUpload,
   onClose,
   onSetTheme,
   onGoogleLogin,
@@ -438,6 +441,60 @@ export default function SettingsModal({
             ))}
           </select>
         </div>
+
+        {/* Dočasný testovací režim: nahrávanie fotiek z PC / NB / telefónu */}
+        {testFileUploadFeatureEnabled && (
+          <div className="rounded-[20px] bg-app border-2 border-amber-400/45 p-3.5 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[1rem]" aria-hidden="true">
+                  🧪
+                </span>
+                <span className="text-[0.86rem] font-black text-heading truncate">
+                  Testovací režim
+                </span>
+              </div>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[0.7rem] font-black shrink-0 ${
+                  allowFileUpload
+                    ? 'bg-amber-400/20 text-brand-yellow border border-amber-400/50'
+                    : 'bg-elevated text-muted'
+                }`}
+              >
+                {allowFileUpload ? 'ZAPNUTÉ' : 'VYPNUTÉ'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[0.86rem] font-extrabold text-ink leading-[1.28]">
+                  Povoliť nahrávanie fotiek z PC / telefónu
+                </div>
+                <p className="m-0 mt-1 text-[0.74rem] font-bold text-muted leading-[1.35]">
+                  Dočasná voľba na testovanie z disku alebo galérie. Po vypnutí
+                  bude fungovať už iba živý fotoaparát.
+                </p>
+              </div>
+              <button
+                id="toggle-allow-file-upload"
+                type="button"
+                role="switch"
+                aria-checked={allowFileUpload}
+                aria-label="Povoliť nahrávanie fotiek z PC, notebooku alebo telefónu"
+                onClick={() => onToggleAllowFileUpload?.(!allowFileUpload)}
+                className={`relative w-14 h-8 rounded-full border-0 p-1 shrink-0 cursor-pointer transition-colors ${
+                  allowFileUpload ? 'bg-brand-yellow' : 'bg-elevated'
+                }`}
+              >
+                <span
+                  className={`block w-6 h-6 rounded-full bg-white shadow-md transition-transform ${
+                    allowFileUpload ? 'translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Téma */}
         <div>

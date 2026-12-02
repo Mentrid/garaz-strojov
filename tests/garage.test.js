@@ -31,6 +31,11 @@ import {
   formatParkedCountLabel,
   buildSwatchStyleObj,
 } from '../src/utils/garageHelpers.js';
+import {
+  isTestFileUploadFeatureAvailable,
+  readAllowFileUploadPreference,
+  writeAllowFileUploadPreference,
+} from '../src/utils/featureFlags.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -387,6 +392,36 @@ test('duplicate machine matching, newest-first merging, legacy hydration, and pe
 
   // Removing last photo returns null (signals whole machine deletion)
   assert.equal(removeEntryFromMachine(afterRemoveCover, 0), null);
+});
+
+test('temporary test file-upload feature flag defaults ON, toggles via storage, and respects master env kill switch', () => {
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+
+  // Default state during test phase: feature available & enabled
+  assert.equal(isTestFileUploadFeatureAvailable({}), true);
+  assert.equal(readAllowFileUploadPreference(mockStorage, {}), true);
+
+  // User turns toggle OFF in Settings -> persisted as false
+  assert.equal(writeAllowFileUploadPreference(false, mockStorage), false);
+  assert.equal(readAllowFileUploadPreference(mockStorage, {}), false);
+
+  // User turns toggle back ON in Settings -> persisted as true
+  assert.equal(writeAllowFileUploadPreference(true, mockStorage), true);
+  assert.equal(readAllowFileUploadPreference(mockStorage, {}), true);
+
+  // Master kill switch via env (VITE_ALLOW_FILE_UPLOAD=false) disables feature regardless of storage
+  assert.equal(
+    isTestFileUploadFeatureAvailable({ VITE_ALLOW_FILE_UPLOAD: 'false' }),
+    false
+  );
+  assert.equal(
+    readAllowFileUploadPreference(mockStorage, { VITE_ALLOW_FILE_UPLOAD: 'false' }),
+    false
+  );
 });
 
 

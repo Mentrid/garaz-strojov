@@ -20,8 +20,10 @@
   <body>
     <div id="app" class="app-shell" aria-live="polite"></div>
 
-    <!-- Native mobile rear camera capture only (no disk/gallery picker) -->
+    <!-- Native mobile rear camera capture -->
     <input id="camera-capture-input" type="file" accept="image/*" capture="environment" hidden />
+    <!-- Temporary test mode file/gallery picker (only triggered when allowFileUpload is ON) -->
+    <input id="gallery-upload-input" type="file" accept="image/*" hidden />
 
     <script type="module" src="/src/main.jsx"></script>
   </body>

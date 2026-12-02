@@ -9,10 +9,12 @@ export default function LiveCameraModal({
   initializing,
   capturing,
   hasMultiple,
+  allowFileUpload = false,
   onClose,
   onRetry,
   onFlip,
   onCapture,
+  onPickFromFile,
 }) {
   const videoRef = useRef(null);
 
@@ -78,10 +80,21 @@ export default function LiveCameraModal({
               {error}
             </p>
             <p className="m-0 text-[0.8rem] font-bold leading-[1.4] text-muted">
-              Na lov pracovných strojov v Garáži strojov je potrebný živý
-              fotoaparát — nahrávanie fotiek z disku je vypnuté.
+              {allowFileUpload
+                ? 'V testovacom režime môžeš nahrať fotku priamo z PC, notebooku alebo telefónu.'
+                : 'Na lov pracovných strojov v Garáži strojov je potrebný živý fotoaparát — nahrávanie fotiek z disku je vypnuté.'}
             </p>
             <div className="w-full flex flex-col gap-2.5 mt-1.5">
+              {allowFileUpload && onPickFromFile && (
+                <button
+                  id="btn-camera-fallback-upload"
+                  type="button"
+                  onClick={onPickFromFile}
+                  className="w-full min-h-[56px] border-0 rounded-[20px] text-[1rem] font-black cursor-pointer btn-3d-orange"
+                >
+                  📁 Vybrať fotku z PC / telefónu
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onRetry}
@@ -123,7 +136,7 @@ export default function LiveCameraModal({
             )}
           </div>
 
-          <div className="flex justify-center pt-1">
+          <div className="flex flex-col items-center gap-2 pt-1">
             <button
               id="btn-shutter-capture"
               type="button"
@@ -135,6 +148,16 @@ export default function LiveCameraModal({
               <SvgIcon name="ui-camera" className="w-[34px] h-[34px]" />
               <span>{capturing ? 'Fotím...' : 'Odfotiť stroj'}</span>
             </button>
+            {allowFileUpload && onPickFromFile && (
+              <button
+                id="btn-camera-live-upload"
+                type="button"
+                onClick={onPickFromFile}
+                className="w-full max-w-[310px] min-h-[44px] rounded-[16px] border border-white/20 bg-[#14171c]/90 text-white px-4 text-[0.86rem] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>📁 Vybrať fotku z PC / telefónu (TEST)</span>
+              </button>
+            )}
           </div>
         </>
       )}
