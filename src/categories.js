@@ -234,6 +234,9 @@ const LEGACY_CATEGORY_EXACT_MAP = new Map([
   ['rypadla', 'Bagre'],
   ['rypadlo', 'Bagre'],
   ['minibagre', 'Bagre'],
+  ['traktor bager', 'Bagre'],
+  ['traktor bagre', 'Bagre'],
+  ['traktorbager', 'Bagre'],
   ['traktorbagre', 'Bagre'],
   ['nakladace', 'Nakladače'],
   ['nakladac', 'Nakladače'],
@@ -327,7 +330,7 @@ const KEYWORD_RULES = [
   { pattern: /\b(zeriav\w*|autozeriav\w*|plosin\w*|zdvihac\w*\s*plosin)\b/, target: 'Žeriavy a plošiny' },
   { pattern: /\b(valec|valce|valcov\w*|finiser\w*|asfalt\w*|cestn\w*\s*frez\w*|grejder\w*|grader)\b/, target: 'Valce a cestári' },
   { pattern: /\b(buldozer\w*|dozer\w*|hrnac\w*)\b/, target: 'Buldozéry' },
-  { pattern: /\b(traktorbager\w*|bager\w*|bagr\w*|rypadl\w*|minibag\w*|kracajuc\w*)\b/, target: 'Bagre' },
+  { pattern: /\b(traktor\s*bag(?:e?r|or)\w*|bager\w*|bagr\w*|rypadl\w*|minibag\w*|kracajuc\w*)\b/, target: 'Bagre' },
   { pattern: /\b(nakladac\w*|manipulator\w*|telehandler|smykom\s*riaden\w*|bobcat|unc\b)/, target: 'Nakladače' },
   { pattern: /\b(kombajn\w*|rezack\w*|zberac\w*|obiln\w*|lexion|claas\s*jaguar)\b/, target: 'Kombajny a zberače' },
   { pattern: /\b(lesn\w*|harvest\w*|vyvazac\w*|forwarder|skidder|lkt\b|ukt\b|drevorub\w*)\b/, target: 'Lesné stroje' },
@@ -456,11 +459,50 @@ export function normalizeTaxonomyPair(rawGroup, rawCategory, hintText = '') {
 }
 
 /**
- * Normalizuje celý objekt stroja zo staršej verzie DB (Firestore, IndexedDB, SEED_MACHINES)
- * bez straty akýchkoľvek používateľských dát (vrátane príznakov hračiek/makiet).
+ * Opraví nesprávny tvar „traktorbagor“ (vrátane skloňovania) na správny slovenský tvar „traktor bager“.
+ */
+export function fixTraktorBagerSpelling(value) {
+  if (typeof value !== 'string' || !value) return value;
+  return value
+    .replace(/\btraktorbagor\b/gi, (match) => {
+      if (match === match.toUpperCase()) return 'TRAKTOR BAGER';
+      if (match[0] === match[0].toUpperCase()) return 'Traktor bager';
+      return 'traktor bager';
+    })
+    .replace(/\btraktorbagr([a-záčďéíĺľňóôŕšťúýž]*)/gi, (match, suffix) => {
+      if (match === match.toUpperCase()) return `TRAKTOR BAGR${suffix}`;
+      if (match[0] === match[0].toUpperCase()) return `Traktor bagr${suffix}`;
+      return `traktor bagr${suffix}`;
+    });
+}
+
+/**
+ * Normalizuje celý objekt stroja zo staršej verzie DB (Firestore, IndexedDB)
+ * bez straty alebo orezania používateľských dát (vrátane názvu exactName a príznakov hračiek/makiet).
  */
 export function normalizeMachineRecord(record) {
   if (!record || typeof record !== 'object') return record;
+
+  const cleanedExactName =
+    typeof record.exactName === 'string'
+      ? fixTraktorBagerSpelling(record.exactName)
+      : record.exactName;
+  const cleanedName =
+    typeof record.name === 'string'
+      ? fixTraktorBagerSpelling(record.name)
+      : record.name;
+  const cleanedOriginalName =
+    typeof record.originalMachineName === 'string'
+      ? fixTraktorBagerSpelling(record.originalMachineName)
+      : record.originalMachineName;
+  const cleanedShortDesc =
+    typeof record.shortDescription === 'string'
+      ? fixTraktorBagerSpelling(record.shortDescription)
+      : record.shortDescription;
+  const cleanedDetailedDesc =
+    typeof record.detailedDescription === 'string'
+      ? fixTraktorBagerSpelling(record.detailedDescription)
+      : record.detailedDescription;
 
   const oldCatNorm = normalizeSlovakKey(record.category);
   const inferredToy =
@@ -469,12 +511,12 @@ export function normalizeMachineRecord(record) {
     oldCatNorm === 'hracky';
 
   const hintText = [
-    record.exactName,
-    record.name,
-    record.originalMachineName,
-    record.shortDescription,
+    cleanedExactName,
+    cleanedName,
+    cleanedOriginalName,
+    cleanedShortDesc,
     record.subtitle,
-    record.detailedDescription,
+    cleanedDetailedDesc,
     record.funFact,
     record.detectedObjectLabel,
   ]
@@ -486,6 +528,17 @@ export function normalizeMachineRecord(record) {
 
   return {
     ...record,
+    ...(cleanedExactName !== undefined ? { exactName: cleanedExactName } : {}),
+    ...(cleanedName !== undefined ? { name: cleanedName } : {}),
+    ...(cleanedOriginalName !== undefined
+      ? { originalMachineName: cleanedOriginalName }
+      : {}),
+    ...(cleanedShortDesc !== undefined
+      ? { shortDescription: cleanedShortDesc }
+      : {}),
+    ...(cleanedDetailedDesc !== undefined
+      ? { detailedDescription: cleanedDetailedDesc }
+      : {}),
     group: resolved.group,
     category: resolved.category,
     subcategoryIcon: resolved.subcategoryIcon,

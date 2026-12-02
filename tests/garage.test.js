@@ -13,6 +13,7 @@ import {
   normalizeTaxonomyPair,
   normalizeMachineRecord,
   getRankTitleForCategory,
+  fixTraktorBagerSpelling,
 } from '../src/categories.js';
 import { ICONS, renderIcon } from '../src/icons.js';
 import { evaluateLocalDetections } from '../src/local-detector.js';
@@ -272,3 +273,22 @@ test('getSubcategoryMeta resolves fallback cleanly for unknown values', () => {
   assert.equal(fallback.groupId, 'stavba');
   assert.equal(fallback.name, 'Špeciálne stroje');
 });
+
+test('fixTraktorBagerSpelling corrects traktorbagor variants and preserves brand+model names', () => {
+  assert.equal(fixTraktorBagerSpelling('Traktorbagor'), 'Traktor bager');
+  assert.equal(fixTraktorBagerSpelling('žltý traktorbagor na stavbe'), 'žltý traktor bager na stavbe');
+  assert.equal(fixTraktorBagerSpelling('s traktorbagrom a traktorbagra'), 's traktor bagrom a traktor bagra');
+  assert.equal(fixTraktorBagerSpelling('JCB 3CX'), 'JCB 3CX');
+  assert.equal(fixTraktorBagerSpelling('Caterpillar 320 Next Gen'), 'Caterpillar 320 Next Gen');
+
+  const normalized = normalizeMachineRecord({
+    id: 'm-tb-1',
+    exactName: 'Traktorbagor',
+    shortDescription: 'Silný traktorbagor s lyžicou.',
+  });
+  assert.equal(normalized.exactName, 'Traktor bager');
+  assert.equal(normalized.shortDescription, 'Silný traktor bager s lyžicou.');
+  assert.equal(normalized.group, 'stavba');
+  assert.equal(normalized.category, 'Bagre');
+});
+

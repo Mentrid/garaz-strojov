@@ -660,8 +660,8 @@ export default function AnalyzeModal({
             className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
           >
             {isToyDraft
-              ? 'Názov hračky / makety'
-              : 'Presný názov stroja (značka a model)'}
+              ? 'Názov hračky / makety (značka a model)'
+              : 'Názov stroja (značka a model)'}
           </label>
           <input
             id="input-draft-exact-name"
@@ -673,8 +673,8 @@ export default function AnalyzeModal({
               isAnalyzingNow
                 ? 'AI rozpoznáva stroj...'
                 : isToyDraft
-                ? 'napr. Traktorbager JCB 3CX Eco alebo Plastový bager'
-                : 'napr. Traktorbager JCB 3CX Eco'
+                ? 'napr. Bruder JCB 3CX alebo Traktor bager'
+                : 'napr. JCB 3CX, Caterpillar 320, Zetor 7745'
             }
             className="w-full border-2 border-elevated rounded-[14px] bg-app text-heading px-3.5 py-2.5 text-[0.98rem] font-black outline-none focus:border-brand-yellow select-text"
           />

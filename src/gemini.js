@@ -5,6 +5,7 @@ import {
   normalizeTaxonomyPair,
   getSubcategoryMeta,
   normalizeSlovakKey,
+  fixTraktorBagerSpelling,
 } from './categories.js';
 
 const API_KEY_STORAGE = 'garaz_gemini_api_key';
@@ -32,7 +33,7 @@ Dôkladne preskúmaj priloženú fotografiu (tvar karosérie, materiál – plas
 
 DVOJÚROVŇOVÁ STROMOVÁ TAXONÓMIA STROJOV (4 skupiny → 20 podkategórií):
 1. "group": "stavba" (Stavba) → povolené "category":
-   - "Bagre" (pásové a kolesové rýpadlá, minibagre, traktorbagre)
+   - "Bagre" (pásové a kolesové rýpadlá, minibagre, traktor bagre)
    - "Nakladače" (čelné nakladače, šmykom riadené nakladače, teleskopické manipulátory)
    - "Buldozéry" (pásové buldozéry a hŕňače s radlicou)
    - "Žeriavy a plošiny" (autožeriavy, vežové žeriavy, montážne a zdvíhacie plošiny)
@@ -69,13 +70,14 @@ Pravidlá klasifikácie ("status", "group", "category", "isToyOrModel" a "confid
    - Nastav "toyManufacturer": výrobca hračky/makety (napr. "Bruder", "SIKU", "LEGO Technic", "Dickie Toys", "Lena", "Wader", "Majorette"), ak je viditeľný alebo spoľahlivo rozpoznateľný; inak "".
    - Nastav "toyDimensions": rozmery (a prípadne mierku) hračky, napr. "1:16 • 41 × 17 × 25 cm", IBA vtedy, ak konkrétny model hračky spoľahlivo poznáš; inak "" (NEVYMÝŠĽAJ odhady!).
    - Ak ide o PRESNÚ REPLIKU / LICENCOVANÚ MAKETU skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion, LEGO Volvo L350F):
-     * Nastav "isExactReplica": true, "originalMachineName": presný názov skutočného stroja, "exactName": slovenský názov s názvom originálu, "shortDescription": 1 výstižná veta o hračke, "detailedDescription": 1–2 zaujímavé vety o skutočnej predlohe.
+     * Nastav "isExactReplica": true, "originalMachineName": značka a model skutočného stroja (napr. "JCB 3CX"), "exactName": značka a model (napr. "Bruder JCB 3CX" alebo "JCB 3CX"), "shortDescription": 1 výstižná veta o hračke, "detailedDescription": 1–2 zaujímavé vety o skutočnej predlohe.
    - Ak ide o OSTATNÚ / BEŽNÚ HRAČKU stroja:
-     * Nastav "isExactReplica": false, "originalMachineName": "", "exactName": krátky hravý názov hračky, "shortDescription": 1 jednoduchá veta, "detailedDescription": "".
+     * Nastav "isExactReplica": false, "originalMachineName": "", "exactName": čistý krátky typ hračky (napr. "Traktor bager", "Plastový sklápač"), "shortDescription": 1 jednoduchá veta, "detailedDescription": "".
    - Pri všetkých hračkách ("isToyOrModel": true) nechaj "chassis": "", "weight": "", "capacityOrReach": "".
 3. Ak je fotka príliš rozmazaná, príliš tmavá alebo je objekt príliš ďaleko na spoľahlivé rozpoznanie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, nízku "confidence" (pod 0.45) a do "retryHint" napíš krátku veselú 1–2 vetnú hlášku pre 3-ročné dieťa.
 4. Ak na fotke NIE JE pracovný stroj ani hračka pracovného stroja (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, stena, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, nízku "confidence" a do "retryHint" napíš hravú 1–2 vetnú hlášku pre 3-ročné dieťa (že hľadáme bager, traktor, žeriav alebo nákladiak).
 5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
+6. PRAVOPISNÉ PRAVIDLO: Nikdy nepoužívaj nesprávny tvar „traktorbagor“ (ani jeho skloňovanie). Pre tento typ stroja vždy používaj výhradne správny slovenský tvar „traktor bager“ (v množnom čísle „traktor bagre“).
 
 Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
 - "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine", "screen_or_picture".
@@ -86,12 +88,12 @@ Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
 - "category": pri "status" === "ok" presne jedna z 20 podkategórií uvedených vyššie; inak null.
 - "isToyOrModel": boolean (true ak ide o fyzickú 3D hračku alebo maketu pracovného stroja, false pre skutočný stroj).
 - "isExactReplica": boolean (true iba ak ide o hračku/maketu, ktorá je presnou replikou skutočnej značky a modelu stroja; inak false).
-- "originalMachineName": presný názov skutočného stroja pri presnej replike, inak "".
+- "originalMachineName": značka a model skutočného stroja pri presnej replike (napr. "JCB 3CX"), inak "".
 - "toyManufacturer": výrobca hračky/makety, ak je rozpoznateľný; inak "".
 - "toyDimensions": mierka a/alebo rozmery hračky, iba ak ich spoľahlivo poznáš; inak "".
 - "detectedObjectLabel": krátky slovenský názov objektu na fotke (pri ľuďoch/tvárach nechaj "").
 - "categoryEmoji": pri hračkách "🧸", pri skutočných strojoch jedno výstižné emoji (napr. "🚜", "🏗️", "🚛", "❄️").
-- "exactName": čo najpresnejší slovenský názov stroja (pri skutočnom stroji aj značka a model).
+- "exactName": základný názov stroja vo formáte „Značka a model“ (napr. "JCB 3CX", "Caterpillar 320", "Zetor 7745", "Tatra 815"), ak sú značka a model z fotografie rozpoznateľné (bez zbytočného typu stroja pred značkou). Ak značka alebo model nie sú viditeľné, použi čistý slovenský typ stroja (napr. "Traktor bager", "Pásový bager", "Domiešavač"). Nikdy nepoužívaj nesprávne slovo „traktorbagor“.
 - "colorName": skutočná farba stroja/hračky z fotky po slovensky.
 - "colorHex": platný 6-miestny HEX kód hlavnej farby na fotke (napr. "#FFB800", "#DC2626", "#16A34A").
 - "shortDescription": 1 výstižná slovenská veta opisujúca stroj alebo hračku.
@@ -130,7 +132,11 @@ const VISION_RESPONSE_SCHEMA = {
     toyDimensions: { type: 'STRING' },
     detectedObjectLabel: { type: 'STRING' },
     categoryEmoji: { type: 'STRING' },
-    exactName: { type: 'STRING' },
+    exactName: {
+      type: 'STRING',
+      description:
+        'Základný názov stroja vo formáte "Značka a model" (napr. "JCB 3CX", "Caterpillar 320", "Zetor 7745", "Tatra 815"), ak sú z fotografie rozpoznateľné; inak čistý typ stroja (napr. "Traktor bager"). Nikdy nepoužívaj tvar "traktorbagor".',
+    },
     colorName: { type: 'STRING' },
     colorHex: { type: 'STRING' },
     shortDescription: { type: 'STRING' },
@@ -434,7 +440,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ? parsed.colorHex
     : '#FFB800';
 
-  const rawName = String(parsed?.exactName || parsed?.name || '').trim();
+  const rawName = fixTraktorBagerSpelling(
+    String(parsed?.exactName || parsed?.name || '').trim()
+  );
   const rawGroup = String(parsed?.group || '').trim();
   const rawCategory = String(parsed?.category || '').trim();
   const rawStatus = String(parsed?.status || '').trim().toLowerCase();
@@ -471,17 +479,25 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
       rawCatNorm === 'moje hracky' ||
       rawCatNorm === 'hracky');
 
-  const rawOriginalName = String(parsed?.originalMachineName || '').trim();
+  const rawOriginalName = fixTraktorBagerSpelling(
+    String(parsed?.originalMachineName || '').trim()
+  );
   const isExactReplica = Boolean(isToyOrModel && parsed?.isExactReplica && rawOriginalName);
   const originalMachineName = isExactReplica ? rawOriginalName : '';
   const toyManufacturer = isToyOrModel ? String(parsed?.toyManufacturer || '').trim() : '';
   const toyDimensions = isToyOrModel ? String(parsed?.toyDimensions || '').trim() : '';
+  const cleanDetectedLabel = fixTraktorBagerSpelling(
+    String(parsed?.detectedObjectLabel || '').trim()
+  );
+  const cleanShortDesc = fixTraktorBagerSpelling(
+    String(parsed?.shortDescription || parsed?.subtitle || '').trim()
+  );
 
   const hintText = [
     rawName,
     rawOriginalName,
-    parsed?.shortDescription,
-    parsed?.detectedObjectLabel,
+    cleanShortDesc,
+    cleanDetectedLabel,
   ]
     .filter(Boolean)
     .join(' ');
@@ -495,7 +511,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ? '🧸'
     : String(parsed?.categoryEmoji || '').trim() || subMeta?.emoji || '🚜';
 
-  let retryHint = String(parsed?.retryHint || '').trim();
+  let retryHint = fixTraktorBagerSpelling(String(parsed?.retryHint || '').trim());
   if (!retryHint) {
     if (status === 'screen_or_picture') {
       retryHint = DEFAULT_SCREEN_OR_PICTURE_HINT;
@@ -508,7 +524,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     }
   }
 
-  const rawDetailed = String(parsed?.detailedDescription || parsed?.funFact || '').trim();
+  const rawDetailed = fixTraktorBagerSpelling(
+    String(parsed?.detailedDescription || parsed?.funFact || '').trim()
+  );
 
   return {
     mode: 'gemini',
@@ -525,17 +543,17 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     originalMachineName,
     toyManufacturer,
     toyDimensions,
-    detectedObjectLabel: parsed?.detectedObjectLabel || '',
+    detectedObjectLabel: cleanDetectedLabel,
     categoryEmoji: isMachine ? cleanEmoji : '🚜',
     exactName: isMachine
       ? rawName ||
         originalMachineName ||
-        parsed?.detectedObjectLabel ||
+        cleanDetectedLabel ||
         (isToyOrModel ? 'Hračkársky stroj' : 'Pracovný stroj')
       : '',
     colorName: isMachine ? parsed?.colorName || 'Stavebná žltá' : '',
     colorHex: validHex,
-    shortDescription: isMachine ? parsed?.shortDescription || parsed?.subtitle || '' : '',
+    shortDescription: isMachine ? cleanShortDesc : '',
     detailedDescription: isMachine
       ? isToyOrModel
         ? isExactReplica
