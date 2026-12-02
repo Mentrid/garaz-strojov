@@ -127,9 +127,35 @@ export async function reverseGeocodeSlovak(lat, lng) {
   return `${lat.toFixed(4)}° S, ${lng.toFixed(4)}° V`;
 }
 
+export const AI_IMAGE_MAX_DIM = 1440;
+export const AI_IMAGE_MIN_DIM = 1280;
+export const AI_IMAGE_JPEG_QUALITY = 0.85;
+const AI_MAX_BASE64_CHARS = 2600000;
+
+function renderScaledJpegDataUrl(img, maxDim, quality) {
+  let width = img.naturalWidth || img.width;
+  let height = img.naturalHeight || img.height;
+  if (width > maxDim || height > maxDim) {
+    const ratio = Math.min(maxDim / width, maxDim / height);
+    width = Math.max(16, Math.round(width * ratio));
+    height = Math.max(16, Math.round(height * ratio));
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+  }
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
 /**
- * Compresses an uploaded/captured image into a crisp JPEG data URL for IndexedDB
- * and returns a smaller base64 payload for fast Gemini Vision API calls.
+ * Compresses an uploaded/captured image into a crisp JPEG data URL for IndexedDB/Firestore
+ * and produces a high-clarity JPEG payload (1280px–1440px @ 0.85) so Gemini Vision can
+ * reliably read small hood/boom model markings (e.g. JCB 4CX, PC138US, 7745).
  */
 export function compressImageFile(fileOrBlob, maxDim = 1150, quality = 0.84) {
   return new Promise((resolve, reject) => {
@@ -137,38 +163,27 @@ export function compressImageFile(fileOrBlob, maxDim = 1150, quality = 0.84) {
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(url);
-      let { width, height } = img;
-      if (width > maxDim || height > maxDim) {
-        const ratio = Math.min(maxDim / width, maxDim / height);
-        width = Math.round(width * ratio);
-        height = Math.round(height * ratio);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, width, height);
-      let dataUrl = canvas.toDataURL('image/jpeg', quality);
+      let dataUrl = renderScaledJpegDataUrl(img, maxDim, quality);
       // Guarantee photoDataUrl stays safely below Cloud Firestore 1 MiB document limit
       if (dataUrl.length > 750000) {
-        dataUrl = canvas.toDataURL('image/jpeg', 0.66);
+        dataUrl = renderScaledJpegDataUrl(img, maxDim, 0.66);
       }
 
-      // High-clarity payload for accurate Gemini Vision brand & model identification
-      const aiMax = 1280;
-      let aw = img.width;
-      let ah = img.height;
-      if (aw > aiMax || ah > aiMax) {
-        const r2 = Math.min(aiMax / aw, aiMax / ah);
-        aw = Math.round(aw * r2);
-        ah = Math.round(ah * r2);
+      // High-clarity payload (1440px @ 0.85, stepping to 1280px @ 0.85 if payload is unusually large)
+      let aiDataUrl = renderScaledJpegDataUrl(
+        img,
+        AI_IMAGE_MAX_DIM,
+        AI_IMAGE_JPEG_QUALITY
+      );
+      let base64 = aiDataUrl.split(',')[1] || '';
+      if (base64.length > AI_MAX_BASE64_CHARS) {
+        aiDataUrl = renderScaledJpegDataUrl(
+          img,
+          AI_IMAGE_MIN_DIM,
+          AI_IMAGE_JPEG_QUALITY
+        );
+        base64 = aiDataUrl.split(',')[1] || '';
       }
-      const aiCanvas = document.createElement('canvas');
-      aiCanvas.width = aw;
-      aiCanvas.height = ah;
-      aiCanvas.getContext('2d').drawImage(img, 0, 0, aw, ah);
-      const aiDataUrl = aiCanvas.toDataURL('image/jpeg', 0.86);
-      const base64 = aiDataUrl.split(',')[1];
 
       resolve({
         photoDataUrl: dataUrl,

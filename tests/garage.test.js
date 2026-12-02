@@ -22,7 +22,13 @@ import {
   SUBCATEGORY_WORK_STAT_SPEC,
   getWorkStatSpecForCategory,
   normalizeMachineStats,
+  applyEdgeCaseMachineGuards,
 } from '../src/categories.js';
+import {
+  AI_IMAGE_MAX_DIM,
+  AI_IMAGE_MIN_DIM,
+  AI_IMAGE_JPEG_QUALITY,
+} from '../src/exif-gps.js';
 import { ICONS, renderIcon } from '../src/icons.js';
 import { evaluateLocalDetections } from '../src/local-detector.js';
 import {
@@ -495,6 +501,94 @@ test('3 comparative machine stats cover all 20 subcategories, clamp stars 1-5, e
   const geminiSrc = fs.readFileSync(path.join(rootDir, 'src/gemini.js'), 'utf8');
   assert.ok(apiSrc.includes('stats: {') && apiSrc.includes('Objem lyžice'));
   assert.ok(geminiSrc.includes('stats: {') && geminiSrc.includes('Objem lyžice'));
+});
+
+test('AI image payload resolution (1280-1600px @ 0.85), two-step visualClues schema, and edge-case guards', () => {
+  assert.ok(AI_IMAGE_MAX_DIM >= 1280 && AI_IMAGE_MAX_DIM <= 1600);
+  assert.ok(AI_IMAGE_MIN_DIM >= 1280);
+  assert.equal(AI_IMAGE_JPEG_QUALITY, 0.85);
+
+  // 1. Traktor bager (JCB 4CX / CAT 428) misclassified as Traktory or Nakladače -> Bagre
+  const jcbGuarded = applyEdgeCaseMachineGuards({
+    group: 'pole-les',
+    category: 'Traktory',
+    exactName: 'JCB 4CX',
+    shortDescription: 'Traktor bager s prednou lopatou a zadným podkopovým ramenom.',
+    isToyOrModel: false,
+  });
+  assert.equal(jcbGuarded.group, 'stavba');
+  assert.equal(jcbGuarded.category, 'Bagre');
+  assert.equal(jcbGuarded.isToyOrModel, false);
+
+  const catGuarded = applyEdgeCaseMachineGuards({
+    group: 'stavba',
+    category: 'Nakladače',
+    exactName: 'CAT 428',
+    visualClues: {
+      chassisAndWorkPart: 'Kolesový podvozok, predná nakladacia lopata a zadné podkopové rameno',
+    },
+    isToyOrModel: false,
+  });
+  assert.equal(catGuarded.group, 'stavba');
+  assert.equal(catGuarded.category, 'Bagre');
+
+  // 2. Trucks classified by superstructure
+  const mixer = applyEdgeCaseMachineGuards({
+    group: 'nakladiaky',
+    category: 'Sklápače',
+    exactName: 'Mercedes Arocs',
+    visualClues: { chassisAndWorkPart: 'Podvozok nákladiaku s veľkým miešacím bubnom na betón' },
+  });
+  assert.equal(mixer.group, 'stavba');
+  assert.equal(mixer.category, 'Miešačky a betón');
+
+  const cistern = applyEdgeCaseMachineGuards({
+    group: 'nakladiaky',
+    category: 'Kamióny a valníky',
+    exactName: 'Volvo FH',
+    visualClues: { chassisAndWorkPart: 'Nákladné auto s nerezovou valcovou cisternou' },
+  });
+  assert.equal(cistern.category, 'Cisterny');
+
+  const garbage = applyEdgeCaseMachineGuards({
+    group: 'nakladiaky',
+    category: 'Sklápače',
+    exactName: 'MAN TGS',
+    visualClues: { chassisAndWorkPart: 'Podvozok s lisovacou nadstavbou na odpad' },
+  });
+  assert.equal(garbage.group, 'mesto-zima');
+  assert.equal(garbage.category, 'Smetiari');
+
+  const snowPlow = applyEdgeCaseMachineGuards({
+    group: 'nakladiaky',
+    category: 'Sklápače',
+    exactName: 'Tatra Phoenix',
+    visualClues: { chassisAndWorkPart: 'Nákladiak s prednou snežnou radlicou a posýpačom' },
+  });
+  assert.equal(snowPlow.group, 'mesto-zima');
+  assert.equal(snowPlow.category, 'Snežné pluhy a sypače');
+
+  // 3. Realistic Bruder toy -> always isToyOrModel = true
+  const bruderToy = applyEdgeCaseMachineGuards({
+    group: 'stavba',
+    category: 'Bagre',
+    exactName: 'Bruder JCB 4CX',
+    visualClues: {
+      markingsAndLogos: 'Bruder, JCB 4CX',
+      environmentAndScale: 'Plastový model na koberci vedľa detskej ruky',
+    },
+    isToyOrModel: false,
+  });
+  assert.equal(bruderToy.isToyOrModel, true);
+
+  // 4. Both api/identify.js and src/gemini.js enforce visualClues, JSON mode, temperature 0.1, and no firebase-admin
+  const apiSrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
+  const geminiSrc = fs.readFileSync(path.join(rootDir, 'src/gemini.js'), 'utf8');
+  assert.ok(apiSrc.includes('visualClues: {') && apiSrc.includes('markingsAndLogos'));
+  assert.ok(apiSrc.includes("responseMimeType: 'application/json'") && apiSrc.includes('temperature: 0.1'));
+  assert.ok(!apiSrc.includes('firebase-admin'));
+  assert.ok(geminiSrc.includes('visualClues: {') && geminiSrc.includes('markingsAndLogos'));
+  assert.ok(geminiSrc.includes("responseMimeType: 'application/json'") && geminiSrc.includes('temperature: 0.1'));
 });
 
 

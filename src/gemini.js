@@ -8,6 +8,7 @@ import {
   fixTraktorBagerSpelling,
   stripMachineTypePrefixFromName,
   normalizeMachineStats,
+  applyEdgeCaseMachineGuards,
 } from './categories.js';
 
 const API_KEY_STORAGE = 'garaz_gemini_api_key';
@@ -31,55 +32,69 @@ const SCHEMA_CATEGORY_ENUM = ALL_SUBCATEGORY_NAMES.map((v) => String(v || '').tr
 
 export function buildMachineVisionPrompt() {
   return `Si špičkový znalec stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských, komunálnych a zimných pracovných strojov, ako aj ich hračiek a zberateľských makiet (napr. Bruder, SIKU, LEGO Technic, Dickie Toys, Lena, Wader, Majorette), a zároveň milý sprievodca pre 3-ročné dieťa.
-Dôkladne preskúmaj priloženú fotografiu (tvar karosérie, materiál – plast/kov/drevo vs. reálny stroj v exteriéri, typ podvozku, kolesá/pásy, rameno/lyžicu/bubon/výložník/radlicu/valec/kefy/vidly, farbu laku, logá výrobcu stroja aj výrobcu hračky, mierku a typové štítky).
+
+POSTUPUJ PRÍSNE V DVOCH KROKOCH (DVOJSTUPŇOVÁ VIZUÁLNA ANALÝZA):
+KROK 1 — NAJPRV VYPLŇ POLE "visualClues" (skôr než určíš kategóriu, názov alebo atribúty!):
+- "markingsAndLogos": pozorne prečítaj VŠETKY viditeľné nápisy, logá a číselné typové kódy na kapote, kabíne, dverách, protizávaží a ramene (napr. "JCB 4CX", "Komatsu PC138US", "Zetor 7745", "CAT 320", "Tatra 815", alebo logo hračky "Bruder", "SIKU", "LEGO"). Ak nie je čitateľný žiadny text, uveď "bez čitateľného nápisu".
+- "colorSchemeAndDesign": popíš farebnú schému a typický dizajn výrobcu (napr. žltá s čiernou = CAT/JCB/Volvo/Komatsu, oranžová = Hitachi/Kubota/Takeuchi/Wacker Neuson, zelená so žltými diskami = John Deere, červená = Zetor/Case IH/Massey Ferguson/Manitou, bielo-oranžová alebo červená = komunálne a zimné stroje).
+- "chassisAndWorkPart": presne popíš podvozok (pásy vs. kolesá, počet náprav, kĺbový rám) a HLAVNÚ pracovnú časť alebo nadstavbu (predná nakladacia lopata + zadné podkopové rameno, rýpadlové rameno, miešací bubon na betón, valcová cisterna, lisovacia nadstavba na odpad, predná snežná radlica / posýpač, hákový nakladač, žacia lišta, výložník žeriava, zametacie kefy).
+- "environmentAndScale": presne posúď prostredie a mierku — ide o skutočný exteriér (stavba, cesta, pole, reálny asfalt, veľké kolesá voči okoliu), ALEBO o hračku/model (koberec, stôl, polička, detská ruka, interiér, plastové spoje/skrutky/kĺby, liaty plast bez skiel kabíny, obrovské steblá trávy alebo škáry zámkovej dlažby voči kolesám)?
+
+KROK 2 — AŽ NA ZÁKLADE "visualClues" URČI PRESNÚ KLASIFIKÁCIU, NÁZOV A 3 ATRIBÚTY ("stats").
 
 DVOJÚROVŇOVÁ STROMOVÁ TAXONÓMIA STROJOV (4 skupiny → 20 podkategórií):
 1. "group": "stavba" (Stavba) → povolené "category":
-   - "Bagre" (pásové a kolesové rýpadlá, minibagre, traktor bagre)
-   - "Nakladače" (čelné nakladače, šmykom riadené nakladače, teleskopické manipulátory)
+   - "Bagre" (pásové a kolesové rýpadlá, minibagre, kráčajúce bagre, TRAKTOR BAGRE s prednou lopatou aj zadným podkopovým ramenom)
+   - "Nakladače" (čelné kolesové nakladače bez zadného podkopu, šmykom riadené nakladače, teleskopické manipulátory)
    - "Buldozéry" (pásové buldozéry a hŕňače s radlicou)
    - "Žeriavy a plošiny" (autožeriavy, vežové žeriavy, montážne a zdvíhacie plošiny)
-   - "Miešačky a betón" (autodomiešavače, betónpumpy, miešačky betónu)
+   - "Miešačky a betón" (autodomiešavače s miešacím bubnom, betónpumpy, miešačky betónu)
    - "Valce a cestári" (cestné valce, asfaltové finišery, cestné frézy, grejdre)
    - "Špeciálne stroje" (vrtné a pilótovacie súpravy, drviče, koľajové, letiskové, hasičské či iné netypické pracovné stroje)
 2. "group": "nakladiaky" (Nákladiaky) → povolené "category":
    - "Sklápače" (stavebné sklápače, vyklápače, kĺbové dampery)
-   - "Kamióny a valníky" (ťahače s návesom, plachtové a skriňové kamióny, valníky, kontajnerové nosiče)
-   - "Cisterny" (palivové, potravinárske, vodné a silocisterny)
+   - "Kamióny a valníky" (ťahače s návesom, plachtové a skriňové kamióny, valníky, hákové a kontajnerové nosiče)
+   - "Cisterny" (palivové, potravinárske, vodné, fekálne a silocisterny)
    - "Odťahovky a prepravníky" (odťahové vozidlá, autoprepravníky, podvalníky na prepravu strojov)
    - "Vysokozdvižné vozíky" (skladové a terénne vysokozdvižné vozíky, retraky, paletové vozíky)
 3. "group": "pole-les" (Pole a les) → povolené "category":
-   - "Traktory" (poľnohospodárske traktory s vlečkou, pluhom či bránami)
+   - "Traktory" (čisté poľnohospodárske traktory s vlečkou, pluhom či bránami — NIKDY nie traktor bager!)
    - "Kombajny a zberače" (obilné kombajny, silážne rezačky, zberače úrody, lisy na balíky)
    - "Lesné stroje" (harvestery, vyvážačky dreva, lesné kolesové traktory LKT)
    - "Kosačky a záhrada" (záhradné traktory, ridery, komunálne a parkové kosačky, malotraktory)
 4. "group": "mesto-zima" (Mesto a zima) → povolené "category":
-   - "Smetiari" (smetiarske a zberové vozidlá na odpad)
-   - "Zametacie a čistiace autá" (mestské zametacie vozidlá, polievacie a kanalizačné autá)
-   - "Snežné pluhy a sypače" (zimné cestárske autá s radlicou a posypom, snežné frézy)
+   - "Smetiari" (smetiarske a zberové vozidlá s lisovacou nadstavbou na odpad)
+   - "Zametacie a čistiace autá" (mestské zametacie vozidlá s kefami, polievacie a kanalizačné autá)
+   - "Snežné pluhy a sypače" (zimné cestárske autá s prednou radlicou a/alebo posýpačom, snežné frézy)
    - "Ratraky a horské stroje" (pásové ratraky na úpravu zjazdoviek a horské snežné pracovné stroje)
 
-Pravidlá klasifikácie ("status", "group", "category", "isToyOrModel" a "confidence"):
+PRÍSNE PRAVIDLÁ PRE HRANIČNÉ PRÍPADY A AUTENTICITU:
 0. KONTROLA AUTENTICITY FOTKY (ZÁKAZ OBRAZOVIEK A 2D OBRÁZKOV — NAJVYŠŠIA PRIORITA!):
-   - Dôkladne skontroluj, či nejde o FOTKU OBRAZOVKY (TV, monitor, notebook, tablet, mobil — mriežka pixelov, moiré efekt, odlesk displeja, rám obrazovky, YouTube/video lišta, tlačidlo play, titulky, logo TV alebo rozhranie aplikácie) ALEBO o ODFOTENÝ 2D OBRÁZOK (tlačená fotografia, plagát na stene, stránka knihy, ilustrácia/kresba, krabica/obal od hračky — viditeľný okraj papiera, lesk fotopapiera, prehnutie, štruktúra tlače, plochá 2D perspektíva, reklamný text alebo grafika).
-   - Ak ide o obrazovku, tlačenú fotku, plagát, knihu, krabicu alebo kresbu → VŽDY vráť "status": "screen_or_picture", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.3) a do "retryHint" napíš krátku hravú 1–2 vetnú hlášku v slovenčine pre 3-ročné dieťa (napr. že stroj na plagáte alebo v televízore nevie naštartovať, nech odfotíme skutočný stroj vonku alebo jeho hračku).
-   - DÔLEŽITÉ ODLÍŠENIE: Fyzická 3D hračka alebo model pracovného stroja (položený na koberci, stole, podlahe či v piesku) JE POVOLENÝ ("status": "ok", "isToyOrModel": true). Zamietaj iba ploché 2D obrázky, obaly/krabice, knihy, kresby a displeje!
-1. SKUTOČNÝ PRACOVNÝ ALEBO ÚŽITKOVÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" od 0.0 do 1.0, vyber presne jednu zo 4 skupín "group" a presne jednu z 20 podkategórií "category" vyššie (pre netypické pracovné stroje použi "group": "stavba" a "category": "Špeciálne stroje") a vyplň štandardné polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "") aj pole "stats" s presne 3 porovnávacími atribútmi.
-2. FYZICKÁ 3D MAKETA ALEBO HRAČKA PRACOVNÉHO STROJA (napr. Bruder bager, SIKU traktor, LEGO Technic žeriav, plastový sklápač na piesok, kovový model domiešavača):
-   - Nastav "status": "ok", "isMachine": true, "isToyOrModel": true.
-   - Nastav "group" a "category" presne podľa typu pracovného stroja z 20 podkategórií vyššie (napr. hračkársky bager → "group": "stavba", "category": "Bagre"; hračkársky traktor → "group": "pole-les", "category": "Traktory").
-   - Nastav "categoryEmoji": "🧸".
-   - Nastav "toyManufacturer": výrobca hračky/makety (napr. "Bruder", "SIKU", "LEGO Technic", "Dickie Toys", "Lena", "Wader", "Majorette"), ak je viditeľný alebo spoľahlivo rozpoznateľný; inak "".
-   - Nastav "toyDimensions": rozmery (a prípadne mierku) hračky, napr. "1:16 • 41 × 17 × 25 cm", IBA vtedy, ak konkrétny model hračky spoľahlivo poznáš; inak "" (NEVYMÝŠĽAJ odhady!).
-   - Ak ide o PRESNÚ REPLIKU / LICENCOVANÚ MAKETU skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion, LEGO Volvo L350F):
-     * Nastav "isExactReplica": true, "originalMachineName": značka a model skutočného stroja (napr. "JCB 3CX"), "exactName": značka a model (napr. "Bruder JCB 3CX" alebo "JCB 3CX"), "shortDescription": 1 výstižná veta o hračke, "detailedDescription": 1–2 zaujímavé vety o skutočnej predlohe.
-   - Ak ide o OSTATNÚ / BEŽNÚ HRAČKU stroja:
-     * Nastav "isExactReplica": false, "originalMachineName": "", "exactName": čistý krátky typ hračky (napr. "Traktor bager", "Plastový sklápač"), "shortDescription": 1 jednoduchá veta, "detailedDescription": "".
-   - Pri všetkých hračkách ("isToyOrModel": true) nechaj "chassis": "", "weight": "", "capacityOrReach": "" a "stats": [].
-3. Ak je fotka príliš rozmazaná, príliš tmavá alebo je objekt príliš ďaleko na spoľahlivé rozpoznanie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.45) a do "retryHint" napíš krátku veselú 1–2 vetnú hlášku pre 3-ročné dieťa.
-4. Ak na fotke NIE JE pracovný stroj ani hračka pracovného stroja (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, stena, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" a do "retryHint" napíš hravú 1–2 vetnú hlášku pre 3-ročné dieťa (že hľadáme bager, traktor, žeriav alebo nákladiak).
-5. OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ akéhokoľvek opisovania osoby či tváre!
-6. PRAVOPISNÉ PRAVIDLO: Nikdy nepoužívaj nesprávny tvar „traktorbagor“ (ani jeho skloňovanie). Pre tento typ stroja vždy používaj výhradne správny slovenský tvar „traktor bager“ (v množnom čísle „traktor bagre“).
+   - Skontroluj, či nejde o FOTKU OBRAZOVKY (TV, monitor, notebook, tablet, mobil — mriežka pixelov, moiré efekt, odlesk displeja, rám obrazovky, YouTube/video lišta, titulky, UI) ALEBO o ODFOTENÝ 2D OBRÁZOK (tlačená fotografia, plagát, stránka knihy, ilustrácia/kresba, krabica/obal od hračky).
+   - Ak ide o obrazovku alebo 2D obrázok → VŽDY vráť "status": "screen_or_picture", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.3) a hravú 1–2 vetnú hlášku v "retryHint".
+   - DÔLEŽITÉ: Fyzická 3D hračka alebo model (na koberci, stole, podlahe či v piesku) JE POVOLENÝ ("status": "ok", "isToyOrModel": true).
+1. TRAKTOR BAGER (RÝPADLO-NAKLADAČ):
+   - Každý stroj s prednou nakladacou lopatou AJ zadným podkopovým ramenom (napr. JCB 3CX, JCB 4CX, CAT 428, CAT 432, Case 580, Komatsu WB93, Volvo BL71) VŽDY zaraď do "group": "stavba", "category": "Bagre" — NIKDY do "Traktory" ani do "Nakladače"!
+   - PRAVOPISNÉ PRAVIDLO: Nikdy nepoužívaj nesprávny tvar „traktorbagor“ (ani jeho skloňovanie). Vždy používaj výhradne správny slovenský tvar „traktor bager“ (v množnom čísle „traktor bagre“).
+2. NÁKLADNÉ AUTÁ SA RADIA PODĽA PRACOVNEJ NADSTAVBY (nadstavba má prednosť pred podvozkom nákladiaku!):
+   - podvozok nákladiaku + miešací bubon alebo betónpumpa → "group": "stavba", "category": "Miešačky a betón"
+   - podvozok nákladiaku + valcová cisterna → "group": "nakladiaky", "category": "Cisterny"
+   - podvozok nákladiaku + lisovacia nadstavba na odpad → "group": "mesto-zima", "category": "Smetiari"
+   - podvozok nákladiaku + snežná radlica / posýpač → "group": "mesto-zima", "category": "Snežné pluhy a sypače"
+   - podvozok nákladiaku + zametacie kefy / kropiaca nadstavba → "group": "mesto-zima", "category": "Zametacie a čistiace autá"
+3. HRAČKA VS. REÁLNY STROJ (PRÍSNA KONTROLA PROSTREDIA A MIERKY!):
+   - Dôkladne vyhodnoť "visualClues.environmentAndScale": koberec, podlaha v izbe, stôl, detská ruka, interiér, plastové spoje/skrutky/kĺby, liate plastové kolesá, mierka stroja voči steblám trávy či zámkovej dlažbe, alebo značky Bruder, SIKU, LEGO Technic, Dickie Toys, Lena, Wader, Majorette.
+   - Ak ide o fyzickú hračku alebo zberateľský model, VŽDY nastav "status": "ok", "isMachine": true, "isToyOrModel": true (čím sa zaradí do kategórie Hračky), aj keď vyzerá veľmi realisticky alebo je odfotená vonku na piesku či tráve!
+   - Pri všetkých hračkách ("isToyOrModel": true):
+     * Nastav "group" a "category" podľa typu stroja z 20 podkategórií vyššie, "categoryEmoji": "🧸".
+     * Nastav "toyManufacturer" (ak je rozpoznateľný; inak "") a "toyDimensions" (iba ak presný model spoľahlivo poznáš; inak "").
+     * Ak ide o presnú licencovanú repliku skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion), nastav "isExactReplica": true, "originalMachineName": značka a model skutočného stroja, "exactName": značka a model, "detailedDescription": 1–2 zaujímavé vety o predlohe; pri bežnej hračke "isExactReplica": false, "originalMachineName": "", "detailedDescription": "".
+     * VŽDY nechaj "chassis": "", "weight": "", "capacityOrReach": "" a "stats": [].
+4. SKUTOČNÝ PRACOVNÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" (0.0 až 1.0), presné "group" + "category", prázdne hračkárske polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "") a pole "stats" s presne 3 porovnávacími atribútmi.
+5. NEJASNÁ FOTKA ALEBO ŽIADNY STROJ (NIKDY NEHÁDAJ NEZMYSLY!):
+   - Ak je fotka príliš rozmazaná, tmavá alebo je stroj príliš ďaleko na spoľahlivé určenie → nastav "status": "blurry", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.45) a hravú 1–2 vetnú hlášku v "retryHint".
+   - Ak na fotke NIE JE pracovný stroj ani jeho hračka (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [], nízku "confidence" (pod 0.3) a hravú 1–2 vetnú hlášku v "retryHint".
+   - OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "isMachine": false, "group": null, "category": null, "stats": [], prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ opisovania osoby či tváre!
 
 POROVNÁVACIE ATRIBÚTY ("stats") — IBA PRE SKUTOČNÉ STROJE ("isToyOrModel": false a "status": "ok"):
 - Vráť pole "stats" s PRESNE 3 objektmi v tomto poradí:
@@ -114,7 +129,8 @@ POROVNÁVACIE ATRIBÚTY ("stats") — IBA PRE SKUTOČNÉ STROJE ("isToyOrModel":
   * 5 = gigant (ťažké / najväčšie stroje v podkategórii, napr. lomový gigant, ťažký buldozér či najväčší kombajn)
 - Pre hračky ("isToyOrModel": true) alebo ne-stroje ("status" !== "ok") vráť VŽDY prázdne pole "stats": [].
 
-Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
+Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami (v uvedenom poradí):
+- "visualClues": objekt { "markingsAndLogos", "colorSchemeAndDesign", "chassisAndWorkPart", "environmentAndScale" } (KROK 1).
 - "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine", "screen_or_picture".
 - "confidence": číslo od 0.0 do 1.0 vyjadrujúce mieru istoty rozpoznania.
 - "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine", "screen_or_picture" alebo nízkej istote; pri jasnom stroji "").
@@ -128,7 +144,7 @@ Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami:
 - "toyDimensions": mierka a/alebo rozmery hračky, iba ak ich spoľahlivo poznáš; inak "".
 - "detectedObjectLabel": krátky slovenský názov objektu na fotke (pri ľuďoch/tvárach nechaj "").
 - "categoryEmoji": pri hračkách "🧸", pri skutočných strojoch jedno výstižné emoji (napr. "🚜", "🏗️", "🚛", "❄️").
-- "exactName": PRÍSNE PRAVIDLO — musí obsahovať VÝHRADNE značku a model stroja (napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Tatra 815"). V tomto poli je ZAKÁZANÉ uvádzať typ alebo kategóriu stroja (žiadne slová ako "Traktor bager", "Pásové rýpadlo", "pásový minibager", "Nákladné auto", "Autodomiešavač" pred alebo za značkou!). Ak nie je známy presný model, uveď IBA značku (napr. "Loxam" alebo "Wacker Neuson"). IBA v prípade, že z fotografie nie je rozpoznateľná ani značka, použi všeobecný slovenský typ stroja (napr. "Traktor bager", "Pásové rýpadlo"). Nikdy nepoužívaj nesprávne slovo „traktorbagor“.
+- "exactName": PRÍSNE PRAVIDLO — musí obsahovať VÝHRADNE značku a model stroja (napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Zetor 7745", "Tatra 815"). V tomto poli je ZAKÁZANÉ uvádzať typ alebo kategóriu stroja (žiadne slová ako "Traktor bager", "Pásové rýpadlo", "pásový minibager", "Nákladné auto", "Autodomiešavač" pred alebo za značkou!). Ak nie je známy presný model, uveď IBA značku (napr. "Loxam" alebo "Wacker Neuson"). IBA v prípade, že z fotografie nie je rozpoznateľná ani značka, použi všeobecný slovenský typ stroja (napr. "Traktor bager", "Pásové rýpadlo"). Nikdy nepoužívaj nesprávne slovo „traktorbagor“.
 - "colorName": skutočná farba stroja/hračky z fotky po slovensky.
 - "colorHex": platný 6-miestny HEX kód hlavnej farby na fotke (napr. "#FFB800", "#DC2626", "#16A34A").
 - "shortDescription": 1 výstižná slovenská veta, ktorá obsahuje presný typ stroja a jeho určenie (napr. "Traktor bager s prednou lyžicou a zadným kopacím ramenom." alebo "Pásové rýpadlo pripravené kopať základy na stavbe.").
@@ -144,6 +160,39 @@ export const MACHINE_VISION_PROMPT = buildMachineVisionPrompt();
 const VISION_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
+    visualClues: {
+      type: 'OBJECT',
+      description:
+        'Interná dvojstupňová vizuálna analýza PRED finálnym určením stroja (nápisy/logá, farebná schéma, podvozok/pracovná časť, prostredie a mierka).',
+      properties: {
+        markingsAndLogos: {
+          type: 'STRING',
+          description:
+            'Čitateľné nápisy, logá a číselné kódy na kapote, kabíne, dverách či ramene (napr. "JCB 4CX", "PC138US", "7745", "Bruder").',
+        },
+        colorSchemeAndDesign: {
+          type: 'STRING',
+          description:
+            'Farebná schéma a dizajnové prvky (napr. žltá s čiernou CAT/JCB, oranžová Hitachi/Kubota, zelená so žltými diskami John Deere).',
+        },
+        chassisAndWorkPart: {
+          type: 'STRING',
+          description:
+            'Podvozok (pásy vs. kolesá) a pracovná časť/nadstavba (predná lopata + zadné podkopové rameno, miešací bubon, cisterna, lis na odpad, snežná radlica, hákový nakladač).',
+        },
+        environmentAndScale: {
+          type: 'STRING',
+          description:
+            'Prostredie a mierka: reálny exteriér vs. hračka/model (koberec, detská ruka, interiér, plastové spoje/skrutky, mierka voči tráve/zámkovej dlažbe).',
+        },
+      },
+      required: [
+        'markingsAndLogos',
+        'colorSchemeAndDesign',
+        'chassisAndWorkPart',
+        'environmentAndScale',
+      ],
+    },
     status: {
       type: 'STRING',
       enum: ['ok', 'blurry', 'not_a_machine', 'screen_or_picture'],
@@ -171,7 +220,7 @@ const VISION_RESPONSE_SCHEMA = {
     exactName: {
       type: 'STRING',
       description:
-        'Výhradne značka a model stroja (napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Tatra 815"), alebo iba značka ak model nie je známy (napr. "Wacker Neuson", "Loxam"). ZAKÁZANÉ uvádzať typ stroja (žiadne "Traktor bager", "Pásové rýpadlo", "minibager", "Nákladné auto"), iba ak nie je rozpoznateľná ani značka. Nikdy nepoužívaj tvar "traktorbagor".',
+        'Výhradne značka a model stroja (napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Zetor 7745", "Tatra 815"), alebo iba značka ak model nie je známy (napr. "Wacker Neuson", "Loxam"). ZAKÁZANÉ uvádzať typ stroja (žiadne "Traktor bager", "Pásové rýpadlo", "minibager", "Nákladné auto"), iba ak nie je rozpoznateľná ani značka. Nikdy nepoužívaj tvar "traktorbagor".',
     },
     colorName: { type: 'STRING' },
     colorHex: { type: 'STRING' },
@@ -200,6 +249,7 @@ const VISION_RESPONSE_SCHEMA = {
     },
   },
   required: [
+    'visualClues',
     'status',
     'confidence',
     'retryHint',
@@ -467,8 +517,9 @@ export async function discoverVisionModels(explicitKey) {
 function parseJsonResponseSafely(rawText) {
   const trimmed = (rawText || '').trim();
   if (!trimmed) throw new Error('Prázdna odpoveď z modelu Gemini.');
+  let parsed;
   try {
-    return JSON.parse(trimmed);
+    parsed = JSON.parse(trimmed);
   } catch {
     const cleaned = trimmed
       .replace(/^```(?:json)?\s*/i, '')
@@ -477,10 +528,15 @@ function parseJsonResponseSafely(rawText) {
     const firstBrace = cleaned.indexOf('{');
     const lastBrace = cleaned.lastIndexOf('}');
     if (firstBrace >= 0 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    } else {
+      throw new Error('Odpoveď AI nebola v platnom JSON formáte.');
     }
-    throw new Error('Odpoveď AI nebola v platnom JSON formáte.');
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Odpoveď AI neobsahovala platný JSON objekt.');
+  }
+  return parsed;
 }
 
 const DEFAULT_BLURRY_HINT =
@@ -526,21 +582,16 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     confidence = status === 'ok' ? 0.7 : 0.2;
   }
 
+  // Ochrana pred ukladaním nezmyslov pri veľmi nízkej istote
+  if (status === 'ok' && confidence < 0.35) {
+    status = 'blurry';
+  }
+
   const isMachine = status === 'ok';
   const rawCatNorm = normalizeSlovakKey(rawCategory);
-  const isToyOrModel =
-    isMachine &&
-    (Boolean(parsed?.isToyOrModel) ||
-      rawCatNorm === 'moje hracky' ||
-      rawCatNorm === 'hracky');
-
   const rawOriginalName = fixTraktorBagerSpelling(
     String(parsed?.originalMachineName || '').trim()
   );
-  const isExactReplica = Boolean(isToyOrModel && parsed?.isExactReplica && rawOriginalName);
-  const originalMachineName = isExactReplica ? rawOriginalName : '';
-  const toyManufacturer = isToyOrModel ? String(parsed?.toyManufacturer || '').trim() : '';
-  const toyDimensions = isToyOrModel ? String(parsed?.toyDimensions || '').trim() : '';
   const cleanDetectedLabel = fixTraktorBagerSpelling(
     String(parsed?.detectedObjectLabel || '').trim()
   );
@@ -553,13 +604,42 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     rawOriginalName,
     cleanShortDesc,
     cleanDetectedLabel,
+    parsed?.visualClues?.markingsAndLogos,
+    parsed?.visualClues?.chassisAndWorkPart,
   ]
     .filter(Boolean)
     .join(' ');
 
-  const resolvedTaxonomy = isMachine
+  const baseTaxonomy = isMachine
     ? normalizeTaxonomyPair(rawGroup, rawCategory, hintText)
     : { group: '', category: '', subcategoryIcon: '' };
+  const guarded = isMachine
+    ? applyEdgeCaseMachineGuards(
+        {
+          ...parsed,
+          exactName: rawName,
+          originalMachineName: rawOriginalName,
+          shortDescription: cleanShortDesc,
+          detectedObjectLabel: cleanDetectedLabel,
+          isToyOrModel:
+            Boolean(parsed?.isToyOrModel) ||
+            rawCatNorm === 'moje hracky' ||
+            rawCatNorm === 'hracky',
+        },
+        baseTaxonomy
+      )
+    : { group: '', category: '', subcategoryIcon: '', isToyOrModel: false };
+
+  const resolvedTaxonomy = {
+    group: guarded.group,
+    category: guarded.category,
+    subcategoryIcon: guarded.subcategoryIcon,
+  };
+  const isToyOrModel = Boolean(isMachine && guarded.isToyOrModel);
+  const isExactReplica = Boolean(isToyOrModel && parsed?.isExactReplica && rawOriginalName);
+  const originalMachineName = isExactReplica ? rawOriginalName : '';
+  const toyManufacturer = isToyOrModel ? String(parsed?.toyManufacturer || '').trim() : '';
+  const toyDimensions = isToyOrModel ? String(parsed?.toyDimensions || '').trim() : '';
   const subMeta = isMachine ? getSubcategoryMeta(resolvedTaxonomy.category) : null;
 
   const cleanEmoji = isToyOrModel
@@ -837,6 +917,7 @@ export async function analyzeMachineWithGemini(
           },
         ],
         generationConfig: {
+          temperature: 0.1,
           responseMimeType: 'application/json',
           responseSchema: VISION_RESPONSE_SCHEMA,
         },
@@ -869,10 +950,23 @@ export async function analyzeMachineWithGemini(
         continue;
       }
 
-      const json = await res.json();
-      const parts = json?.candidates?.[0]?.content?.parts || [];
+      const json = await res.json().catch(() => null);
+      if (!json || typeof json !== 'object') {
+        throw new Error(`Model ${modelId} vrátil neplatnú JSON odpoveď.`);
+      }
+      if (json?.promptFeedback?.blockReason) {
+        throw new Error(
+          `Model ${modelId} zablokoval požiadavku (${json.promptFeedback.blockReason}).`
+        );
+      }
+      const candidate = json?.candidates?.[0];
+      const parts = candidate?.content?.parts || [];
       const textPart = parts.find((p) => typeof p.text === 'string' && !p.thought) || parts[0];
-      const parsed = parseJsonResponseSafely(textPart?.text || '');
+      if (!textPart?.text) {
+        const reason = candidate?.finishReason || 'NO_CONTENT';
+        throw new Error(`Model ${modelId} nevrátil text odpovede (${reason}).`);
+      }
+      const parsed = parseJsonResponseSafely(textPart.text);
 
       return normalizeParsedMachine(parsed, modelId, { viaServer: false });
     } catch (err) {

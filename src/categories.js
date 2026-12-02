@@ -484,6 +484,141 @@ export function normalizeTaxonomyPair(rawGroup, rawCategory, hintText = '') {
   };
 }
 
+const BACKHOE_LOADER_MODEL_REGEX =
+  /\b(jcb\s*[2345]cx|cat(?:erpillar)?\s*4[1234]\d[a-z]?|case\s*580|komatsu\s*wb\s*9\d|volvo\s*bl\s*[67]\d|new\s*holland\s*b\s*(?:9\d|1\d\d)|terex\s*8\d\d|hidromek\s*102|traktor\s*bag(?:e?r|or)\w*|rypadlo\s*[-–]?\s*nakladac\w*)\b/;
+
+const TRUCK_GENERIC_CATEGORIES = new Set([
+  'Sklápače',
+  'Kamióny a valníky',
+  'Špeciálne stroje',
+]);
+
+const TOY_BRAND_CLUE_REGEX =
+  /\b(bruder|siku|lego\s*technic|dickie\s*toys|wader|majorette|matchbox|hot\s*wheels)\b/;
+
+const TOY_ENVIRONMENT_CLUE_REGEX =
+  /\b(detska\s*ruka|na\s*koberci|koberec\s*v\s*izbe|plastov[ey]\s*(?:model|hrack|spoj|skrutk|koles)|maketa\s*na\s*stole|zberatelsk\w*\s*model)\b/;
+
+/**
+ * Deterministická poistka pre hraničné prípady klasifikácie po odpovedi Gemini:
+ * 1. Traktor bager (JCB 3CX/4CX, CAT 428 a pod.) vždy patrí do „Bagre“ (nie Traktory ani Nakladače).
+ * 2. Nákladné autá so špeciálnou nadstavbou sa radia podľa nadstavby (Miešačky a betón, Cisterny, Smetiari, Snežné pluhy a sypače, Zametacie a čistiace autá).
+ * 3. Zjavná značka hračky (Bruder, SIKU, LEGO Technic...) alebo zjavné hračkárske prostredie vždy zapne `isToyOrModel = true`.
+ */
+export function applyEdgeCaseMachineGuards(parsed = {}, resolvedTaxonomy = null) {
+  const baseTax =
+    resolvedTaxonomy ||
+    normalizeTaxonomyPair(parsed?.group, parsed?.category, parsed?.exactName || '');
+
+  const clues =
+    parsed?.visualClues && typeof parsed.visualClues === 'object'
+      ? parsed.visualClues
+      : {};
+
+  const fullTextNorm = normalizeSlovakKey(
+    [
+      parsed?.exactName,
+      parsed?.originalMachineName,
+      parsed?.shortDescription,
+      parsed?.detailedDescription,
+      parsed?.detectedObjectLabel,
+      clues.markingsAndLogos,
+      clues.chassisAndWorkPart,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+
+  const superstructureNorm = normalizeSlovakKey(
+    [
+      parsed?.shortDescription,
+      parsed?.detectedObjectLabel,
+      clues.chassisAndWorkPart,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+
+  let targetCategory = baseTax.category;
+
+  // 1. Traktor bager (predná lopata + zadné podkopové rameno, JCB 3CX/4CX, CAT 428...) -> vždy Bagre
+  const hasFrontAndRearBackhoe =
+    /\b(predn\w*\s*(?:lopat|lyzic))\b/.test(fullTextNorm) &&
+    /\b(podkop\w*|zadn\w*\s*(?:ramen|kopac|lyzic))\b/.test(fullTextNorm);
+  if (
+    (BACKHOE_LOADER_MODEL_REGEX.test(fullTextNorm) || hasFrontAndRearBackhoe) &&
+    (targetCategory === 'Traktory' ||
+      targetCategory === 'Nakladače' ||
+      targetCategory === 'Špeciálne stroje')
+  ) {
+    targetCategory = 'Bagre';
+  }
+
+  // 2. Nákladiaky podľa pracovnej nadstavby
+  if (TRUCK_GENERIC_CATEGORIES.has(targetCategory)) {
+    if (
+      /\b(miesac\w*\s*bub(?:on|n\w*)|autodomiesavac\w*|domiesavac\w*\s*beton\w*|betonpump\w*|cerpadl\w*\s*beton\w*)\b/.test(
+        superstructureNorm
+      )
+    ) {
+      targetCategory = 'Miešačky a betón';
+    } else if (
+      /\b(lisovac\w*\s*nadstavb\w*|nadstavb\w*\s*na\s*odpad\w*|smetiarsk\w*|kuka\s*voz\w*|zber\w*\s*odpad\w*)\b/.test(
+        superstructureNorm
+      )
+    ) {
+      targetCategory = 'Smetiari';
+    } else if (
+      /\b(snezn\w*\s*pluh\w*|snezn\w*\s*radlic\w*|radlic\w*\s*na\s*sneh\w*|posypac\w*|sypac\w*\s*sol\w*|zimn\w*\s*udrzb\w*)\b/.test(
+        superstructureNorm
+      )
+    ) {
+      targetCategory = 'Snežné pluhy a sypače';
+    } else if (
+      /\b(cistern\w*|valcov\w*\s*nadrz\w*|palivov\w*\s*nadrz\w*|fekaln\w*)\b/.test(
+        superstructureNorm
+      )
+    ) {
+      targetCategory = 'Cisterny';
+    } else if (
+      /\b(zametac\w*\s*kef\w*|zametac\w*\s*aut\w*|kropiac\w*\s*aut\w*|cistiac\w*\s*aut\w*)\b/.test(
+        superstructureNorm
+      )
+    ) {
+      targetCategory = 'Zametacie a čistiace autá';
+    }
+  }
+
+  const finalSub = SUB_BY_NAME.get(targetCategory) || getSubcategoryMeta(targetCategory);
+  const finalTaxonomy = {
+    group: finalSub.groupId,
+    category: finalSub.name,
+    subcategoryIcon: finalSub.icon,
+    groupIcon: finalSub.groupIcon,
+  };
+
+  // 3. Hračka vs. reálny stroj — ak vizuálne indície alebo výrobca jasne indikujú hračku/model
+  const toyCheckNorm = normalizeSlovakKey(
+    [
+      parsed?.toyManufacturer,
+      parsed?.exactName,
+      clues.markingsAndLogos,
+      clues.environmentAndScale,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+  const isToyOrModel =
+    Boolean(parsed?.isToyOrModel) ||
+    TOY_BRAND_CLUE_REGEX.test(toyCheckNorm) ||
+    TOY_ENVIRONMENT_CLUE_REGEX.test(normalizeSlovakKey(clues.environmentAndScale || ''));
+
+  return {
+    ...finalTaxonomy,
+    isToyOrModel,
+  };
+}
+
 /**
  * Opraví nesprávny tvar „traktorbagor“ (vrátane skloňovania) na správny slovenský tvar „traktor bager“.
  */

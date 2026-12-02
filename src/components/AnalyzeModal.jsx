@@ -328,7 +328,8 @@ export default function AnalyzeModal({
     draft.status !== 'not_a_machine' &&
     draft.status !== 'screen_or_picture' &&
     draft.status !== 'blurry' &&
-    draft.isMachine !== false;
+    draft.isMachine !== false &&
+    (typeof draft.confidence !== 'number' || draft.confidence >= 0.45);
   const canSaveDraft = Boolean(draft.isEditingExisting || isValidMachineResult);
 
   return (
