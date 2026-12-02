@@ -503,8 +503,8 @@ test('3 comparative machine stats cover all 20 subcategories, clamp stars 1-5, e
   assert.ok(geminiSrc.includes('stats: {') && geminiSrc.includes('Objem lyžice'));
 });
 
-test('AI image payload resolution (1280-1600px @ 0.85), two-step visualClues schema, and edge-case guards', () => {
-  assert.ok(AI_IMAGE_MAX_DIM >= 1280 && AI_IMAGE_MAX_DIM <= 1600);
+test('AI image payload resolution (1600px @ 0.85), temperature 0.15, forced visualClues->brand->model->name order, Shape-over-Color rule, and edge-case guards', () => {
+  assert.equal(AI_IMAGE_MAX_DIM, 1600);
   assert.ok(AI_IMAGE_MIN_DIM >= 1280);
   assert.equal(AI_IMAGE_JPEG_QUALITY, 0.85);
 
@@ -581,14 +581,33 @@ test('AI image payload resolution (1280-1600px @ 0.85), two-step visualClues sch
   });
   assert.equal(bruderToy.isToyOrModel, true);
 
-  // 4. Both api/identify.js and src/gemini.js enforce visualClues, JSON mode, temperature 0.1, and no firebase-admin
+  // 4. Both api/identify.js and src/gemini.js enforce visualClues -> brand -> model -> name order,
+  // Shape-over-Color rental rule, JSON mode, temperature 0.15, and no firebase-admin
   const apiSrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
   const geminiSrc = fs.readFileSync(path.join(rootDir, 'src/gemini.js'), 'utf8');
-  assert.ok(apiSrc.includes('visualClues: {') && apiSrc.includes('markingsAndLogos'));
-  assert.ok(apiSrc.includes("responseMimeType: 'application/json'") && apiSrc.includes('temperature: 0.1'));
+  for (const [label, src] of [
+    ['api/identify.js', apiSrc],
+    ['src/gemini.js', geminiSrc],
+  ]) {
+    const schemaStart = src.indexOf('RESPONSE_SCHEMA = {');
+    assert.ok(schemaStart > 0, `Missing RESPONSE_SCHEMA in ${label}`);
+    const schemaSlice = src.slice(schemaStart, schemaStart + 3500);
+    const idxVisual = schemaSlice.indexOf('visualClues:');
+    const idxBrand = schemaSlice.indexOf('brand:');
+    const idxModel = schemaSlice.indexOf('model:');
+    const idxName = schemaSlice.indexOf('name:');
+    assert.ok(
+      idxVisual > 0 && idxVisual < idxBrand && idxBrand < idxModel && idxModel < idxName,
+      `Expected visualClues -> brand -> model -> name ordering in ${label}`
+    );
+    assert.ok(src.includes('temperature: 0.15'), `Missing temperature 0.15 in ${label}`);
+    assert.ok(src.includes("responseMimeType: 'application/json'"), `Missing JSON mimeType in ${label}`);
+    assert.ok(
+      src.includes('Loxam') && src.includes('Boels') && src.includes('Ramirent'),
+      `Missing Shape-over-Color rental company rule in ${label}`
+    );
+  }
   assert.ok(!apiSrc.includes('firebase-admin'));
-  assert.ok(geminiSrc.includes('visualClues: {') && geminiSrc.includes('markingsAndLogos'));
-  assert.ok(geminiSrc.includes("responseMimeType: 'application/json'") && geminiSrc.includes('temperature: 0.1'));
 });
 
 

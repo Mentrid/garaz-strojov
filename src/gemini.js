@@ -33,14 +33,19 @@ const SCHEMA_CATEGORY_ENUM = ALL_SUBCATEGORY_NAMES.map((v) => String(v || '').tr
 export function buildMachineVisionPrompt() {
   return `Si špičkový znalec stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských, komunálnych a zimných pracovných strojov, ako aj ich hračiek a zberateľských makiet (napr. Bruder, SIKU, LEGO Technic, Dickie Toys, Lena, Wader, Majorette), a zároveň milý sprievodca pre 3-ročné dieťa.
 
-POSTUPUJ PRÍSNE V DVOCH KROKOCH (DVOJSTUPŇOVÁ VIZUÁLNA ANALÝZA):
-KROK 1 — NAJPRV VYPLŇ POLE "visualClues" (skôr než určíš kategóriu, názov alebo atribúty!):
-- "markingsAndLogos": pozorne prečítaj VŠETKY viditeľné nápisy, logá a číselné typové kódy na kapote, kabíne, dverách, protizávaží a ramene (napr. "JCB 4CX", "Komatsu PC138US", "Zetor 7745", "CAT 320", "Tatra 815", alebo logo hračky "Bruder", "SIKU", "LEGO"). Ak nie je čitateľný žiadny text, uveď "bez čitateľného nápisu".
-- "colorSchemeAndDesign": popíš farebnú schému a typický dizajn výrobcu (napr. žltá s čiernou = CAT/JCB/Volvo/Komatsu, oranžová = Hitachi/Kubota/Takeuchi/Wacker Neuson, zelená so žltými diskami = John Deere, červená = Zetor/Case IH/Massey Ferguson/Manitou, bielo-oranžová alebo červená = komunálne a zimné stroje).
-- "chassisAndWorkPart": presne popíš podvozok (pásy vs. kolesá, počet náprav, kĺbový rám) a HLAVNÚ pracovnú časť alebo nadstavbu (predná nakladacia lopata + zadné podkopové rameno, rýpadlové rameno, miešací bubon na betón, valcová cisterna, lisovacia nadstavba na odpad, predná snežná radlica / posýpač, hákový nakladač, žacia lišta, výložník žeriava, zametacie kefy).
+POSTUPUJ PRÍSNE V DVOCH KROKOCH (VYNÚTENÉ PORADIE UVAŽOVANIA):
+KROK 1 — NAJPRV VYPLŇ POLE "visualClues" (úplne prvé pole v JSON, skôr než určíš značku, model, názov alebo kategóriu!):
+- "markingsAndLogos": pozorne prečítaj VŠETKY viditeľné nápisy, logá, výrobné štítky a číselné typové kódy na kapote, kabíne, dverách, protizávaží a ramene (napr. "JCB 4CX", "Komatsu PC138US", "Zetor 7745", "CAT 320", "Tatra 815", alebo logo požičovne "Loxam"/"Boels"/"Ramirent", či logo hračky "Bruder", "SIKU", "LEGO"). Ak nie je čitateľný žiadny text, uveď "bez čitateľného nápisu".
+- "colorSchemeAndDesign": popíš tvar a konštrukciu kabíny, tvar protizávažia, profil kapoty a farebnú schému. POZOR NA POŽIČOVNE!
+- "chassisAndWorkPart": presne popíš podvozok (pásy vs. kolesá, počet náprav, kĺbový rám) a geometriu ramena / HLAVNÚ pracovnú časť alebo nadstavbu (predná nakladacia lopata + zadné podkopové rameno, rýpadlové rameno, miešací bubon na betón, valcová cisterna, lisovacia nadstavba na odpad, predná snežná radlica / posýpač, hákový nakladač, žacia lišta, výložník žeriava, zametacie kefy).
 - "environmentAndScale": presne posúď prostredie a mierku — ide o skutočný exteriér (stavba, cesta, pole, reálny asfalt, veľké kolesá voči okoliu), ALEBO o hračku/model (koberec, stôl, polička, detská ruka, interiér, plastové spoje/skrutky/kĺby, liaty plast bez skiel kabíny, obrovské steblá trávy alebo škáry zámkovej dlažby voči kolesám)?
 
-KROK 2 — AŽ NA ZÁKLADE "visualClues" URČI PRESNÚ KLASIFIKÁCIU, NÁZOV A 3 ATRIBÚTY ("stats").
+PRAVIDLO „TVAR NAD FARBOU“ (POŽIČOVNE STROJOV):
+- Farba stroja môže byť zmenená požičovňou (napr. Loxam = červená, Boels = oranžová, Ramirent = sivá/modrá, Kiloutou = žltá/červená).
+- Ak vidíš logo požičovne, farbu úplne ignoruj a urči skutočného výrobcu výhradne podľa konštrukcie kabíny, tvaru protizávažia, geometrie ramena a malých výrobných štítkov.
+- Do polí "brand", "name" a "exactName" uveď skutočného výrobcu a model (napr. "Takeuchi TB216", "Kubota KX019-4", "Wacker Neuson EZ17"), NIE názov požičovne (ten uveď iba v krajnom prípade, ak skutočný výrobca vôbec nie je rozpoznateľný).
+
+KROK 2 — AŽ NA ZÁKLADE "visualClues" URČI POLIA "brand", "model", "name", "exactName", PRESNÚ KLASIFIKÁCIU A 3 ATRIBÚTY ("stats").
 
 DVOJÚROVŇOVÁ STROMOVÁ TAXONÓMIA STROJOV (4 skupiny → 20 podkategórií):
 1. "group": "stavba" (Stavba) → povolené "category":
@@ -88,7 +93,7 @@ PRÍSNE PRAVIDLÁ PRE HRANIČNÉ PRÍPADY A AUTENTICITU:
    - Pri všetkých hračkách ("isToyOrModel": true):
      * Nastav "group" a "category" podľa typu stroja z 20 podkategórií vyššie, "categoryEmoji": "🧸".
      * Nastav "toyManufacturer" (ak je rozpoznateľný; inak "") a "toyDimensions" (iba ak presný model spoľahlivo poznáš; inak "").
-     * Ak ide o presnú licencovanú repliku skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion), nastav "isExactReplica": true, "originalMachineName": značka a model skutočného stroja, "exactName": značka a model, "detailedDescription": 1–2 zaujímavé vety o predlohe; pri bežnej hračke "isExactReplica": false, "originalMachineName": "", "detailedDescription": "".
+     * Ak ide o presnú licencovanú repliku skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion), nastav "isExactReplica": true, "originalMachineName": značka a model skutočného stroja, "name" a "exactName": značka a model, "detailedDescription": 1–2 zaujímavé vety o predlohe; pri bežnej hračke "isExactReplica": false, "originalMachineName": "", "detailedDescription": "".
      * VŽDY nechaj "chassis": "", "weight": "", "capacityOrReach": "" a "stats": [].
 4. SKUTOČNÝ PRACOVNÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, realistickú "confidence" (0.0 až 1.0), presné "group" + "category", prázdne hračkárske polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": "") a pole "stats" s presne 3 porovnávacími atribútmi.
 5. NEJASNÁ FOTKA ALEBO ŽIADNY STROJ (NIKDY NEHÁDAJ NEZMYSLY!):
@@ -129,8 +134,12 @@ POROVNÁVACIE ATRIBÚTY ("stats") — IBA PRE SKUTOČNÉ STROJE ("isToyOrModel":
   * 5 = gigant (ťažké / najväčšie stroje v podkategórii, napr. lomový gigant, ťažký buldozér či najväčší kombajn)
 - Pre hračky ("isToyOrModel": true) alebo ne-stroje ("status" !== "ok") vráť VŽDY prázdne pole "stats": [].
 
-Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami (v uvedenom poradí):
-- "visualClues": objekt { "markingsAndLogos", "colorSchemeAndDesign", "chassisAndWorkPart", "environmentAndScale" } (KROK 1).
+Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami PRESNE v uvedenom poradí:
+- "visualClues": PRVÉ POLE — objekt { "markingsAndLogos", "colorSchemeAndDesign", "chassisAndWorkPart", "environmentAndScale" } (technický popis tvaru kabíny, protizávažia, podvozku, ramena a všetkých čitateľných nápisov/štítkov).
+- "brand": skutočný výrobca stroja (napr. "JCB", "Caterpillar", "Komatsu", "Kubota", "Takeuchi", "Wacker Neuson", "Zetor", "Tatra" — NIE názov požičovne ako Loxam/Boels/Ramirent, ak sa dá určiť skutočný výrobca); ak značka nie je rozpoznateľná, "".
+- "model": presné modelové označenie stroja (napr. "4CX", "PC138US", "320", "7745", "815"); ak model nie je čitateľný alebo istý, "".
+- "name": PRÍSNE PRAVIDLO — výhradne značka a model stroja ("brand" + "model", napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Zetor 7745", "Tatra 815"), alebo iba skutočná značka ak model nie je známy (napr. "Wacker Neuson", "Takeuchi"). ZAKÁZANÉ uvádzať typ stroja (žiadne "Traktor bager", "Pásové rýpadlo", "minibager", "Nákladné auto"), iba ak nie je rozpoznateľná ani značka. Nikdy nepoužívaj slovo „traktorbagor“.
+- "exactName": rovnaká hodnota ako "name" (čistá značka a model stroja).
 - "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine", "screen_or_picture".
 - "confidence": číslo od 0.0 do 1.0 vyjadrujúce mieru istoty rozpoznania.
 - "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine", "screen_or_picture" alebo nízkej istote; pri jasnom stroji "").
@@ -144,7 +153,6 @@ Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami (v uvedenom poradí):
 - "toyDimensions": mierka a/alebo rozmery hračky, iba ak ich spoľahlivo poznáš; inak "".
 - "detectedObjectLabel": krátky slovenský názov objektu na fotke (pri ľuďoch/tvárach nechaj "").
 - "categoryEmoji": pri hračkách "🧸", pri skutočných strojoch jedno výstižné emoji (napr. "🚜", "🏗️", "🚛", "❄️").
-- "exactName": PRÍSNE PRAVIDLO — musí obsahovať VÝHRADNE značku a model stroja (napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Zetor 7745", "Tatra 815"). V tomto poli je ZAKÁZANÉ uvádzať typ alebo kategóriu stroja (žiadne slová ako "Traktor bager", "Pásové rýpadlo", "pásový minibager", "Nákladné auto", "Autodomiešavač" pred alebo za značkou!). Ak nie je známy presný model, uveď IBA značku (napr. "Loxam" alebo "Wacker Neuson"). IBA v prípade, že z fotografie nie je rozpoznateľná ani značka, použi všeobecný slovenský typ stroja (napr. "Traktor bager", "Pásové rýpadlo"). Nikdy nepoužívaj nesprávne slovo „traktorbagor“.
 - "colorName": skutočná farba stroja/hračky z fotky po slovensky.
 - "colorHex": platný 6-miestny HEX kód hlavnej farby na fotke (napr. "#FFB800", "#DC2626", "#16A34A").
 - "shortDescription": 1 výstižná slovenská veta, ktorá obsahuje presný typ stroja a jeho určenie (napr. "Traktor bager s prednou lyžicou a zadným kopacím ramenom." alebo "Pásové rýpadlo pripravené kopať základy na stavbe.").
@@ -163,22 +171,22 @@ const VISION_RESPONSE_SCHEMA = {
     visualClues: {
       type: 'OBJECT',
       description:
-        'Interná dvojstupňová vizuálna analýza PRED finálnym určením stroja (nápisy/logá, farebná schéma, podvozok/pracovná časť, prostredie a mierka).',
+        'PRVÉ POLE — krátky technický popis tvaru kabíny, protizávažia, podvozku, geometrie ramena a všetkých čitateľných nápisov/štítkov na stroji PRED určením značky a modelu.',
       properties: {
         markingsAndLogos: {
           type: 'STRING',
           description:
-            'Čitateľné nápisy, logá a číselné kódy na kapote, kabíne, dverách či ramene (napr. "JCB 4CX", "PC138US", "7745", "Bruder").',
+            'Všetky čitateľné nápisy, logá, výrobné štítky a číselné kódy na kapote, kabíne, dverách či ramene (napr. "JCB 4CX", "PC138US", "7745", alebo logo požičovne "Loxam"/"Boels").',
         },
         colorSchemeAndDesign: {
           type: 'STRING',
           description:
-            'Farebná schéma a dizajnové prvky (napr. žltá s čiernou CAT/JCB, oranžová Hitachi/Kubota, zelená so žltými diskami John Deere).',
+            'Tvar kabíny, protizávažia, profil kapoty a farebná schéma (pri logu požičovne ako Loxam/Boels/Ramirent určiť výrobcu podľa tvaru konštrukcie, nie farby).',
         },
         chassisAndWorkPart: {
           type: 'STRING',
           description:
-            'Podvozok (pásy vs. kolesá) a pracovná časť/nadstavba (predná lopata + zadné podkopové rameno, miešací bubon, cisterna, lis na odpad, snežná radlica, hákový nakladač).',
+            'Podvozok (pásy vs. kolesá) a geometria ramena / pracovná nadstavba (predná lopata + zadné podkopové rameno, miešací bubon, cisterna, lis na odpad, snežná radlica, hákový nakladač).',
         },
         environmentAndScale: {
           type: 'STRING',
@@ -192,6 +200,26 @@ const VISION_RESPONSE_SCHEMA = {
         'chassisAndWorkPart',
         'environmentAndScale',
       ],
+    },
+    brand: {
+      type: 'STRING',
+      description:
+        'Skutočný výrobca stroja určený z nápisov a tvaru konštrukcie (napr. "JCB", "Caterpillar", "Komatsu", "Kubota", "Takeuchi", "Wacker Neuson", "Zetor", "Tatra"). Pri prelakovanom stroji z požičovne (Loxam/Boels/Ramirent) uviesť skutočného výrobcu, inak "".',
+    },
+    model: {
+      type: 'STRING',
+      description:
+        'Presné modelové označenie stroja (napr. "4CX", "PC138US", "320", "7745", "815"), ak je rozpoznateľné; inak "".',
+    },
+    name: {
+      type: 'STRING',
+      description:
+        'Výhradne značka a model stroja (napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Zetor 7745", "Tatra 815"), alebo iba skutočná značka ak model nie je známy. ZAKÁZANÉ uvádzať typ stroja, iba ak nie je rozpoznateľná ani značka. Nikdy nepoužívaj tvar "traktorbagor".',
+    },
+    exactName: {
+      type: 'STRING',
+      description:
+        'Rovnaký čistý názov značky a modelu ako v poli "name" (bez typu stroja, nikdy nie "traktorbagor").',
     },
     status: {
       type: 'STRING',
@@ -217,11 +245,6 @@ const VISION_RESPONSE_SCHEMA = {
     toyDimensions: { type: 'STRING' },
     detectedObjectLabel: { type: 'STRING' },
     categoryEmoji: { type: 'STRING' },
-    exactName: {
-      type: 'STRING',
-      description:
-        'Výhradne značka a model stroja (napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Zetor 7745", "Tatra 815"), alebo iba značka ak model nie je známy (napr. "Wacker Neuson", "Loxam"). ZAKÁZANÉ uvádzať typ stroja (žiadne "Traktor bager", "Pásové rýpadlo", "minibager", "Nákladné auto"), iba ak nie je rozpoznateľná ani značka. Nikdy nepoužívaj tvar "traktorbagor".',
-    },
     colorName: { type: 'STRING' },
     colorHex: { type: 'STRING' },
     shortDescription: {
@@ -250,6 +273,10 @@ const VISION_RESPONSE_SCHEMA = {
   },
   required: [
     'visualClues',
+    'brand',
+    'model',
+    'name',
+    'exactName',
     'status',
     'confidence',
     'retryHint',
@@ -261,7 +288,6 @@ const VISION_RESPONSE_SCHEMA = {
     'toyDimensions',
     'detectedObjectLabel',
     'categoryEmoji',
-    'exactName',
     'colorName',
     'colorHex',
     'shortDescription',
@@ -551,8 +577,17 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ? parsed.colorHex
     : '#FFB800';
 
+  const parsedBrand = fixTraktorBagerSpelling(String(parsed?.brand || '').trim());
+  const parsedModel = fixTraktorBagerSpelling(String(parsed?.model || '').trim());
+  const combinedBrandModel =
+    parsedBrand && parsedModel
+      ? parsedModel.toLowerCase().startsWith(parsedBrand.toLowerCase())
+        ? parsedModel
+        : `${parsedBrand} ${parsedModel}`
+      : parsedBrand || parsedModel;
+
   const rawName = fixTraktorBagerSpelling(
-    String(parsed?.exactName || parsed?.name || '').trim()
+    String(parsed?.exactName || parsed?.name || combinedBrandModel || '').trim()
   );
   const rawGroup = String(parsed?.group || '').trim();
   const rawCategory = String(parsed?.category || '').trim();
@@ -917,7 +952,7 @@ export async function analyzeMachineWithGemini(
           },
         ],
         generationConfig: {
-          temperature: 0.1,
+          temperature: 0.15,
           responseMimeType: 'application/json',
           responseSchema: VISION_RESPONSE_SCHEMA,
         },

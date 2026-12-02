@@ -127,10 +127,10 @@ export async function reverseGeocodeSlovak(lat, lng) {
   return `${lat.toFixed(4)}° S, ${lng.toFixed(4)}° V`;
 }
 
-export const AI_IMAGE_MAX_DIM = 1440;
+export const AI_IMAGE_MAX_DIM = 1600;
 export const AI_IMAGE_MIN_DIM = 1280;
 export const AI_IMAGE_JPEG_QUALITY = 0.85;
-const AI_MAX_BASE64_CHARS = 2600000;
+const AI_MAX_BASE64_CHARS = 3000000;
 
 function renderScaledJpegDataUrl(img, maxDim, quality) {
   let width = img.naturalWidth || img.width;
@@ -154,8 +154,8 @@ function renderScaledJpegDataUrl(img, maxDim, quality) {
 
 /**
  * Compresses an uploaded/captured image into a crisp JPEG data URL for IndexedDB/Firestore
- * and produces a high-clarity JPEG payload (1280px–1440px @ 0.85) so Gemini Vision can
- * reliably read small hood/boom model markings (e.g. JCB 4CX, PC138US, 7745).
+ * and produces a high-clarity JPEG payload (max 1600px longer side @ 0.85) so Gemini Vision
+ * can reliably read tiny hood/boom model markings (e.g. JCB 4CX, PC138US, 7745).
  */
 export function compressImageFile(fileOrBlob, maxDim = 1150, quality = 0.84) {
   return new Promise((resolve, reject) => {
@@ -169,7 +169,7 @@ export function compressImageFile(fileOrBlob, maxDim = 1150, quality = 0.84) {
         dataUrl = renderScaledJpegDataUrl(img, maxDim, 0.66);
       }
 
-      // High-clarity payload (1440px @ 0.85, stepping to 1280px @ 0.85 if payload is unusually large)
+      // High-clarity payload (max 1600px @ 0.85, stepping to 1280px @ 0.85 only if payload exceeds safe Vercel body limit)
       let aiDataUrl = renderScaledJpegDataUrl(
         img,
         AI_IMAGE_MAX_DIM,
