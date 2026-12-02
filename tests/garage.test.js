@@ -1,0 +1,274 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  CATEGORY_GROUPS,
+  TOYS_GROUP,
+  PARKING_GROUP,
+  ALL_SUBCATEGORY_NAMES,
+  getSubcategoryMeta,
+  normalizeTaxonomyPair,
+  normalizeMachineRecord,
+  getRankTitleForCategory,
+} from '../src/categories.js';
+import { ICONS, renderIcon } from '../src/icons.js';
+import { evaluateLocalDetections } from '../src/local-detector.js';
+import {
+  MAX_NICKNAME_LENGTH,
+  sanitizeNickname,
+  isToyRecord,
+  getTopCategoryRankTitle,
+  computeTaxonomyCounts,
+  formatParkedCountLabel,
+  buildSwatchStyleObj,
+} from '../src/utils/garageHelpers.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+
+test('taxonomy has 4 groups and 20 unique subcategories', () => {
+  assert.equal(CATEGORY_GROUPS.length, 4);
+  assert.equal(ALL_SUBCATEGORY_NAMES.length, 20);
+  assert.equal(new Set(ALL_SUBCATEGORY_NAMES).size, 20);
+});
+
+test('legacy 1-level categories normalize cleanly to 2-level taxonomy', () => {
+  const mixer = normalizeTaxonomyPair('', 'Domiešavače');
+  assert.equal(mixer.group, 'stavba');
+  assert.equal(mixer.category, 'Miešačky a betón');
+
+  const crane = normalizeTaxonomyPair('', 'Žeriavy');
+  assert.equal(crane.group, 'stavba');
+  assert.equal(crane.category, 'Žeriavy a plošiny');
+
+  const dumper = normalizeTaxonomyPair('', 'Nákladiaky');
+  assert.equal(dumper.group, 'nakladiaky');
+  assert.equal(dumper.category, 'Sklápače');
+
+  const record = normalizeMachineRecord({
+    id: 'm-1',
+    exactName: 'Tatra Phoenix',
+    category: 'Nákladiaky',
+  });
+  assert.equal(record.group, 'nakladiaky');
+  assert.equal(record.category, 'Sklápače');
+  assert.equal(record.subcategoryIcon, 'sub-sklapace');
+});
+
+test('all group, subcategory, and UI icons exist in ICONS and contain SVG markup', () => {
+  const requiredNames = [
+    ...CATEGORY_GROUPS.map((g) => g.icon),
+    TOYS_GROUP.icon,
+    PARKING_GROUP.icon,
+    ...CATEGORY_GROUPS.flatMap((g) => g.subcategories.map((s) => s.icon)),
+    'ui-hardhat',
+    'ui-camera',
+    'ui-theme-toggle',
+    'ui-settings',
+    'ui-back',
+    'ui-map-pin',
+    'ui-confirm-yes',
+    'ui-not-machine',
+    'ui-retry-blurry',
+    'ui-trash',
+    'google',
+    'user',
+    'eye',
+    'eyeOff',
+    'flipCamera',
+    'saveGallery',
+  ];
+
+  for (const name of requiredNames) {
+    assert.ok(ICONS[name], `Chýba ikona "${name}" v ICONS`);
+    assert.ok(
+      renderIcon(name).includes('<svg'),
+      `Ikona "${name}" neobsahuje <svg>`
+    );
+  }
+});
+
+test('garageHelpers sanitizeNickname, rank title (ignoring toys), and counts', () => {
+  assert.equal(sanitizeNickname('   Jakubko   Veľký   Staviteľ  ').length, MAX_NICKNAME_LENGTH);
+  assert.equal(sanitizeNickname('  Kubko  '), 'Kubko');
+
+  const machines = [
+    { id: '1', group: 'stavba', category: 'Bagre', createdAt: 1000 },
+    { id: '2', group: 'stavba', category: 'Bagre', createdAt: 2000 },
+    { id: '3', group: 'pole-les', category: 'Traktory', createdAt: 3000 },
+    { id: '4', group: 'stavba', category: 'Bagre', isToyOrModel: true, createdAt: 9000 },
+    { id: '5', group: 'pole-les', category: 'Traktory', isToyOrModel: true, createdAt: 9500 },
+    { id: '6', group: 'pole-les', category: 'Traktory', isToyOrModel: true, createdAt: 9600 },
+  ];
+
+  assert.equal(isToyRecord(machines[0]), false);
+  assert.equal(isToyRecord(machines[3]), true);
+
+  // Toys MUST NOT affect rank title — real Bagre (2) beats real Traktory (1)
+  assert.equal(getTopCategoryRankTitle(machines), getRankTitleForCategory('Bagre'));
+  assert.equal(getTopCategoryRankTitle([machines[3], machines[4]]), null);
+
+  const counts = computeTaxonomyCounts(machines);
+  assert.equal(counts.total, 6);
+  assert.equal(counts.toysCount, 3);
+  assert.equal(counts.byGroup.get('stavba'), 2);
+  assert.equal(counts.byGroup.get('pole-les'), 1);
+  assert.equal(counts.bySubcategory.get('Bagre'), 2);
+  assert.equal(counts.bySubcategory.get('Traktory'), 1);
+
+  assert.equal(formatParkedCountLabel(0), '0 strojov');
+  assert.equal(formatParkedCountLabel(1), '1 stroj čaká na preparkovanie');
+  assert.equal(formatParkedCountLabel(3), '3 stroje čakajú na preparkovanie');
+  assert.equal(formatParkedCountLabel(5), '5 strojov čaká na preparkovanie');
+
+  assert.deepEqual(buildSwatchStyleObj({ colorHex: '#FFB800' }), {
+    backgroundColor: '#FFB800',
+  });
+  assert.ok(
+    buildSwatchStyleObj({
+      colorHex: '#FFB800',
+      colorSecondaryHex: '#111111',
+    }).background.includes('linear-gradient')
+  );
+});
+
+test('local detector prioritizes screen_or_picture even when truck is inside frame', () => {
+  const tvWithTruck = evaluateLocalDetections(
+    [
+      {
+        categories: [{ categoryName: 'tv', score: 0.55 }],
+        boundingBox: { width: 500, height: 350 },
+      },
+      {
+        categories: [{ categoryName: 'truck', score: 0.92 }],
+        boundingBox: { width: 220, height: 150 },
+      },
+    ],
+    640,
+    480
+  );
+  assert.equal(tvWithTruck.decision, 'reject');
+  assert.equal(tvWithTruck.reason, 'screen_or_picture');
+  assert.ok(tvWithTruck.retryHint.length > 10);
+
+  const bookWithExcavator = evaluateLocalDetections(
+    [
+      {
+        categories: [{ categoryName: 'book', score: 0.48 }],
+        boundingBox: { width: 400, height: 400 },
+      },
+      {
+        categories: [{ categoryName: 'truck', score: 0.85 }],
+        boundingBox: { width: 180, height: 120 },
+      },
+    ],
+    640,
+    480
+  );
+  assert.equal(bookWithExcavator.decision, 'reject');
+  assert.equal(bookWithExcavator.reason, 'screen_or_picture');
+});
+
+test('local detector privacy, non-machine, and valid machine rules', () => {
+  const personOnly = evaluateLocalDetections(
+    [
+      {
+        categories: [{ categoryName: 'person', score: 0.78 }],
+        boundingBox: { width: 150, height: 220 },
+      },
+    ],
+    640,
+    480
+  );
+  assert.equal(personOnly.decision, 'reject');
+  assert.equal(personOnly.reason, 'person');
+
+  // Dominant person (> 40% of image) next to truck -> reject
+  const dominantPersonWithTruck = evaluateLocalDetections(
+    [
+      {
+        categories: [{ categoryName: 'person', score: 0.82 }],
+        boundingBox: { width: 450, height: 350 },
+      },
+      {
+        categories: [{ categoryName: 'truck', score: 0.85 }],
+        boundingBox: { width: 200, height: 150 },
+      },
+    ],
+    640,
+    480
+  );
+  assert.equal(dominantPersonWithTruck.decision, 'reject');
+  assert.equal(dominantPersonWithTruck.reason, 'person');
+
+  // Small operator/bystander (<= 40%) next to truck -> pass to Gemini
+  const bystanderWithTruck = evaluateLocalDetections(
+    [
+      {
+        categories: [{ categoryName: 'person', score: 0.72 }],
+        boundingBox: { width: 80, height: 180 },
+      },
+      {
+        categories: [{ categoryName: 'truck', score: 0.89 }],
+        boundingBox: { width: 320, height: 240 },
+      },
+    ],
+    640,
+    480
+  );
+  assert.equal(bystanderWithTruck.decision, 'pass');
+
+  const dogOnly = evaluateLocalDetections(
+    [
+      {
+        categories: [{ categoryName: 'dog', score: 0.85 }],
+        boundingBox: { width: 200, height: 200 },
+      },
+    ],
+    640,
+    480
+  );
+  assert.equal(dogOnly.decision, 'reject');
+  assert.equal(dogOnly.reason, 'not_a_machine');
+
+  const cleanTruck = evaluateLocalDetections(
+    [
+      {
+        categories: [{ categoryName: 'truck', score: 0.88 }],
+        boundingBox: { width: 420, height: 280 },
+      },
+    ],
+    640,
+    480
+  );
+  assert.equal(cleanTruck.decision, 'pass');
+});
+
+test('Gemini and API response schemas include screen_or_picture and have zero empty enum entries', () => {
+  for (const relPath of ['src/gemini.js', 'api/identify.js']) {
+    const content = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+    assert.ok(
+      content.includes("'screen_or_picture'"),
+      `${relPath} musí obsahovať status 'screen_or_picture'`
+    );
+    // Ensure no empty string literal exists inside enum: [...] definitions
+    const enumMatches = content.match(/enum:\s*\[[^\]]*\]/g) || [];
+    assert.ok(enumMatches.length > 0, `${relPath} musí obsahovať enum definície`);
+    for (const block of enumMatches) {
+      assert.equal(
+        /['"]\s*['"]/.test(block),
+        false,
+        `${relPath} obsahuje prázdnu položku v enum: ${block}`
+      );
+    }
+  }
+});
+
+test('getSubcategoryMeta resolves fallback cleanly for unknown values', () => {
+  const fallback = getSubcategoryMeta('neznama-kategoria-xyz');
+  assert.equal(fallback.groupId, 'stavba');
+  assert.equal(fallback.name, 'Špeciálne stroje');
+});

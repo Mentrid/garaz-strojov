@@ -360,7 +360,7 @@ export default function AnalyzeModal({
               !hasCustomKey &&
               !activeQuota?.unlimited &&
               activeQuota?.remaining === 0
-                ? 'bg-red-500/20 text-red-400'
+                ? 'bg-red-500/20 text-badge-danger'
                 : 'bg-elevated text-ink'
             }`}
           >
@@ -460,6 +460,12 @@ export default function AnalyzeModal({
                       type={showKey ? 'text' : 'password'}
                       value={inlineKey}
                       onChange={(e) => setInlineKey(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleInlineSaveAndRetry();
+                        }
+                      }}
                       placeholder="Voliteľný vlastný kľúč (AIza... / AQ....)"
                       autoComplete="off"
                       spellCheck={false}
@@ -516,6 +522,12 @@ export default function AnalyzeModal({
                         type={showKey ? 'text' : 'password'}
                         value={inlineKey}
                         onChange={(e) => setInlineKey(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleInlineSaveAndRetry();
+                          }
+                        }}
                         placeholder="Vlastný kľúč (AIza... alebo AQ....)"
                         autoComplete="off"
                         spellCheck={false}

@@ -183,7 +183,7 @@ export default function ParkingView({
                           )}
                         </div>
                       ) : isRejected ? (
-                        <div className="rounded-[14px] px-2.5 py-2 text-[0.79rem] font-bold bg-red-500/15 text-red-400 border border-red-400/45 flex flex-col gap-0.5 break-words">
+                        <div className="rounded-[14px] px-2.5 py-2 text-[0.79rem] font-bold bg-red-500/15 text-badge-danger border border-red-400/45 flex flex-col gap-0.5 break-words">
                           <strong>Neprešlo AI kontrolou</strong>
                           <span>
                             {item.rejectReason ||
@@ -191,7 +191,7 @@ export default function ParkingView({
                           </span>
                         </div>
                       ) : isError && item.errorMessage ? (
-                        <div className="rounded-[14px] px-2.5 py-2 text-[0.79rem] font-bold bg-red-500/15 text-red-400 border border-red-400/45 flex flex-col gap-0.5 break-words">
+                        <div className="rounded-[14px] px-2.5 py-2 text-[0.79rem] font-bold bg-red-500/15 text-badge-danger border border-red-400/45 flex flex-col gap-0.5 break-words">
                           <strong>Rozpoznanie sa nepodarilo</strong>
                           <span>{item.errorMessage}</span>
                         </div>
@@ -238,7 +238,7 @@ export default function ParkingView({
                           type="button"
                           disabled={busy}
                           onClick={() => onDeleteItem(item.id)}
-                          className="flex-[0.7] min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black bg-elevated text-red-400 inline-flex items-center justify-center gap-1.5 cursor-pointer btn-3d-pill disabled:opacity-50"
+                          className="flex-[0.7] min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black bg-elevated text-badge-danger inline-flex items-center justify-center gap-1.5 cursor-pointer btn-3d-pill disabled:opacity-50"
                         >
                           <SvgIcon name="ui-trash" className="w-[18px] h-[18px]" />
                           <span>Vymazať</span>
@@ -259,7 +259,7 @@ export default function ParkingView({
                           type="button"
                           disabled={busy}
                           onClick={() => onDeleteItem(item.id)}
-                          className="flex-1 min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black bg-elevated text-red-400 inline-flex items-center justify-center gap-1.5 cursor-pointer btn-3d-pill disabled:opacity-50"
+                          className="flex-1 min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black bg-elevated text-badge-danger inline-flex items-center justify-center gap-1.5 cursor-pointer btn-3d-pill disabled:opacity-50"
                         >
                           <SvgIcon name="ui-trash" className="w-[18px] h-[18px]" />
                           <span>Vymazať</span>
@@ -288,7 +288,7 @@ export default function ParkingView({
                           type="button"
                           disabled={busy}
                           onClick={() => onDeleteItem(item.id)}
-                          className="flex-[0.7] min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black bg-elevated text-red-400 inline-flex items-center justify-center gap-1.5 cursor-pointer btn-3d-pill disabled:opacity-50"
+                          className="flex-[0.7] min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black bg-elevated text-badge-danger inline-flex items-center justify-center gap-1.5 cursor-pointer btn-3d-pill disabled:opacity-50"
                         >
                           <SvgIcon name="ui-trash" className="w-[18px] h-[18px]" />
                           <span>Vymazať</span>

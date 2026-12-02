@@ -2,8 +2,13 @@ import L from 'leaflet';
 import { ICONS } from './icons.js';
 
 let activeMapInstance = null;
+let invalidateTimer = null;
 
 export function destroyDetailMap() {
+  if (invalidateTimer !== null) {
+    clearTimeout(invalidateTimer);
+    invalidateTimer = null;
+  }
   if (activeMapInstance) {
     activeMapInstance.remove();
     activeMapInstance = null;
@@ -78,8 +83,11 @@ export function mountDetailMap(containerEl, machine) {
       </div>`
     ).openPopup();
 
-    setTimeout(() => {
-      map.invalidateSize();
+    invalidateTimer = setTimeout(() => {
+      invalidateTimer = null;
+      if (activeMapInstance === map) {
+        map.invalidateSize();
+      }
     }, 90);
 
     activeMapInstance = map;

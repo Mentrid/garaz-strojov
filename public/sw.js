@@ -1,4 +1,4 @@
-const CACHE_NAME = 'garaz-strojov-v14';
+const CACHE_NAME = 'garaz-strojov-v15';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -7,12 +7,6 @@ const PRECACHE_URLS = [
   '/icons/group-parkovisko.svg',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
-  '/machines/bager-poprad.jpg',
-  '/machines/domiesavac-poprad.jpg',
-  '/machines/zeriav-poprad.jpg',
-  '/machines/traktor-tatry.jpg',
-  '/machines/nakladiak-poprad.jpg',
-  '/machines/valec-poprad.jpg',
 ];
 
 self.addEventListener('install', (event) => {

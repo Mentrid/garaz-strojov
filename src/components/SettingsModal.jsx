@@ -138,7 +138,7 @@ export default function SettingsModal({
           <button
             id="btn-close-settings"
             type="button"
-            onClick={onClose}
+            onClick={() => onClose(false)}
             className="border-0 rounded-[16px] bg-elevated text-ink px-3.5 py-2 text-[0.86rem] font-extrabold cursor-pointer"
           >
             Hotovo
@@ -213,6 +213,15 @@ export default function SettingsModal({
                         e.target.value.slice(0, MAX_NICKNAME_LENGTH)
                       )
                     }
+                    onKeyDown={async (e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const clean = await onSaveNickname(nicknameDraft);
+                        onToast(
+                          clean ? `Meno „${clean}“ uložené ✓` : 'Meno bolo vymazané'
+                        );
+                      }
+                    }}
                     placeholder="napr. Jakubko"
                     autoComplete="nickname"
                     className="flex-1 min-w-0 border-2 border-elevated rounded-[14px] bg-surface text-ink px-3.5 py-2.5 text-[0.9rem] font-bold outline-none focus:border-brand-yellow select-text"
@@ -220,7 +229,12 @@ export default function SettingsModal({
                   <button
                     id="btn-save-nickname"
                     type="button"
-                    onClick={() => onSaveNickname(nicknameDraft)}
+                    onClick={async () => {
+                      const clean = await onSaveNickname(nicknameDraft);
+                      onToast(
+                        clean ? `Meno „${clean}“ uložené ✓` : 'Meno bolo vymazané'
+                      );
+                    }}
                     className="border-0 rounded-[12px] px-3.5 py-2.5 text-[0.82rem] font-black cursor-pointer whitespace-nowrap btn-3d-yellow"
                   >
                     Uložiť
@@ -235,7 +249,7 @@ export default function SettingsModal({
                     !hasCustomKey &&
                     !settingsQuota?.unlimited &&
                     settingsQuota?.remaining === 0
-                      ? 'bg-red-500/20 text-red-400'
+                      ? 'bg-red-500/20 text-badge-danger'
                       : 'bg-elevated text-ink'
                   }`}
                 >
@@ -284,7 +298,7 @@ export default function SettingsModal({
                 id="btn-google-login"
                 type="button"
                 disabled={authBusy}
-                onClick={() => onGoogleLogin(false)}
+                onClick={() => onGoogleLogin({ preferRedirect: false })}
                 className="w-full min-h-[48px] border-2 border-slate-400/25 rounded-[14px] bg-white text-gray-800 shadow-[0_4px_0_#cbd5e1] text-[0.92rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer px-3.5 active:translate-y-0.5 disabled:opacity-60"
               >
                 <SvgIcon name="google" className="w-5 h-5" />
@@ -297,9 +311,10 @@ export default function SettingsModal({
 
               {(isMobileDevice() || authError) && (
                 <button
+                  id="btn-google-login-redirect"
                   type="button"
                   disabled={authBusy}
-                  onClick={() => onGoogleLogin(true)}
+                  onClick={() => onGoogleLogin({ preferRedirect: true })}
                   className="w-full border-0 rounded-[14px] bg-elevated text-ink px-3.5 py-2.5 text-[0.82rem] font-extrabold cursor-pointer disabled:opacity-60"
                 >
                   Prihlásiť bez vyskakovacieho okna (presmerovaním)
@@ -314,7 +329,7 @@ export default function SettingsModal({
               syncInfo?.state === 'synced'
                 ? 'text-green-500'
                 : syncInfo?.state === 'error'
-                ? 'text-red-400'
+                ? 'text-badge-danger'
                 : 'text-muted'
             }`}
           >
@@ -325,7 +340,7 @@ export default function SettingsModal({
           {authError && (
             <div
               id="auth-error-feedback"
-              className="mt-1 px-3 py-2 rounded-[12px] text-[0.79rem] font-extrabold bg-red-500/12 text-red-400 border border-red-400/45 break-words [overflow-wrap:anywhere]"
+              className="mt-1 px-3 py-2 rounded-[12px] text-[0.79rem] font-extrabold bg-red-500/12 text-badge-danger border border-red-400/45 break-words [overflow-wrap:anywhere]"
             >
               {authError}
             </div>
@@ -385,7 +400,7 @@ export default function SettingsModal({
                 keyTestStatus.type === 'ok'
                   ? 'bg-green-500/15 text-green-400 border border-green-500/45'
                   : keyTestStatus.type === 'error'
-                  ? 'bg-red-500/12 text-red-400 border border-red-400/45'
+                  ? 'bg-red-500/12 text-badge-danger border border-red-400/45'
                   : 'bg-elevated text-ink'
               }`}
             >
@@ -474,7 +489,7 @@ export default function SettingsModal({
             id="btn-clear-garage"
             type="button"
             onClick={onClearGarage}
-            className="w-full border-0 rounded-[16px] bg-elevated text-red-400 px-3.5 py-2.5 text-[0.86rem] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full border-0 rounded-[16px] bg-elevated text-badge-danger px-3.5 py-2.5 text-[0.86rem] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <SvgIcon name="ui-trash" className="w-[18px] h-[18px]" />
             <span>Vymazať všetky stroje</span>

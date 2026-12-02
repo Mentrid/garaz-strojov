@@ -15,7 +15,7 @@ export default function MachineCard({ machine, onOpen }) {
     <button
       id={`tile-${machine.id}`}
       type="button"
-      onClick={() => onOpen(machine.id)}
+      onClick={() => onOpen(machine)}
       aria-label={`Otvoriť kartu ${isToy ? 'hračky' : 'stroja'} ${exactName} (${subVis.label})`}
       className="bg-surface text-ink border-0 rounded-[22px] p-2.5 pb-3 flex flex-col gap-2 text-left cursor-pointer surface-card-shadow transition-transform duration-150 active:translate-y-0.5 overflow-hidden"
     >

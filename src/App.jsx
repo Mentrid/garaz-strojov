@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   CATEGORY_GROUPS,
   TOYS_GROUP,
@@ -37,7 +45,6 @@ import {
   resolvePhotoLocation,
   reverseGeocodeSlovak,
 } from './exif-gps.js';
-import { destroyDetailMap } from './map.js';
 import { auth } from './firebase.js';
 import {
   observeAuthState,
@@ -64,13 +71,14 @@ import SubcategoriesView from './components/SubcategoriesView.jsx';
 import MachineGrid from './components/MachineGrid.jsx';
 import ParkingView from './components/ParkingView.jsx';
 import MachineDetailModal, {
-  MapModal,
   PhotoLightboxModal,
 } from './components/MachineDetailModal.jsx';
 import AnalyzeModal from './components/AnalyzeModal.jsx';
 import LiveCameraModal from './components/LiveCameraModal.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import NicknameModal from './components/NicknameModal.jsx';
+
+const MapModal = lazy(() => import('./components/MapModal.jsx'));
 
 function formatCameraAccessError(err) {
   const name = err?.name || '';
@@ -1225,7 +1233,9 @@ export default function App() {
   }, []);
 
   const handleGoogleSignIn = useCallback(
-    async ({ preferRedirect = false } = {}) => {
+    async (opts = {}) => {
+      const preferRedirect =
+        typeof opts === 'boolean' ? opts : Boolean(opts?.preferRedirect);
       if (authBusyRef.current) return;
       setAuthBusy(true);
       setAuthError(null);
@@ -1486,7 +1496,6 @@ export default function App() {
       if (typeof unsubscribeAuth === 'function') unsubscribeAuth();
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       stopCameraStream();
-      destroyDetailMap();
     };
   }, [
     closeCameraExperience,
@@ -1494,6 +1503,34 @@ export default function App() {
     retryDraftIdentification,
     showToast,
     stopCameraStream,
+  ]);
+
+  // Zatváranie otvorených modálov klávesou Escape (zhora nadol podľa z-indexu)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (cameraModalOpen) {
+        closeCameraExperience();
+      } else if (nicknameModalOpen) {
+        setNicknameModalOpen(false);
+      } else if (lightboxMachine) {
+        setLightboxMachine(null);
+      } else if (mapModalMachine) {
+        setMapModalMachine(null);
+      } else if (settingsModalOpen) {
+        setSettingsModalOpen(false);
+        setAuthError(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    cameraModalOpen,
+    closeCameraExperience,
+    lightboxMachine,
+    mapModalMachine,
+    nicknameModalOpen,
+    settingsModalOpen,
   ]);
 
   // =========================================================
@@ -1542,20 +1579,27 @@ export default function App() {
     setScreen('subcategory');
   }, []);
 
-  const handleOpenMachine = useCallback((machine) => {
-    if (!machine) return;
-    triggerHaptic(20);
-    if (isToyRecord(machine)) {
-      setActiveGroup(TOYS_GROUP.id);
-      setActiveSubcategory('');
-    } else {
-      const subMeta = getSubcategoryMeta(machine.category);
-      setActiveGroup(machine.group || subMeta.groupId);
-      setActiveSubcategory(subMeta.name);
-    }
-    setActiveMachineId(machine.id);
-    setScreen('detail');
-  }, []);
+  const handleOpenMachine = useCallback(
+    (machineOrId) => {
+      const machine =
+        typeof machineOrId === 'string'
+          ? machines.find((item) => item.id === machineOrId)
+          : machineOrId;
+      if (!machine) return;
+      triggerHaptic(20);
+      if (isToyRecord(machine)) {
+        setActiveGroup(TOYS_GROUP.id);
+        setActiveSubcategory('');
+      } else {
+        const subMeta = getSubcategoryMeta(machine.category);
+        setActiveGroup(machine.group || subMeta.groupId);
+        setActiveSubcategory(subMeta.name);
+      }
+      setActiveMachineId(machine.id);
+      setScreen('detail');
+    },
+    [machines]
+  );
 
   const handleBackFromDetail = useCallback(() => {
     triggerHaptic(15);
@@ -1691,7 +1735,7 @@ export default function App() {
     async (saved = false) => {
       setSettingsModalOpen(false);
       setAuthError(null);
-      if (saved) {
+      if (saved === true) {
         const curDraft = draftRef.current;
         if (
           screenRef.current === 'analysis' &&
@@ -1975,13 +2019,18 @@ export default function App() {
       {renderMainScreen()}
 
       {mapModalMachine && (
-        <MapModal
-          machine={mapModalMachine}
-          onClose={() => {
-            destroyDetailMap();
-            setMapModalMachine(null);
-          }}
-        />
+        <Suspense
+          fallback={
+            <div className="absolute inset-0 z-[60] bg-[#0a0c10]/92 backdrop-blur-md flex items-center justify-center text-brand-yellow font-black text-[0.95rem]">
+              Načítavam mapu...
+            </div>
+          }
+        >
+          <MapModal
+            machine={mapModalMachine}
+            onClose={() => setMapModalMachine(null)}
+          />
+        </Suspense>
       )}
 
       {lightboxMachine && (
@@ -2065,9 +2114,10 @@ export default function App() {
 
       {toastMessage && (
         <div
+          id="app-toast"
           role="status"
           aria-live="polite"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[90] px-4 py-2.5 rounded-full bg-[#11151d]/95 text-brand-yellow text-[0.86rem] font-extrabold shadow-2xl border border-brand-yellow/35 max-w-[90vw] text-center pointer-events-none"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[90] px-4 py-2.5 rounded-full bg-[#11151d]/95 text-brand-yellow text-[0.86rem] font-extrabold shadow-2xl border border-brand-yellow/35 max-w-[90vw] text-center pointer-events-none animate-toast-in"
         >
           {toastMessage}
         </div>

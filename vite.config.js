@@ -74,7 +74,31 @@ export default defineConfig(({ mode }) => {
       allowedHosts: true,
     },
     build: {
-      chunkSizeWarningLimit: 1000,
+      chunkSizeWarningLimit: 600,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /node_modules\/(react|react-dom|scheduler)\//,
+              },
+              {
+                name: 'vendor-firebase',
+                test: /node_modules\/(@firebase|firebase)\//,
+              },
+              {
+                name: 'vendor-leaflet',
+                test: /node_modules\/leaflet\//,
+              },
+              {
+                name: 'vendor-exifr',
+                test: /node_modules\/exifr\//,
+              },
+            ],
+          },
+        },
+      },
     },
   };
 });
