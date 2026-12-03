@@ -14,6 +14,7 @@ import {
   setGeminiApiKey,
 } from '../gemini.js';
 import { COLOR_PRESETS, isToyRecord } from '../utils/garageHelpers.js';
+import { computeDHashFromDataUrl } from '../utils/imageHash.js';
 import { prepareMachineImagePair } from '../exif-gps.js';
 import SvgIcon from './SvgIcon.jsx';
 import FilterBar from './FilterBar.jsx';
@@ -287,6 +288,118 @@ function KidRetryScreen({ draft, onRetake, onClose }) {
   );
 }
 
+function DuplicatePhotoScreen({
+  draft,
+  duplicateMatch,
+  onDiscard,
+  onReplace,
+  replacing = false,
+}) {
+  const matchedMachine = duplicateMatch?.machine;
+  const matchedEntry = duplicateMatch?.entry;
+  const matchedName =
+    matchedMachine?.exactName || matchedMachine?.name || 'Uložený stroj';
+  const originalPhotoUrl =
+    matchedEntry?.thumbUrl ||
+    matchedEntry?.imageUrl ||
+    matchedEntry?.photo ||
+    matchedMachine?.thumbUrl ||
+    matchedMachine?.imageUrl ||
+    matchedMachine?.photo ||
+    '';
+  const distance =
+    typeof duplicateMatch?.distance === 'number' ? duplicateMatch.distance : 0;
+  const similarityPct = Math.max(
+    0,
+    Math.min(100, Math.round(((64 - distance) / 64) * 100))
+  );
+
+  return (
+    <main
+      aria-label="Detekcia duplicitného záberu"
+      className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[18px] py-4 flex items-center justify-center"
+    >
+      <div
+        id="duplicate-photo-card"
+        className="w-full bg-surface rounded-[28px] p-5 flex flex-col items-center text-center gap-3.5 surface-card-shadow"
+      >
+        <div className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 bg-amber-500/15 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-[0.76rem] font-black uppercase tracking-[0.04em]">
+          <span>Takmer rovnaký uhol</span>
+          <span>•</span>
+          <span>Zhoda {similarityPct} %</span>
+        </div>
+
+        <h2 className="m-0 text-[1.36rem] font-black tracking-[-0.02em] leading-[1.2] text-ink break-words">
+          Tento záber už máš v garáži!
+        </h2>
+
+        <p className="m-0 text-[0.88rem] font-bold leading-[1.42] text-muted">
+          Nová fotka je takmer totožná so strojom{' '}
+          <strong className="text-ink">„{matchedName}“</strong> (rozdiel{' '}
+          {distance}/64 bitov). AI analýza sa nespustila, aby sme šetrili denný
+          limit.
+        </p>
+
+        <div className="w-full grid grid-cols-2 gap-2.5">
+          <div className="flex flex-col gap-1.5">
+            <div className="relative w-full aspect-[4/3] rounded-[18px] overflow-hidden bg-[#0c0f14] border border-highest">
+              {originalPhotoUrl && (
+                <img
+                  src={originalPhotoUrl}
+                  alt={`Pôvodná fotka – ${matchedName}`}
+                  className="w-full h-full object-cover block"
+                />
+              )}
+            </div>
+            <span className="text-[0.76rem] font-extrabold text-muted">
+              Pôvodná fotka
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <div className="relative w-full aspect-[4/3] rounded-[18px] overflow-hidden bg-[#0c0f14] border-2 border-brand-yellow">
+              {draft.photoDataUrl && (
+                <img
+                  src={draft.photoDataUrl}
+                  alt="Nová fotka z fotoaparátu"
+                  className="w-full h-full object-cover block"
+                />
+              )}
+            </div>
+            <span className="text-[0.76rem] font-extrabold text-heading">
+              Nová fotka
+            </span>
+          </div>
+        </div>
+
+        <div className="w-full flex flex-col gap-2.5 mt-1">
+          <button
+            id="btn-duplicate-replace"
+            type="button"
+            disabled={replacing}
+            onClick={onReplace}
+            className="w-full min-h-[58px] border-0 rounded-[20px] px-4 text-[1.02rem] font-black inline-flex items-center justify-center gap-2 cursor-pointer btn-3d-yellow disabled:opacity-65 disabled:cursor-wait"
+          >
+            <SvgIcon name="ui-confirm-yes" className="w-7 h-7" />
+            <span>{replacing ? 'Nahrádzam...' : 'Nahradiť pôvodnú'}</span>
+          </button>
+
+          <button
+            id="btn-duplicate-discard"
+            type="button"
+            disabled={replacing}
+            onClick={onDiscard}
+            className="w-full min-h-[54px] border-0 rounded-[20px] px-4 text-[0.98rem] font-black inline-flex items-center justify-center gap-2 cursor-pointer btn-3d-orange disabled:opacity-65"
+          >
+            <SvgIcon name="ui-trash" className="w-6 h-6" />
+            <span>Zahodiť novú</span>
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 export default function AnalyzeModal({
   draft,
   existingMatch,
@@ -296,6 +409,7 @@ export default function AnalyzeModal({
   onUpdateDraft,
   onBack,
   onSave,
+  onReplaceDuplicate,
   onCancel,
   onRetake,
   onRetryAi,
@@ -320,13 +434,51 @@ export default function AnalyzeModal({
         draft.photoDataUrl,
         draft.thumbDataUrl || ''
       );
-      await onSave(prepared);
+      const imageHash =
+        draft.imageHash ||
+        (await computeDHashFromDataUrl(
+          prepared.imageDataUrl || draft.photoDataUrl
+        ));
+      await onSave({ ...prepared, imageHash });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleReplaceDuplicate = async () => {
+    if (isSaving || !draft.duplicateMatch || !onReplaceDuplicate) return;
+    setIsSaving(true);
+    try {
+      const prepared = await prepareMachineImagePair(
+        draft.photoDataUrl,
+        draft.thumbDataUrl || ''
+      );
+      const imageHash =
+        draft.imageHash ||
+        (await computeDHashFromDataUrl(
+          prepared.imageDataUrl || draft.photoDataUrl
+        ));
+      await onReplaceDuplicate(draft.duplicateMatch, {
+        ...prepared,
+        imageHash,
+      });
     } finally {
       setIsSaving(false);
     }
   };
 
   if (!draft.isEditingExisting && !draft.analyzing) {
+    if (draft.reviewMode === 'duplicate' && draft.duplicateMatch) {
+      return (
+        <DuplicatePhotoScreen
+          draft={draft}
+          duplicateMatch={draft.duplicateMatch}
+          onDiscard={onCancel}
+          onReplace={handleReplaceDuplicate}
+          replacing={isSaving}
+        />
+      );
+    }
     if (draft.reviewMode === 'confirm') {
       return (
         <KidConfirmScreen

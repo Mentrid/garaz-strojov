@@ -425,11 +425,13 @@ export function prepareMachineForFirestore(machine, uid = null) {
   const coverImageUrl =
     entries[0]?.imageUrl || entries[0]?.photo || normalized.imageUrl || normalized.photo || '';
   const coverThumbUrl = entries[0]?.thumbUrl || normalized.thumbUrl || '';
+  const coverImageHash = entries[0]?.imageHash || normalized.imageHash || '';
   const coverIsInlineDataUrl = isDataImageUrl(coverImageUrl);
 
   const compactEntries = entries.map((entry, idx) => {
     const entryImageUrl = entry.imageUrl || entry.photo || '';
     const entryThumbUrl = entry.thumbUrl || '';
+    const entryImageHash = entry.imageHash || '';
     const skipDupCoverPhoto = idx === 0 && isDataImageUrl(entryImageUrl);
     const skipDupCoverThumb = idx === 0 && isDataImageUrl(entryThumbUrl);
     return sanitizeForFirestore({
@@ -438,6 +440,7 @@ export function prepareMachineForFirestore(machine, uid = null) {
         ? { imageUrl: entryImageUrl, photo: entryImageUrl }
         : {}),
       ...(entryThumbUrl && !skipDupCoverThumb ? { thumbUrl: entryThumbUrl } : {}),
+      ...(entryImageHash ? { imageHash: entryImageHash } : {}),
       location: entry.location,
       lat: entry.lat,
       lng: entry.lng,
@@ -464,6 +467,7 @@ export function prepareMachineForFirestore(machine, uid = null) {
     // Keep `photo` synced for backwards compatibility; omit duplicate inline Base64 if already in `imageUrl`
     photo: coverIsInlineDataUrl ? undefined : coverImageUrl,
     ...(coverThumbUrl ? { thumbUrl: coverThumbUrl } : {}),
+    ...(coverImageHash ? { imageHash: coverImageHash } : {}),
     entries: compactEntries,
     ...(compactStats && compactStats.length > 0 ? { stats: compactStats } : {}),
     ...(normalized.aiDiagnostics
@@ -747,6 +751,7 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
       ? { imageUrl: media.imageDataUrl, photo: media.imageDataUrl }
       : {}),
     ...(media?.thumbDataUrl ? { thumbUrl: media.thumbDataUrl } : {}),
+    ...(media?.imageHash ? { imageHash: media.imageHash } : {}),
   });
 
   // Okamžité prispôsobenie pre lokálne uloženie aj Firestore (bez čakania na Firebase Storage)
@@ -788,6 +793,72 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
     }
   }
   return machine;
+}
+
+/**
+ * Nahradí existujúcu fotku (na indexe `entryIndex`) v uloženom stroji novou fotkou,
+ * náhľadom a `imageHash` a okamžite uloží zmenu do IndexedDB aj Firestore.
+ */
+export async function replaceMachinePhotoInDB(
+  existingMachine,
+  { entryIndex = 0, imageDataUrl = '', thumbDataUrl = '', imageHash = '' } = {},
+  uid = null
+) {
+  const normalizedExisting = normalizeMachineRecord(existingMachine);
+  const existingEntries = getMachineEntries(normalizedExisting);
+  const safeIdx = Math.max(
+    0,
+    Math.min(Number(entryIndex) || 0, Math.max(0, existingEntries.length - 1))
+  );
+
+  const updatedEntries =
+    existingEntries.length > 0
+      ? existingEntries.map((entry, idx) =>
+          idx === safeIdx
+            ? {
+                ...entry,
+                photo: imageDataUrl || entry.photo,
+                imageUrl: imageDataUrl || entry.imageUrl || entry.photo,
+                ...(thumbDataUrl ? { thumbUrl: thumbDataUrl } : {}),
+                ...(imageHash ? { imageHash } : {}),
+              }
+            : entry
+        )
+      : [
+          {
+            id: `entry-${normalizedExisting.id || Date.now()}-0`,
+            photo: imageDataUrl,
+            imageUrl: imageDataUrl,
+            ...(thumbDataUrl ? { thumbUrl: thumbDataUrl } : {}),
+            ...(imageHash ? { imageHash } : {}),
+            location: normalizedExisting.location || '',
+            lat: normalizedExisting.lat ?? null,
+            lng: normalizedExisting.lng ?? null,
+            gpsSource: normalizedExisting.gpsSource || '',
+            createdAt: normalizedExisting.createdAt || Date.now(),
+          },
+        ];
+
+  const cover = updatedEntries[0];
+  const coverImageUrl =
+    cover?.imageUrl || cover?.photo || imageDataUrl || normalizedExisting.imageUrl || '';
+  const coverThumbUrl = cover?.thumbUrl || (safeIdx === 0 ? thumbDataUrl : '') || '';
+  const coverImageHash = cover?.imageHash || (safeIdx === 0 ? imageHash : '') || '';
+
+  const updatedRecord = normalizeMachineRecord({
+    ...normalizedExisting,
+    photo: coverImageUrl,
+    imageUrl: coverImageUrl,
+    ...(coverThumbUrl ? { thumbUrl: coverThumbUrl } : { thumbUrl: undefined }),
+    ...(coverImageHash ? { imageHash: coverImageHash } : { imageHash: undefined }),
+    entries: updatedEntries,
+  });
+
+  return saveMachineToDB(updatedRecord, uid, {
+    imageDataUrl: coverImageUrl,
+    thumbDataUrl: coverThumbUrl,
+    imageHash: coverImageHash,
+  });
 }
 
 export async function deleteMachineFromDB(id, uid = null) {

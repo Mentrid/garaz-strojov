@@ -55,6 +55,13 @@ import {
   dataUrlToBlob,
 } from '../src/utils/garageHelpers.js';
 import {
+  computeDHashFromGrayscale,
+  computeDHashFromRgba,
+  hammingDistance,
+  findDuplicateMachineByHash,
+  DUPLICATE_DHASH_THRESHOLD,
+} from '../src/utils/imageHash.js';
+import {
   isTestFileUploadFeatureAvailable,
   readAllowFileUploadPreference,
   writeAllowFileUploadPreference,
@@ -1475,6 +1482,127 @@ test('dataUrlToBlob decodes data URLs synchronously and storage.rules secures us
   assert.match(rules, /service firebase\.storage/);
   assert.match(rules, /users\/\{userId\}\/machines\/\{allPaths=\*\*\}/);
   assert.match(rules, /request\.auth != null && request\.auth\.uid == userId/);
+});
+
+test('computeDHashFromGrayscale, computeDHashFromRgba, and hammingDistance compute exact 64-bit hashes and bit distances', () => {
+  assert.equal(DUPLICATE_DHASH_THRESHOLD, 10);
+
+  // Strictly decreasing row gradient -> every left > right comparison is 1 -> ffffffffffffffff
+  const decreasing = [];
+  for (let y = 0; y < 8; y += 1) {
+    for (let x = 0; x < 9; x += 1) {
+      decreasing.push(250 - x * 25);
+    }
+  }
+  const allOnesHex = computeDHashFromGrayscale(decreasing);
+  assert.equal(allOnesHex, 'ffffffffffffffff');
+
+  // Strictly increasing row gradient -> every left > right comparison is 0 -> 0000000000000000
+  const increasing = [];
+  for (let y = 0; y < 8; y += 1) {
+    for (let x = 0; x < 9; x += 1) {
+      increasing.push(10 + x * 25);
+    }
+  }
+  const allZerosHex = computeDHashFromGrayscale(increasing);
+  assert.equal(allZerosHex, '0000000000000000');
+
+  // RGBA conversion matches grayscale luminance formula
+  const rgba = new Uint8ClampedArray(9 * 8 * 4);
+  for (let i = 0; i < 72; i += 1) {
+    const val = decreasing[i];
+    rgba[i * 4] = val;
+    rgba[i * 4 + 1] = val;
+    rgba[i * 4 + 2] = val;
+    rgba[i * 4 + 3] = 255;
+  }
+  assert.equal(computeDHashFromRgba(rgba), 'ffffffffffffffff');
+
+  // Exact Hamming distances (hex and 64-bit binary)
+  assert.equal(hammingDistance(allOnesHex, allOnesHex), 0);
+  assert.equal(hammingDistance(allOnesHex, allZerosHex), 64);
+  assert.equal(hammingDistance('0000000000000000', '0000000000000001'), 1);
+  assert.equal(hammingDistance('0000000000000000', '000000000000001f'), 5);
+  assert.equal(hammingDistance('0000000000000000', '00000000000003ff'), 10);
+  assert.equal(hammingDistance('0000000000000000', '00000000000007ff'), 11);
+  assert.equal(hammingDistance('0'.repeat(64), '0'.repeat(60) + '1111'), 4);
+  assert.equal(hammingDistance('', allOnesHex), 64);
+  assert.equal(hammingDistance('not-a-hash', allOnesHex), 64);
+});
+
+test('findDuplicateMachineByHash detects near-duplicate angles (<= 10 bits), ignores distinct angles (> 10 bits), and Firestore persists imageHash', () => {
+  const machines = [
+    normalizeMachineRecord({
+      id: 'm-legacy-no-hash',
+      exactName: 'Tatra 815',
+      group: 'nakladiaky',
+      category: 'Sklápače',
+      photo: 'data:image/jpeg;base64,OLD',
+      createdAt: 1000,
+    }),
+    normalizeMachineRecord({
+      id: 'm-cat-320',
+      exactName: 'CAT 320',
+      group: 'stavba',
+      category: 'Bagre',
+      imageUrl: 'https://example.com/cat1.jpg',
+      imageHash: '0000000000000000',
+      entries: [
+        {
+          id: 'e-front',
+          imageUrl: 'https://example.com/cat1.jpg',
+          imageHash: '0000000000000000',
+          createdAt: 2000,
+        },
+        {
+          id: 'e-side',
+          imageUrl: 'https://example.com/cat2.jpg',
+          imageHash: 'ffffffff00000000',
+          createdAt: 1500,
+        },
+      ],
+      createdAt: 2000,
+    }),
+  ];
+
+  // Distance 4 bits against secondary entry -> detected cleanly with entryIndex 1
+  const sideMatch = findDuplicateMachineByHash(machines, 'fffffff000000000');
+  assert.ok(sideMatch);
+  assert.equal(sideMatch.machine.id, 'm-cat-320');
+  assert.equal(sideMatch.entryIndex, 1);
+  assert.equal(sideMatch.distance, 4);
+
+  // Distance exactly 10 bits against cover entry -> detected
+  const thresholdMatch = findDuplicateMachineByHash(machines, '00000000000003ff');
+  assert.ok(thresholdMatch);
+  assert.equal(thresholdMatch.entryIndex, 0);
+  assert.equal(thresholdMatch.distance, 10);
+
+  // Distance 11 bits -> different angle, allowed through to Gemini API
+  assert.equal(findDuplicateMachineByHash(machines, '00000000000007ff'), null);
+
+  // Firestore payload persists imageHash at top-level and per entry
+  const fsDoc = prepareMachineForFirestore(machines[1], 'uid-123');
+  assert.equal(fsDoc.imageHash, '0000000000000000');
+  assert.equal(fsDoc.entries[0].imageHash, '0000000000000000');
+  assert.equal(fsDoc.entries[1].imageHash, 'ffffffff00000000');
+
+  // Verify duplicate check runs before Gemini API call in App.jsx and dialog exists in AnalyzeModal.jsx
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  const dupCheckIdx = appSrc.indexOf('findDuplicateMachineByHash(');
+  const geminiCallIdx = appSrc.indexOf('analyzeMachineWithGemini(', dupCheckIdx);
+  assert.ok(dupCheckIdx > 0, 'App.jsx must run findDuplicateMachineByHash');
+  assert.ok(
+    geminiCallIdx > dupCheckIdx,
+    'findDuplicateMachineByHash must run before analyzeMachineWithGemini'
+  );
+
+  const modalSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AnalyzeModal.jsx'),
+    'utf8'
+  );
+  assert.match(modalSrc, /Zahodiť novú/);
+  assert.match(modalSrc, /Nahradiť pôvodnú/);
 });
 
 

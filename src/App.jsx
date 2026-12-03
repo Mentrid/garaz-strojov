@@ -26,6 +26,7 @@ import { getCategoryVisual } from './icons.js';
 import {
   initAndLoadMachines,
   saveMachineToDB,
+  replaceMachinePhotoInDB,
   deleteMachineFromDB,
   clearAllMachinesFromDB,
   syncUserGarage,
@@ -71,6 +72,11 @@ import {
   formatParkedCountLabel,
   savePhotoToDeviceGallery,
 } from './utils/garageHelpers.js';
+import {
+  computeDHashFromDataUrl,
+  findDuplicateMachineByHash,
+  DUPLICATE_DHASH_THRESHOLD,
+} from './utils/imageHash.js';
 import {
   isTestFileUploadFeatureAvailable,
   readAllowFileUploadPreference,
@@ -350,7 +356,12 @@ export default function App() {
   const persistDraftMachineAndOpenDetail = useCallback(
     async (
       targetDraft,
-      { silentNavigation = false, imageDataUrl = '', thumbDataUrl = '' } = {}
+      {
+        silentNavigation = false,
+        imageDataUrl = '',
+        thumbDataUrl = '',
+        imageHash = '',
+      } = {}
     ) => {
       if (!targetDraft) return null;
       const isValidMachineResult =
@@ -381,6 +392,11 @@ export default function App() {
         preparedMedia.imageDataUrl || targetDraft.photoDataUrl || '';
       const resolvedThumbUrl =
         preparedMedia.thumbDataUrl || targetDraft.thumbDataUrl || '';
+      const resolvedImageHash =
+        imageHash ||
+        targetDraft.imageHash ||
+        (await computeDHashFromDataUrl(resolvedImageUrl)) ||
+        '';
 
       const isToy = isToyRecord(targetDraft);
       const recordId =
@@ -467,6 +483,7 @@ export default function App() {
         photo: resolvedImageUrl,
         imageUrl: resolvedImageUrl,
         ...(resolvedThumbUrl ? { thumbUrl: resolvedThumbUrl } : {}),
+        ...(resolvedImageHash ? { imageHash: resolvedImageHash } : {}),
         createdAt: targetDraft.createdAt || Date.now(),
       });
 
@@ -493,6 +510,9 @@ export default function App() {
                   ...(resolvedThumbUrl || entry.thumbUrl
                     ? { thumbUrl: resolvedThumbUrl || entry.thumbUrl }
                     : {}),
+                  ...(resolvedImageHash || entry.imageHash
+                    ? { imageHash: resolvedImageHash || entry.imageHash }
+                    : {}),
                   location: isToy ? '' : finalRecord.location,
                   lat: isToy ? null : finalRecord.lat,
                   lng: isToy ? null : finalRecord.lng,
@@ -514,6 +534,7 @@ export default function App() {
             photo: coverImageUrl,
             imageUrl: coverImageUrl,
             ...(cover?.thumbUrl ? { thumbUrl: cover.thumbUrl } : {}),
+            ...(cover?.imageHash ? { imageHash: cover.imageHash } : {}),
             location: isToy ? '' : cover?.location || finalRecord.location,
             lat: isToy ? null : cover?.lat ?? finalRecord.lat,
             lng: isToy ? null : cover?.lng ?? finalRecord.lng,
@@ -542,6 +563,7 @@ export default function App() {
           {
             imageDataUrl: finalRecord.imageUrl || resolvedImageUrl,
             thumbDataUrl: finalRecord.thumbUrl || resolvedThumbUrl,
+            imageHash: finalRecord.imageHash || resolvedImageHash,
           }
         );
       } catch (err) {
@@ -604,6 +626,58 @@ export default function App() {
       return savedRecord;
     },
     [removeParkedPhotoById, showToast]
+  );
+
+  const handleReplaceDuplicatePhoto = useCallback(
+    async (duplicateMatch, preparedMedia = {}) => {
+      const targetMachine = duplicateMatch?.machine;
+      if (!targetMachine) return null;
+
+      const activeUser = auth.currentUser || currentUserRef.current;
+      let savedRecord = targetMachine;
+      try {
+        savedRecord = await replaceMachinePhotoInDB(
+          targetMachine,
+          {
+            entryIndex: duplicateMatch.entryIndex || 0,
+            imageDataUrl: preparedMedia.imageDataUrl || '',
+            thumbDataUrl: preparedMedia.thumbDataUrl || '',
+            imageHash: preparedMedia.imageHash || '',
+          },
+          activeUser?.uid || null
+        );
+      } catch (err) {
+        setSyncInfo({
+          state: 'error',
+          message:
+            err?.message ||
+            'Fotka bola nahradená lokálne (synchronizácia s cloudom zlyhala).',
+        });
+      }
+
+      const nextMachines = machinesRef.current.map((item) =>
+        item.id === savedRecord.id ? savedRecord : item
+      );
+      machinesRef.current = nextMachines;
+      setMachines(nextMachines);
+
+      if (isToyRecord(savedRecord)) {
+        setActiveGroup(TOYS_GROUP.id);
+        setActiveSubcategory('');
+      } else {
+        setActiveGroup(savedRecord.group);
+        setActiveSubcategory(savedRecord.category);
+      }
+      setActiveMachineId(savedRecord.id);
+      setDraft(null);
+      draftRef.current = null;
+      setScreen('detail');
+      showToast(
+        `Fotka stroja „${savedRecord.exactName || savedRecord.name || 'stroj'}“ bola nahradená! 📸`
+      );
+      return savedRecord;
+    },
+    [showToast]
   );
 
   const applyIdentificationOutcome = useCallback(
@@ -711,7 +785,10 @@ export default function App() {
         checkImageQuality(fileOrBlob),
         compressImageFile(fileOrBlob),
       ]);
-      const { photoDataUrl, thumbDataUrl, aiBase64, mimeType } = compressed;
+      const { photoDataUrl, thumbDataUrl, imageHash, aiBase64, mimeType } =
+        compressed;
+      const resolvedImageHash =
+        imageHash || (await computeDHashFromDataUrl(photoDataUrl)) || '';
       const sessionToken = `${Date.now()}-${Math.random()}`;
 
       if (!qualityCheck.ok) {
@@ -719,6 +796,7 @@ export default function App() {
           _sessionToken: sessionToken,
           photoDataUrl,
           thumbDataUrl: thumbDataUrl || '',
+          imageHash: resolvedImageHash,
           aiBase64: '',
           mimeType,
           analyzing: false,
@@ -737,10 +815,41 @@ export default function App() {
         return;
       }
 
+      // 1b. Percepčná kontrola duplicitného záberu (dHash, Hammingova vzdialenosť <= 10) ešte pred volaním Gemini API
+      const duplicateMatch = findDuplicateMachineByHash(
+        machinesRef.current,
+        resolvedImageHash,
+        DUPLICATE_DHASH_THRESHOLD
+      );
+      if (duplicateMatch) {
+        const duplicateDraft = {
+          _sessionToken: sessionToken,
+          photoDataUrl,
+          thumbDataUrl: thumbDataUrl || '',
+          imageHash: resolvedImageHash,
+          aiBase64,
+          mimeType,
+          analyzing: false,
+          mode: 'duplicate-check',
+          reviewMode: 'duplicate',
+          duplicateMatch,
+          status: 'ok',
+          confidence: 0,
+          retryHint: '',
+          isMachine: true,
+          errorMessage: '',
+        };
+        draftRef.current = duplicateDraft;
+        setDraft(duplicateDraft);
+        setScreen('analysis');
+        return;
+      }
+
       const initialDraft = {
         _sessionToken: sessionToken,
         photoDataUrl,
         thumbDataUrl: thumbDataUrl || '',
+        imageHash: resolvedImageHash,
         aiBase64,
         mimeType,
         analyzing: true,
@@ -1827,6 +1936,7 @@ export default function App() {
       photo: m.imageUrl || m.photo,
       imageUrl: m.imageUrl || m.photo,
       thumbUrl: m.thumbUrl || '',
+      imageHash: m.imageHash || '',
       location: m.location,
       lat: m.lat,
       lng: m.lng,
@@ -1845,6 +1955,7 @@ export default function App() {
       toyDimensions: m.toyDimensions || '',
       photoDataUrl: activeEntry.imageUrl || activeEntry.photo || m.imageUrl || m.photo,
       thumbDataUrl: activeEntry.thumbUrl || m.thumbUrl || '',
+      imageHash: activeEntry.imageHash || m.imageHash || '',
       aiBase64: '',
       mimeType: 'image/jpeg',
       analyzing: false,
@@ -2080,6 +2191,7 @@ export default function App() {
           onSave={(preparedMedia) =>
             persistDraftMachineAndOpenDetail(draft, preparedMedia || {})
           }
+          onReplaceDuplicate={handleReplaceDuplicatePhoto}
           onCancel={() => {
             triggerHaptic(15);
             const cameFromParking = Boolean(draft.parkingId);

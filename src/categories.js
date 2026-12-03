@@ -893,6 +893,7 @@ export function getMachineEntries(record) {
   if (!record || typeof record !== 'object') return [];
   const topImageUrl = record.imageUrl || record.photo || record.image || '';
   const topThumbUrl = record.thumbUrl || '';
+  const topImageHash = typeof record.imageHash === 'string' ? record.imageHash.trim() : '';
   const topDiag = normalizeAiDiagnostics(record.aiDiagnostics);
   const isToy =
     Boolean(record.isToyOrModel) ||
@@ -911,6 +912,10 @@ export function getMachineEntries(record) {
         if (!entryImageUrl) return null;
         const entryThumbUrl =
           entry.thumbUrl || (idx === 0 ? topThumbUrl : '') || '';
+        const entryImageHash =
+          (typeof entry.imageHash === 'string' && entry.imageHash.trim()) ||
+          (idx === 0 ? topImageHash : '') ||
+          '';
         const entryDiag =
           normalizeAiDiagnostics(entry.aiDiagnostics) || (idx === 0 ? topDiag : null);
         return {
@@ -918,6 +923,7 @@ export function getMachineEntries(record) {
           photo: entryImageUrl,
           imageUrl: entryImageUrl,
           ...(entryThumbUrl ? { thumbUrl: entryThumbUrl } : {}),
+          ...(entryImageHash ? { imageHash: entryImageHash } : {}),
           location: isToy
             ? ''
             : String(entry.location ?? (idx === 0 ? record.location : '') ?? '').trim(),
@@ -955,6 +961,7 @@ export function getMachineEntries(record) {
       photo: topImageUrl,
       imageUrl: topImageUrl,
       ...(topThumbUrl ? { thumbUrl: topThumbUrl } : {}),
+      ...(topImageHash ? { imageHash: topImageHash } : {}),
       location: isToy ? '' : String(record.location || '').trim(),
       lat: isToy ? null : typeof record.lat === 'number' ? record.lat : null,
       lng: isToy ? null : typeof record.lng === 'number' ? record.lng : null,
@@ -1123,11 +1130,14 @@ export function buildMergedMachineRecord(existing, incoming) {
   const incomingImageUrl =
     incoming.imageUrl || incoming.photo || incoming.photoDataUrl || '';
   const incomingThumbUrl = incoming.thumbUrl || incoming.thumbDataUrl || '';
+  const incomingImageHash =
+    typeof incoming.imageHash === 'string' ? incoming.imageHash.trim() : '';
   const newEntry = {
     id: `entry-${newCreatedAt}-${Math.random().toString(36).slice(2, 7)}`,
     photo: incomingImageUrl,
     imageUrl: incomingImageUrl,
     ...(incomingThumbUrl ? { thumbUrl: incomingThumbUrl } : {}),
+    ...(incomingImageHash ? { imageHash: incomingImageHash } : {}),
     location: isToy ? '' : String(incoming.location || '').trim(),
     lat: isToy ? null : typeof incoming.lat === 'number' ? incoming.lat : null,
     lng: isToy ? null : typeof incoming.lng === 'number' ? incoming.lng : null,
@@ -1161,12 +1171,14 @@ export function buildMergedMachineRecord(existing, incoming) {
     normalizeAiDiagnostics(existing.aiDiagnostics);
   const coverImageUrl = cover.imageUrl || cover.photo || existing.imageUrl || existing.photo;
   const coverThumbUrl = cover.thumbUrl || '';
+  const coverImageHash = cover.imageHash || '';
 
   return normalizeMachineRecord({
     ...existing,
     photo: coverImageUrl,
     imageUrl: coverImageUrl,
     ...(coverThumbUrl ? { thumbUrl: coverThumbUrl } : { thumbUrl: undefined }),
+    ...(coverImageHash ? { imageHash: coverImageHash } : { imageHash: undefined }),
     location: isToy ? '' : cover.location || existing.location || '',
     lat: isToy ? null : cover.lat ?? existing.lat ?? null,
     lng: isToy ? null : cover.lng ?? existing.lng ?? null,
@@ -1209,6 +1221,7 @@ export function removeEntryFromMachine(machine, entryIndex) {
     photo: coverImageUrl,
     imageUrl: coverImageUrl,
     thumbUrl: cover.thumbUrl || undefined,
+    imageHash: cover.imageHash || undefined,
     location: isToy ? '' : cover.location || '',
     lat: isToy ? null : cover.lat ?? null,
     lng: isToy ? null : cover.lng ?? null,
@@ -1284,6 +1297,10 @@ export function normalizeMachineRecord(record) {
     normalizeAiDiagnostics(cover?.aiDiagnostics);
   const coverImageUrl = cover?.imageUrl || cover?.photo || record.imageUrl || record.photo || '';
   const coverThumbUrl = cover?.thumbUrl || record.thumbUrl || '';
+  const coverImageHash =
+    (typeof cover?.imageHash === 'string' && cover.imageHash.trim()) ||
+    (typeof record.imageHash === 'string' && record.imageHash.trim()) ||
+    '';
 
   const normalizedRecord = {
     ...record,
@@ -1311,6 +1328,12 @@ export function normalizeMachineRecord(record) {
     normalizedRecord.thumbUrl = coverThumbUrl;
   } else {
     delete normalizedRecord.thumbUrl;
+  }
+
+  if (coverImageHash) {
+    normalizedRecord.imageHash = coverImageHash;
+  } else {
+    delete normalizedRecord.imageHash;
   }
 
   if (normalizedStats.length > 0) {

@@ -1,4 +1,5 @@
 import exifr from 'exifr';
+import { computeDHash } from './utils/imageHash.js';
 
 const DEFAULT_POPRAD = {
   lat: 49.0558,
@@ -178,6 +179,7 @@ export function compressImageFile(
         THUMB_IMAGE_MAX_DIM,
         THUMB_IMAGE_JPEG_QUALITY
       );
+      const imageHash = computeDHash(img);
 
       // High-clarity AI payload (max 1600px @ 0.85, stepping to 1280px @ 0.85 only if payload exceeds safe Vercel body limit)
       let aiDataUrl =
@@ -197,6 +199,7 @@ export function compressImageFile(
       resolve({
         photoDataUrl: fullDataUrl,
         thumbDataUrl,
+        imageHash,
         aiBase64: base64,
         mimeType: 'image/jpeg',
       });
