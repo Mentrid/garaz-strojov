@@ -697,7 +697,7 @@ test('shouldEscalateToProModel triggers on low confidence or missing/rental bran
   );
 });
 
-test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon on low confidence, falls back safely on Argon failure and primary outage', async () => {
+test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-carbon on low confidence, falls back safely on Argon failure and primary outage', async () => {
   const prevFetch = globalThis.fetch;
   const prevApiKey = process.env.GEMINI_API_KEY;
   const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
@@ -782,7 +782,7 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
   };
 
   try {
-    // Case A: gemini-3.8-flash returns confidence="low" -> escalates to gemini-4-argon with temperature 0.15
+    // Case A: gemini-3.8-flash returns confidence="low" -> escalates to gemini-4-carbon with temperature 0.15
     const calledModelsA = [];
     const seenTempsA = [];
     globalThis.fetch = async (url, init) => {
@@ -805,8 +805,8 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-argon:generateContent')) {
-        calledModelsA.push('gemini-4-argon');
+      if (u.includes('gemini-4-carbon:generateContent')) {
+        calledModelsA.push('gemini-4-carbon');
         seenTempsA.push(JSON.parse(init.body).generationConfig.temperature);
         return new Response(
           JSON.stringify({
@@ -821,17 +821,17 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     const resA = makeRes();
     await identifyHandler(makeReq(), resA);
     assert.equal(resA.out.statusCode, 200);
-    assert.deepEqual(calledModelsA, ['gemini-3.8-flash', 'gemini-4-argon']);
+    assert.deepEqual(calledModelsA, ['gemini-3.8-flash', 'gemini-4-carbon']);
     assert.deepEqual(seenTempsA, [0.15, 0.15]);
-    assert.equal(resA.out.body.modelUsed, 'gemini-4-argon');
-    assert.equal(resA.out.body.usedModel, 'gemini-4-argon');
+    assert.equal(resA.out.body.modelUsed, 'gemini-4-carbon');
+    assert.equal(resA.out.body.usedModel, 'gemini-4-carbon');
     assert.equal(resA.out.body.escalated, true);
     assert.equal(resA.out.body.confidence, 'high');
     assert.match(resA.out.body.visualClues, /Nápisy a logá: Loxam logo na červenom stroji/);
     assert.equal(resA.out.body.result.exactName, 'Takeuchi TB216');
     assert.equal(resA.out.body.result.confidence, 'high');
 
-    // Case B: gemini-4-argon fails (HTTP 503) -> safely falls back to original gemini-3.8-flash result
+    // Case B: gemini-4-carbon fails (HTTP 503) -> safely falls back to original gemini-3.8-flash result
     const calledModelsB = [];
     globalThis.fetch = async (url) => {
       const u = String(url);
@@ -852,8 +852,8 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-argon:generateContent')) {
-        calledModelsB.push('gemini-4-argon');
+      if (u.includes('gemini-4-carbon:generateContent')) {
+        calledModelsB.push('gemini-4-carbon');
         return new Response(JSON.stringify({ error: { message: 'Overloaded' } }), {
           status: 503,
         });
@@ -864,7 +864,7 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     const resB = makeRes();
     await identifyHandler(makeReq(), resB);
     assert.equal(resB.out.statusCode, 200);
-    assert.deepEqual(calledModelsB, ['gemini-3.8-flash', 'gemini-4-argon']);
+    assert.deepEqual(calledModelsB, ['gemini-3.8-flash', 'gemini-4-carbon']);
     assert.equal(resB.out.body.modelUsed, 'gemini-3.8-flash');
     assert.equal(resB.out.body.usedModel, 'gemini-3.8-flash');
     assert.equal(resB.out.body.escalated, false);
@@ -946,7 +946,7 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     assert.equal(resD.out.body.diagnosticNotes.length > 0, true);
 
     // Case E: gemini-3.8-flash fails -> falls back to gemini-3.5-flash-lite returning generic "Pásové rýpadlo"
-    // -> MUST still escalate to gemini-4-argon and return modelUsed="gemini-4-argon", escalated=true
+    // -> MUST still escalate to gemini-4-carbon and return modelUsed="gemini-4-carbon", escalated=true
     const genericExcavatorJson = {
       ...flashLowJson,
       brand: '',
@@ -990,8 +990,8 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-argon:generateContent')) {
-        calledModelsE.push('gemini-4-argon');
+      if (u.includes('gemini-4-carbon:generateContent')) {
+        calledModelsE.push('gemini-4-carbon');
         return new Response(
           JSON.stringify({
             candidates: [{ content: { parts: [{ text: JSON.stringify(yanmarArgonJson) }] } }],
@@ -1008,9 +1008,9 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     assert.deepEqual(calledModelsE, [
       'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
-      'gemini-4-argon',
+      'gemini-4-carbon',
     ]);
-    assert.equal(resE.out.body.modelUsed, 'gemini-4-argon');
+    assert.equal(resE.out.body.modelUsed, 'gemini-4-carbon');
     assert.equal(resE.out.body.escalated, true);
     assert.equal(resE.out.body.result.exactName, 'Yanmar ViO80');
     assert.ok(
@@ -1103,7 +1103,7 @@ test('formatVisualCluesText and normalizeAiDiagnostics format clues cleanly and 
     photo: 'data:image/jpeg;base64,BBB',
     createdAt: 2000,
     aiDiagnostics: {
-      modelUsed: 'gemini-4-argon',
+      modelUsed: 'gemini-4-carbon',
       escalated: true,
       confidence: 'medium',
       visualClues: 'Nápisy a logá: Boels prelakovaný stroj',
@@ -1111,7 +1111,7 @@ test('formatVisualCluesText and normalizeAiDiagnostics format clues cleanly and 
   });
   const entries = getMachineEntries(merged);
   assert.equal(entries.length, 2);
-  assert.equal(entries[0].aiDiagnostics.modelUsed, 'gemini-4-argon');
+  assert.equal(entries[0].aiDiagnostics.modelUsed, 'gemini-4-carbon');
   assert.equal(entries[0].aiDiagnostics.escalated, true);
   assert.equal(entries[0].aiDiagnostics.confidence, 'medium');
   assert.equal(entries[1].aiDiagnostics.modelUsed, 'gemini-3.8-flash');

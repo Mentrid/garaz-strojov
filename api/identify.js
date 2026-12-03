@@ -24,12 +24,12 @@ const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
 // 1. Primary model: gemini-3.8-flash
 // 2. Fallback model on network error / 503 / 429 / 404: gemini-3.5-flash-lite
-// 3. Escalation model on low confidence / missing brand+model: gemini-4-argon
+// 3. Escalation model on low confidence / missing brand+model: gemini-4-carbon
 const SERVER_MODEL_CHAIN = [
   'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
 ];
-const PRO_ESCALATION_MODEL = 'gemini-4-argon';
+const PRO_ESCALATION_MODEL = 'gemini-4-carbon';
 const PRIMARY_RETRY_DELAY_MS = 600;
 const GEMINI_REQUEST_TIMEOUT_MS = 35000;
 const PRO_ESCALATION_TIMEOUT_MS = 40000;
@@ -611,7 +611,7 @@ function isGenericOrMissingBrandModelName(name) {
 }
 
 /**
- * Vráti dôvod eskalácie na výkonnejší model `gemini-4-argon`, alebo prázdny reťazec ak eskalácia nie je potrebná.
+ * Vráti dôvod eskalácie na výkonnejší model `gemini-4-carbon`, alebo prázdny reťazec ak eskalácia nie je potrebná.
  * Spúšťa sa po primárnom modeli (`gemini-3.8-flash`) aj po fallback modeli (`gemini-3.5-flash-lite`).
  */
 export function getEscalationReason(parsed) {
@@ -641,7 +641,7 @@ export function getEscalationReason(parsed) {
 
 /**
  * Rozhodne, či sa má výsledok zo základného modelu (`gemini-3.8-flash` alebo fallback `gemini-3.5-flash-lite`)
- * automaticky eskalovať na výkonnejší model `gemini-4-argon`.
+ * automaticky eskalovať na výkonnejší model `gemini-4-carbon`.
  */
 export function shouldEscalateToProModel(parsed) {
   return Boolean(getEscalationReason(parsed));
@@ -1008,10 +1008,10 @@ export default async function handler(req, res) {
     });
   }
 
-  // 5b. Automatic escalation to `gemini-4-argon` ALWAYS when either primary (`gemini-3.8-flash`)
+  // 5b. Automatic escalation to `gemini-4-carbon` ALWAYS when either primary (`gemini-3.8-flash`)
   // or fallback (`gemini-3.5-flash-lite`) returns `isMachine: true` with `confidence === "low"`
   // or without a concrete brand/model (e.g. generic "Pásové rýpadlo").
-  // Falls back safely to the original result if `gemini-4-argon` fails, logging the exact error.
+  // Falls back safely to the original result if `gemini-4-carbon` fails, logging the exact error.
   let escalated = false;
   const escalationReason = getEscalationReason(parsedResult);
   if (escalationReason) {
