@@ -487,10 +487,12 @@ function scoreModelPreference(id) {
   let score = 0;
   if (id === 'gemini-3.8-flash') score += 1200;
   else if (id === 'gemini-3.5-flash-lite') score += 1150;
-  else if (id === 'gemini-4-carbon') score += 1100;
+  else if (id === 'gemini-4-hydrogen') score += 1120;
+  else if (id === 'gemini-4-carbon') score += 1080;
   else if (id.includes('3.8-flash')) score += 1050;
   else if (id.includes('3.5-flash-lite')) score += 1000;
-  else if (id.includes('4-carbon')) score += 950;
+  else if (id.includes('4-hydrogen')) score += 970;
+  else if (id.includes('4-carbon')) score += 940;
   else if (id.includes('flash')) score += 700;
   else if (id.includes('pro')) score += 600;
 
