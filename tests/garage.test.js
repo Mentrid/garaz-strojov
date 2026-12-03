@@ -35,7 +35,13 @@ import {
   THUMB_IMAGE_MAX_DIM,
   THUMB_IMAGE_JPEG_QUALITY,
 } from '../src/exif-gps.js';
-import { prepareMachineForFirestore } from '../src/db.js';
+import {
+  prepareMachineForFirestore,
+  uploadMachineMediaToStorage,
+  isStorageMarkedUnavailable,
+  resetStorageAvailabilityForTests,
+  STORAGE_UPLOAD_TIMEOUT_MS,
+} from '../src/db.js';
 import { ICONS, renderIcon } from '../src/icons.js';
 import { evaluateLocalDetections } from '../src/local-detector.js';
 import {
@@ -46,6 +52,7 @@ import {
   computeTaxonomyCounts,
   formatParkedCountLabel,
   buildSwatchStyleObj,
+  dataUrlToBlob,
 } from '../src/utils/garageHelpers.js';
 import {
   isTestFileUploadFeatureAvailable,
@@ -1380,6 +1387,94 @@ test('MachineCard lazy-loads thumbUrl with fallback and MachineDetailModal loads
   assert.match(detailSrc, /activeEntry\.imageUrl/);
   assert.match(detailSrc, /machine\.imageUrl/);
   assert.doesNotMatch(detailSrc, /thumbUrl/);
+});
+
+test('uploadMachineMediaToStorage enforces short timeout, trips session circuit-breaker on failure, and upgrades URLs on success', async () => {
+  assert.equal(STORAGE_UPLOAD_TIMEOUT_MS, 5000);
+  resetStorageAvailabilityForTests();
+  assert.equal(isStorageMarkedUnavailable(), false);
+
+  const sampleMachine = {
+    id: 'm-storage-test',
+    exactName: 'CAT 320',
+    group: 'stavba',
+    category: 'Bagre',
+    imageUrl: 'data:image/jpeg;base64,FULLIMG',
+    thumbUrl: 'data:image/jpeg;base64,THUMBIMG',
+    createdAt: 5000,
+  };
+
+  // 1. Hanging upload times out quickly and trips circuit-breaker
+  let hangingCalls = 0;
+  const timedOut = await uploadMachineMediaToStorage(
+    sampleMachine,
+    'uid-123',
+    null,
+    {
+      timeoutMs: 30,
+      uploadFn: () => {
+        hangingCalls += 1;
+        return new Promise(() => {});
+      },
+    }
+  );
+  assert.ok(hangingCalls >= 1);
+  assert.equal(isStorageMarkedUnavailable(), true);
+  assert.equal(timedOut.imageUrl, 'data:image/jpeg;base64,FULLIMG');
+  assert.equal(timedOut.thumbUrl, 'data:image/jpeg;base64,THUMBIMG');
+
+  // 2. Subsequent call skips Storage immediately without invoking uploadFn
+  let skippedCalls = 0;
+  const skipped = await uploadMachineMediaToStorage(
+    sampleMachine,
+    'uid-123',
+    null,
+    {
+      timeoutMs: 30,
+      uploadFn: async () => {
+        skippedCalls += 1;
+        return 'https://should-not-run.example/x.jpg';
+      },
+    }
+  );
+  assert.equal(skippedCalls, 0);
+  assert.equal(skipped.imageUrl, 'data:image/jpeg;base64,FULLIMG');
+
+  // 3. When Storage is available, uploads both *.jpg and *_thumb.jpg and returns HTTPS URLs
+  resetStorageAvailabilityForTests();
+  const uploadedPaths = [];
+  const upgraded = await uploadMachineMediaToStorage(
+    sampleMachine,
+    'uid-123',
+    null,
+    {
+      timeoutMs: 1000,
+      uploadFn: async (storagePath) => {
+        uploadedPaths.push(storagePath);
+        return `https://storage.example/${storagePath}`;
+      },
+    }
+  );
+  assert.equal(isStorageMarkedUnavailable(), false);
+  assert.equal(uploadedPaths.length, 2);
+  assert.ok(uploadedPaths.some((p) => p.endsWith('.jpg') && !p.endsWith('_thumb.jpg')));
+  assert.ok(uploadedPaths.some((p) => p.endsWith('_thumb.jpg')));
+  assert.match(upgraded.imageUrl, /^https:\/\/storage\.example\/users\/uid-123\/machines\/m-storage-test\/.*\.jpg$/);
+  assert.match(upgraded.thumbUrl, /^https:\/\/storage\.example\/users\/uid-123\/machines\/m-storage-test\/.*_thumb\.jpg$/);
+  resetStorageAvailabilityForTests();
+});
+
+test('dataUrlToBlob decodes data URLs synchronously and storage.rules secures user machine paths', () => {
+  const blob = dataUrlToBlob('data:image/jpeg;base64,SGVsbG8=');
+  assert.ok(blob instanceof Blob);
+  assert.equal(blob.type, 'image/jpeg');
+  assert.equal(blob.size, 5);
+  assert.equal(dataUrlToBlob('https://example.com/a.jpg'), null);
+
+  const rules = fs.readFileSync(path.join(rootDir, 'storage.rules'), 'utf8');
+  assert.match(rules, /service firebase\.storage/);
+  assert.match(rules, /users\/\{userId\}\/machines\/\{allPaths=\*\*\}/);
+  assert.match(rules, /request\.auth != null && request\.auth\.uid == userId/);
 });
 
 

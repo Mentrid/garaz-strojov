@@ -40,3 +40,11 @@ export const auth = authInstance;
 export const googleProvider = new GoogleAuthProvider();
 export const db = getFirestore(app);
 export const storage = getStorage(app);
+
+try {
+  // Keep Storage retries short so an uninitialized/blocked bucket never stalls saves for minutes
+  storage.maxUploadRetryTime = 5000;
+  storage.maxOperationRetryTime = 5000;
+} catch {
+  // Ignore if read-only in test environment
+}

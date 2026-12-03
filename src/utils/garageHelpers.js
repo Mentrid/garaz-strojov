@@ -185,6 +185,29 @@ export function formatShortTimestamp(ts) {
   }
 }
 
+export function dataUrlToBlob(dataUrl) {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
+    return null;
+  }
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return null;
+  const header = dataUrl.slice(5, commaIdx);
+  const payload = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = header.match(/^([^;]+)/);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const isBase64 = /;base64$/i.test(header) || header.includes(';base64;');
+  try {
+    const binary = isBase64 ? atob(payload) : decodeURIComponent(payload);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType });
+  } catch {
+    return null;
+  }
+}
+
 export async function savePhotoToDeviceGallery(photoUrl, label = 'stroj', onToast) {
   if (!photoUrl) return;
   const safeBase =
@@ -199,33 +222,66 @@ export async function savePhotoToDeviceGallery(photoUrl, label = 'stroj', onToas
   const filename = `garaz-${safeBase}-${stamp}.jpg`;
 
   try {
-    const res = await fetch(photoUrl);
-    const blob = await res.blob();
-    const mimeType = blob.type || 'image/jpeg';
-    const file = new File([blob], filename, { type: mimeType });
+    // Synchronous conversion for data: URLs preserves mobile user-gesture activation for navigator.share
+    let blob = dataUrlToBlob(photoUrl);
+    if (!blob) {
+      try {
+        const res = await fetch(photoUrl, { mode: 'cors' });
+        if (res.ok) {
+          blob = await res.blob();
+        }
+      } catch {
+        blob = null;
+      }
+    }
 
-    if (
-      typeof navigator !== 'undefined' &&
-      typeof navigator.share === 'function' &&
-      typeof navigator.canShare === 'function' &&
-      navigator.canShare({ files: [file] })
-    ) {
-      await navigator.share({
-        files: [file],
-        title: `Garáž strojov – ${label}`,
-      });
+    if (blob) {
+      const mimeType = blob.type || 'image/jpeg';
+      let shared = false;
+      if (
+        typeof File === 'function' &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function'
+      ) {
+        try {
+          const file = new File([blob], filename, { type: mimeType });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title: `Garáž strojov – ${label}`,
+            });
+            shared = true;
+          }
+        } catch (shareErr) {
+          if (shareErr?.name === 'AbortError') return;
+          // Fall back cleanly to direct download if share gesture expired or failed
+        }
+      }
+      if (shared) return;
+
+      const objUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+      onToast?.('Fotka uložená do zariadenia');
       return;
     }
 
-    const objUrl = URL.createObjectURL(blob);
+    // Fallback for remote HTTPS URLs when CORS blocks fetch() (e.g. Firebase Storage without GCS CORS)
     const link = document.createElement('a');
-    link.href = objUrl;
+    link.href = photoUrl;
     link.download = filename;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
     document.body.appendChild(link);
     link.click();
     link.remove();
-    setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
-    onToast?.('Fotka uložená do zariadenia');
+    onToast?.('Fotka otvorená na uloženie do zariadenia');
   } catch (err) {
     if (err?.name === 'AbortError') return;
     console.warn('[gallery-save] Nepodarilo sa uložiť fotku do galérie:', err);

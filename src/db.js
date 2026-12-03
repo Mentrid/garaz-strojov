@@ -231,15 +231,73 @@ export async function saveUserNickname(uid, nickname) {
 }
 
 const FIRESTORE_SAFE_DOC_BYTES = 880_000;
+export const STORAGE_UPLOAD_TIMEOUT_MS = 5000;
+const FIRESTORE_WRITE_TIMEOUT_MS = 8000;
 const RECOMPRESS_STEPS = [
   { maxDim: 850, quality: 0.72 },
   { maxDim: 720, quality: 0.64 },
   { maxDim: 600, quality: 0.56 },
   { maxDim: 480, quality: 0.48 },
+  { maxDim: 380, quality: 0.42 },
 ];
+
+let storageUnavailableForSession = false;
+
+export function isStorageMarkedUnavailable() {
+  return storageUnavailableForSession;
+}
+
+export function resetStorageAvailabilityForTests() {
+  storageUnavailableForSession = false;
+}
+
+function withTimeout(promise, ms, errorCode = 'timeout') {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const err = new Error(`Operácia vypršala (${errorCode})`);
+      err.code = errorCode;
+      reject(err);
+    }, ms);
+    Promise.resolve(promise).then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 function isDataImageUrl(val) {
   return typeof val === 'string' && val.startsWith('data:image/');
+}
+
+function hasInlineMediaEntries(machine) {
+  if (!machine) return false;
+  if (
+    isDataImageUrl(machine.imageUrl) ||
+    isDataImageUrl(machine.photo) ||
+    isDataImageUrl(machine.thumbUrl)
+  ) {
+    return true;
+  }
+  const entries = getMachineEntries(machine);
+  return entries.some(
+    (entry) =>
+      isDataImageUrl(entry?.imageUrl) ||
+      isDataImageUrl(entry?.photo) ||
+      isDataImageUrl(entry?.thumbUrl)
+  );
 }
 
 function sanitizeStorageSegment(str, fallback = 'img') {
@@ -262,18 +320,27 @@ async function uploadDataUrlToStorage(path, dataUrl) {
 /**
  * Nahrá hlavný obrázok aj malý náhľad (`*_thumb.jpg`) do Firebase Storage
  * a nahradí Base64 data URL za rýchle HTTPS odkazy (`imageUrl` + `thumbUrl`).
- * Ak je zariadenie offline alebo Firebase Storage v projekte nie je aktívny/povolený,
- * bezpečne vráti lokálne dáta, aby uloženie stroja nikdy nezlyhalo.
+ * Používa krátky timeout (5 s) a session circuit-breaker: ak Firebase Storage
+ * nie je v projekte zapnutý alebo zlyhá, vypne sa pre zvyšok relácie,
+ * aby ukladanie stroja nikdy nečakalo ani nezlyhalo.
  */
 export async function uploadMachineMediaToStorage(
   rawMachine,
   uid,
-  media = null
+  media = null,
+  options = {}
 ) {
   const normalized = normalizeMachineRecord(rawMachine);
+  const uploader = options.uploadFn || uploadDataUrlToStorage;
+  const timeoutMs =
+    typeof options.timeoutMs === 'number'
+      ? options.timeoutMs
+      : STORAGE_UPLOAD_TIMEOUT_MS;
+
   if (
     !uid ||
-    !firebaseStorage ||
+    storageUnavailableForSession ||
+    (!options.uploadFn && !firebaseStorage) ||
     (typeof navigator !== 'undefined' && navigator.onLine === false)
   ) {
     return normalized;
@@ -303,22 +370,28 @@ export async function uploadMachineMediaToStorage(
       const entryKey = sanitizeStorageSegment(entry.id, `photo_${idx}`);
       const basePath = `users/${uid}/machines/${safeMachineId}/${entryKey}`;
       try {
-        const [uploadedFullUrl, uploadedThumbUrl] = await Promise.all([
-          needsFullUpload
-            ? uploadDataUrlToStorage(`${basePath}.jpg`, fullUrl)
-            : Promise.resolve(fullUrl),
-          needsThumbUpload
-            ? uploadDataUrlToStorage(`${basePath}_thumb.jpg`, thumbUrl)
-            : Promise.resolve(thumbUrl),
-        ]);
+        const [uploadedFullUrl, uploadedThumbUrl] = await withTimeout(
+          Promise.all([
+            needsFullUpload
+              ? uploader(`${basePath}.jpg`, fullUrl)
+              : Promise.resolve(fullUrl),
+            needsThumbUpload
+              ? uploader(`${basePath}_thumb.jpg`, thumbUrl)
+              : Promise.resolve(thumbUrl),
+          ]),
+          timeoutMs,
+          'storage/timeout'
+        );
         fullUrl = uploadedFullUrl || fullUrl;
         thumbUrl = uploadedThumbUrl || thumbUrl;
         changed = true;
       } catch (err) {
+        storageUnavailableForSession = true;
         console.warn(
-          '[storage] Nepodarilo sa nahrať obrázok/náhľad do Firebase Storage (používam fallback):',
+          '[storage] Firebase Storage nie je dostupný (prepínam na Firestore fallback pre túto reláciu):',
           err?.code || err?.message || err
         );
+        return normalized;
       }
     }
 
@@ -461,11 +534,14 @@ let syncRunCounter = 0;
 async function uploadMachinesSafely(uid, items) {
   for (const rawItem of items) {
     if (!rawItem?.id || isLegacySeedId(rawItem.id)) continue;
-    const withStorageUrls = await uploadMachineMediaToStorage(rawItem, uid);
-    const item = await fitMachineEntriesForFirestore(withStorageUrls);
+    const item = await fitMachineEntriesForFirestore(rawItem);
     try {
       const ref = doc(firestoreDb, 'users', uid, 'machines', item.id);
-      await setDoc(ref, prepareMachineForFirestore(item, uid), { merge: true });
+      await withTimeout(
+        setDoc(ref, prepareMachineForFirestore(item, uid)),
+        FIRESTORE_WRITE_TIMEOUT_MS,
+        'firestore/timeout'
+      );
     } catch {
       // Skip individual oversized or failed doc instead of aborting entire login sync
     }
@@ -602,8 +678,70 @@ export async function syncUserGarage(user, { onMachines, onSyncState } = {}) {
   }
 }
 
+async function readMachineByIdFromDB(db, id) {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function upgradeMachineMediaInBackground(fullQualityMachine, uid, media) {
+  try {
+    const upgraded = await uploadMachineMediaToStorage(
+      fullQualityMachine,
+      uid,
+      media
+    );
+    if (!upgraded || upgraded === fullQualityMachine) return;
+    if (
+      upgraded.imageUrl === fullQualityMachine.imageUrl &&
+      upgraded.thumbUrl === fullQualityMachine.thumbUrl
+    ) {
+      return;
+    }
+
+    // Over, že stroj medzitým nebol zmazaný ani upravený pridaním ďalšej fotky
+    const expectedEntriesCount = getMachineEntries(fullQualityMachine).length;
+    try {
+      const db = await openDB();
+      const currentLocal = await readMachineByIdFromDB(db, upgraded.id);
+      if (
+        !currentLocal ||
+        getMachineEntries(currentLocal).length !== expectedEntriesCount
+      ) {
+        return;
+      }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(upgraded);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      // Non-fatal if IndexedDB is busy
+    }
+
+    await withTimeout(
+      setDoc(
+        doc(firestoreDb, 'users', uid, 'machines', upgraded.id),
+        prepareMachineForFirestore(upgraded, uid)
+      ),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'firestore/timeout'
+    );
+  } catch {
+    // Background Storage upgrade je čisto voliteľné zrýchlenie; záznam je už bezpečne uložený
+  }
+}
+
 export async function saveMachineToDB(rawMachine, uid = null, media = null) {
-  let machine = normalizeMachineRecord({
+  const fullQualityMachine = normalizeMachineRecord({
     ...rawMachine,
     ...(media?.imageDataUrl
       ? { imageUrl: media.imageDataUrl, photo: media.imageDataUrl }
@@ -611,10 +749,8 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
     ...(media?.thumbDataUrl ? { thumbUrl: media.thumbDataUrl } : {}),
   });
 
-  if (uid) {
-    machine = await uploadMachineMediaToStorage(machine, uid, media);
-  }
-  machine = await fitMachineEntriesForFirestore(machine);
+  // Okamžité prispôsobenie pre lokálne uloženie aj Firestore (bez čakania na Firebase Storage)
+  const machine = await fitMachineEntriesForFirestore(fullQualityMachine);
 
   const db = await openDB();
   await new Promise((resolve, reject) => {
@@ -625,11 +761,31 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
   });
 
   if (uid) {
-    await setDoc(
-      doc(firestoreDb, 'users', uid, 'machines', machine.id),
-      prepareMachineForFirestore(machine, uid),
-      { merge: true }
-    );
+    try {
+      await withTimeout(
+        setDoc(
+          doc(firestoreDb, 'users', uid, 'machines', machine.id),
+          prepareMachineForFirestore(machine, uid)
+        ),
+        FIRESTORE_WRITE_TIMEOUT_MS,
+        'firestore/timeout'
+      );
+    } catch (err) {
+      if (err?.code !== 'firestore/timeout') {
+        throw err;
+      }
+      console.warn(
+        '[firestore] Zápis trvá dlhšie – záznam je už uložený lokálne a dokončí sa na pozadí.'
+      );
+    }
+
+    // Neblokujúci pokus o presun fotiek (1600px + 400px náhľad) do Firebase Storage na pozadí
+    if (
+      !storageUnavailableForSession &&
+      hasInlineMediaEntries(fullQualityMachine)
+    ) {
+      void upgradeMachineMediaInBackground(fullQualityMachine, uid, media);
+    }
   }
   return machine;
 }

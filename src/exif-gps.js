@@ -266,6 +266,19 @@ export function prepareMachineImagePair(
   }
 
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const fallbackResult = {
+      imageDataUrl: sourceImageUrl,
+      thumbDataUrl: existingThumbUrl || '',
+    };
+    const timer = setTimeout(() => finish(fallbackResult), 4000);
+
     const img = new Image();
     img.onload = () => {
       try {
@@ -287,19 +300,12 @@ export function prepareMachineImagePair(
                 THUMB_IMAGE_MAX_DIM,
                 THUMB_IMAGE_JPEG_QUALITY
               );
-        resolve({ imageDataUrl, thumbDataUrl });
+        finish({ imageDataUrl, thumbDataUrl });
       } catch {
-        resolve({
-          imageDataUrl: sourceImageUrl,
-          thumbDataUrl: existingThumbUrl || '',
-        });
+        finish(fallbackResult);
       }
     };
-    img.onerror = () =>
-      resolve({
-        imageDataUrl: sourceImageUrl,
-        thumbDataUrl: existingThumbUrl || '',
-      });
+    img.onerror = () => finish(fallbackResult);
     img.src = sourceImageUrl;
   });
 }
