@@ -16,6 +16,7 @@ import {
 import { COLOR_PRESETS, isToyRecord } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
 import FilterBar from './FilterBar.jsx';
+import AiDiagnosticsPanel from './AiDiagnosticsPanel.jsx';
 
 function KidConfirmScreen({
   draft,
@@ -71,6 +72,11 @@ function KidConfirmScreen({
           {draft.retryHint ||
             'Ak je to správny stroj, uložme ho do tvojej garáže!'}
         </p>
+
+        <AiDiagnosticsPanel
+          source={draft}
+          resetKey={draft._sessionToken || draft.exactName || ''}
+        />
 
         <div className="w-full flex flex-col gap-2.5 mt-1">
           <button
@@ -169,6 +175,11 @@ function KidRetryScreen({ draft, onRetake, onClose }) {
         >
           {hintText}
         </p>
+
+        <AiDiagnosticsPanel
+          source={draft}
+          resetKey={draft._sessionToken || draft.status || ''}
+        />
 
         <div className="w-full flex flex-col gap-2.5 mt-1">
           <button
@@ -1038,6 +1049,13 @@ export default function AnalyzeModal({
             {getMachineEntries(existingMatch).length}×) — táto fotka a jej poloha
             sa pridajú do jeho galérie.
           </div>
+        )}
+
+        {!isAnalyzingNow && (
+          <AiDiagnosticsPanel
+            source={draft}
+            resetKey={draft._sessionToken || draft.existingId || ''}
+          />
         )}
 
         {/* Akčné tlačidlo dole */}

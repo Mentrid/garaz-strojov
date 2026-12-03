@@ -246,6 +246,7 @@ export function prepareMachineForFirestore(machine, uid = null) {
       lng: entry.lng,
       gpsSource: entry.gpsSource,
       createdAt: entry.createdAt,
+      ...(entry.aiDiagnostics ? { aiDiagnostics: entry.aiDiagnostics } : {}),
     })
   );
 
@@ -265,6 +266,9 @@ export function prepareMachineForFirestore(machine, uid = null) {
     photo: entries[0]?.photo || normalized.photo || '',
     entries: compactEntries,
     ...(compactStats && compactStats.length > 0 ? { stats: compactStats } : {}),
+    ...(normalized.aiDiagnostics
+      ? { aiDiagnostics: normalized.aiDiagnostics }
+      : {}),
     ...(uid ? { uid } : {}),
     updatedAt: Date.now(),
   });

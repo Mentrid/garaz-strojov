@@ -23,6 +23,8 @@ import {
   getWorkStatSpecForCategory,
   normalizeMachineStats,
   applyEdgeCaseMachineGuards,
+  formatVisualCluesText,
+  normalizeAiDiagnostics,
 } from '../src/categories.js';
 import {
   AI_IMAGE_MAX_DIM,
@@ -821,8 +823,11 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     assert.equal(resA.out.statusCode, 200);
     assert.deepEqual(calledModelsA, ['gemini-3.8-flash', 'gemini-4-argon']);
     assert.deepEqual(seenTempsA, [0.15, 0.15]);
+    assert.equal(resA.out.body.modelUsed, 'gemini-4-argon');
     assert.equal(resA.out.body.usedModel, 'gemini-4-argon');
     assert.equal(resA.out.body.escalated, true);
+    assert.equal(resA.out.body.confidence, 'high');
+    assert.match(resA.out.body.visualClues, /Nápisy a logá: Loxam logo na červenom stroji/);
     assert.equal(resA.out.body.result.exactName, 'Takeuchi TB216');
     assert.equal(resA.out.body.result.confidence, 'high');
 
@@ -860,8 +865,11 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     await identifyHandler(makeReq(), resB);
     assert.equal(resB.out.statusCode, 200);
     assert.deepEqual(calledModelsB, ['gemini-3.8-flash', 'gemini-4-argon']);
+    assert.equal(resB.out.body.modelUsed, 'gemini-3.8-flash');
     assert.equal(resB.out.body.usedModel, 'gemini-3.8-flash');
     assert.equal(resB.out.body.escalated, false);
+    assert.equal(resB.out.body.confidence, 'low');
+    assert.match(resB.out.body.visualClues, /Podvozok a pracovná časť:/);
     assert.equal(resB.out.body.result.exactName, 'Pásový minibager');
     assert.equal(resB.out.body.result.confidence, 'low');
 
@@ -893,8 +901,10 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     await identifyHandler(makeReq(), resC);
     assert.equal(resC.out.statusCode, 200);
     assert.deepEqual(calledModelsC, ['gemini-3.8-flash']);
+    assert.equal(resC.out.body.modelUsed, 'gemini-3.8-flash');
     assert.equal(resC.out.body.usedModel, 'gemini-3.8-flash');
     assert.equal(resC.out.body.escalated, false);
+    assert.equal(resC.out.body.confidence, 'high');
 
     // Case D: gemini-3.8-flash fails with network outage -> falls back to gemini-3.5-flash-lite
     const calledModelsD = [];
@@ -929,6 +939,7 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     assert.equal(resD.out.statusCode, 200);
     assert.equal(calledModelsD.includes('gemini-3.8-flash'), true);
     assert.equal(calledModelsD.at(-1), 'gemini-3.5-flash-lite');
+    assert.equal(resD.out.body.modelUsed, 'gemini-3.5-flash-lite');
     assert.equal(resD.out.body.usedModel, 'gemini-3.5-flash-lite');
     assert.equal(resD.out.body.escalated, false);
   } finally {
@@ -940,6 +951,59 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
   }
+});
+
+test('formatVisualCluesText and normalizeAiDiagnostics format clues cleanly and preserve per-entry diagnostics on merge', () => {
+  const formatted = formatVisualCluesText({
+    markingsAndLogos: 'JCB 4CX na ramene',
+    colorSchemeAndDesign: 'Žltá kabína s čiernou kapotou',
+    chassisAndWorkPart: 'Predná lopata a zadné podkopové rameno',
+    environmentAndScale: 'Vonku na stavbe',
+  });
+  assert.match(formatted, /Nápisy a logá: JCB 4CX na ramene/);
+  assert.match(formatted, /Farba a dizajn: Žltá kabína s čiernou kapotou/);
+
+  // Legacy machine without diagnostics returns null cleanly
+  assert.equal(normalizeAiDiagnostics({ id: 'm1', exactName: 'JCB 3CX' }), null);
+
+  const first = normalizeMachineRecord({
+    id: 'm-diag-1',
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'data:image/jpeg;base64,AAA',
+    createdAt: 1000,
+    aiDiagnostics: {
+      modelUsed: 'gemini-3.8-flash',
+      escalated: false,
+      confidence: 'high',
+      visualClues: formatted,
+    },
+  });
+  assert.equal(first.aiDiagnostics.modelUsed, 'gemini-3.8-flash');
+  assert.equal(first.aiDiagnostics.escalated, false);
+  assert.equal(first.aiDiagnostics.confidence, 'high');
+
+  const merged = buildMergedMachineRecord(first, {
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'data:image/jpeg;base64,BBB',
+    createdAt: 2000,
+    aiDiagnostics: {
+      modelUsed: 'gemini-4-argon',
+      escalated: true,
+      confidence: 'medium',
+      visualClues: 'Nápisy a logá: Boels prelakovaný stroj',
+    },
+  });
+  const entries = getMachineEntries(merged);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].aiDiagnostics.modelUsed, 'gemini-4-argon');
+  assert.equal(entries[0].aiDiagnostics.escalated, true);
+  assert.equal(entries[0].aiDiagnostics.confidence, 'medium');
+  assert.equal(entries[1].aiDiagnostics.modelUsed, 'gemini-3.8-flash');
+  assert.equal(entries[1].aiDiagnostics.escalated, false);
 });
 
 

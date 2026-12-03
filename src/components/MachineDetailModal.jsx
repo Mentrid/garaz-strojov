@@ -11,6 +11,7 @@ import {
   formatShortTimestamp,
 } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
+import AiDiagnosticsPanel from './AiDiagnosticsPanel.jsx';
 
 export function PhotoLightboxModal({ machine, initialIndex = 0, onClose }) {
   const entries = getMachineEntries(machine);
@@ -611,6 +612,11 @@ export default function MachineDetailModal({
               </span>
             </button>
           )}
+
+          <AiDiagnosticsPanel
+            source={activeEntry?.aiDiagnostics || machine?.aiDiagnostics}
+            resetKey={`${machine.id}-${activeEntry?.id || safeIndex}`}
+          />
 
           <div className="flex items-center justify-between flex-wrap gap-2 pt-0.5">
             <button

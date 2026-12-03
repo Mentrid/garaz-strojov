@@ -9,6 +9,8 @@ import {
   stripMachineTypePrefixFromName,
   normalizeMachineStats,
   applyEdgeCaseMachineGuards,
+  formatVisualCluesText,
+  normalizeAiDiagnostics,
 } from './categories.js';
 
 const API_KEY_STORAGE = 'garaz_gemini_api_key';
@@ -737,12 +739,37 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
   const cleanedBrandModelName = stripMachineTypePrefixFromName(rawName);
   const cleanedOriginalBrandModel = stripMachineTypePrefixFromName(originalMachineName);
 
+  const resolvedModelUsed = extra?.modelUsed || modelId;
+  const resolvedEscalated = Boolean(extra?.escalated);
+  const resolvedConfidenceLevel =
+    typeof extra?.confidenceLevel === 'string' &&
+    ['high', 'medium', 'low'].includes(extra.confidenceLevel.trim().toLowerCase())
+      ? extra.confidenceLevel.trim().toLowerCase()
+      : confidenceLevel;
+  const resolvedVisualClues =
+    (typeof extra?.visualClues === 'string' && extra.visualClues.trim()) ||
+    formatVisualCluesText(parsed?.visualClues);
+  const aiDiagnostics = normalizeAiDiagnostics({
+    modelUsed: resolvedModelUsed,
+    escalated: resolvedEscalated,
+    confidence: resolvedConfidenceLevel,
+    visualClues: resolvedVisualClues,
+    visualCluesDetails:
+      parsed?.visualClues && typeof parsed.visualClues === 'object'
+        ? parsed.visualClues
+        : undefined,
+  });
+
   return {
     mode: 'gemini',
-    usedModel: modelId,
+    modelUsed: resolvedModelUsed,
+    usedModel: resolvedModelUsed,
+    escalated: resolvedEscalated,
     status,
     confidence,
-    confidenceLevel,
+    confidenceLevel: resolvedConfidenceLevel,
+    visualClues: resolvedVisualClues,
+    ...(aiDiagnostics ? { aiDiagnostics } : {}),
     retryHint,
     isMachine,
     group: isMachine ? resolvedTaxonomy.group : '',
@@ -873,11 +900,18 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
     };
     setDailyQuotaSnapshot(user, quotaInfo);
 
+    const resolvedModelUsed =
+      payload?.modelUsed || payload?.usedModel || 'gemini-3.8-flash';
+
     return normalizeParsedMachine(
       payload?.result || {},
-      payload?.usedModel || 'gemini-3.8-flash',
+      resolvedModelUsed,
       {
         viaServer: true,
+        modelUsed: resolvedModelUsed,
+        escalated: Boolean(payload?.escalated),
+        confidenceLevel: payload?.confidence,
+        visualClues: payload?.visualClues,
         ...quotaInfo,
       }
     );

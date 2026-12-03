@@ -776,6 +776,109 @@ export function normalizeMachineNameKey(value) {
     .toLowerCase();
 }
 
+export const VISUAL_CLUE_LABELS = {
+  markingsAndLogos: 'Nápisy a logá',
+  colorSchemeAndDesign: 'Farba a dizajn',
+  chassisAndWorkPart: 'Podvozok a pracovná časť',
+  environmentAndScale: 'Prostredie a mierka',
+};
+
+/**
+ * Skonvertuje `visualClues` (4-položkový objekt z Gemini alebo hotový text)
+ * na čistý čitateľný textový popis po riadkoch.
+ */
+export function formatVisualCluesText(rawVisualClues) {
+  if (!rawVisualClues) return '';
+  if (typeof rawVisualClues === 'string') {
+    return fixTraktorBagerSpelling(rawVisualClues.trim());
+  }
+  if (typeof rawVisualClues === 'object' && !Array.isArray(rawVisualClues)) {
+    const lines = [];
+    for (const [key, label] of Object.entries(VISUAL_CLUE_LABELS)) {
+      const val = String(rawVisualClues[key] || '').trim();
+      if (val) {
+        lines.push(`${label}: ${fixTraktorBagerSpelling(val)}`);
+      }
+    }
+    return lines.join('\n');
+  }
+  return '';
+}
+
+function extractVisualCluesDetails(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const details = {};
+  let hasAny = false;
+  for (const key of Object.keys(VISUAL_CLUE_LABELS)) {
+    const val = String(raw[key] || '').trim();
+    if (val) {
+      details[key] = fixTraktorBagerSpelling(val);
+      hasAny = true;
+    }
+  }
+  return hasAny ? details : null;
+}
+
+function normalizeDiagnosticConfidence(rawConfidence, rawLevel, status = 'ok') {
+  for (const candidate of [rawLevel, rawConfidence]) {
+    if (typeof candidate === 'string') {
+      const clean = candidate.trim().toLowerCase();
+      if (clean === 'high' || clean === 'medium' || clean === 'low') {
+        return clean;
+      }
+    }
+  }
+  const num = Number(rawConfidence);
+  if (Number.isFinite(num) && rawConfidence !== null && rawConfidence !== '') {
+    if (num >= 0.75) return 'high';
+    if (num >= 0.6) return 'medium';
+    return 'low';
+  }
+  return status === 'ok' ? 'medium' : 'low';
+}
+
+/**
+ * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `visualClues`)
+ * z objektu odpovede API, draftu alebo uloženého stroja/fotografie.
+ * Ak záznam nemá diagnostické údaje (napr. staršie stroje pred pridaním funkcie), vráti `null`.
+ */
+export function normalizeAiDiagnostics(source) {
+  if (!source || typeof source !== 'object') return null;
+  const base =
+    source.aiDiagnostics && typeof source.aiDiagnostics === 'object'
+      ? source.aiDiagnostics
+      : source;
+
+  const modelUsed = String(base.modelUsed || base.usedModel || '').trim();
+  const visualCluesDetails =
+    extractVisualCluesDetails(base.visualCluesDetails) ||
+    extractVisualCluesDetails(base.visualClues) ||
+    extractVisualCluesDetails(source.visualCluesDetails) ||
+    extractVisualCluesDetails(source.visualClues);
+  const visualCluesText =
+    formatVisualCluesText(base.visualClues) ||
+    formatVisualCluesText(visualCluesDetails) ||
+    formatVisualCluesText(source.visualClues);
+
+  if (!modelUsed && !visualCluesText) {
+    return null;
+  }
+
+  const confidence = normalizeDiagnosticConfidence(
+    base.confidence ?? source.confidence,
+    base.confidenceLevel ?? source.confidenceLevel,
+    base.status ?? source.status ?? 'ok'
+  );
+
+  return {
+    modelUsed: modelUsed || 'neznámy model',
+    escalated: Boolean(base.escalated ?? source.escalated),
+    confidence,
+    visualClues: visualCluesText,
+    ...(visualCluesDetails ? { visualCluesDetails } : {}),
+  };
+}
+
 /**
  * Vráti zoznam všetkých nálezov/fotiek stroja (`entries`) so spätnou kompatibilitou
  * pre staršie jedno-fotkové záznamy aj deduplikované Firestore dokumenty.
@@ -783,6 +886,7 @@ export function normalizeMachineNameKey(value) {
 export function getMachineEntries(record) {
   if (!record || typeof record !== 'object') return [];
   const topPhoto = record.photo || record.image || record.imageUrl || '';
+  const topDiag = normalizeAiDiagnostics(record.aiDiagnostics);
   const isToy =
     Boolean(record.isToyOrModel) ||
     normalizeSlovakKey(record.category) === 'moje hracky' ||
@@ -798,6 +902,8 @@ export function getMachineEntries(record) {
           entry.imageUrl ||
           (idx === 0 ? topPhoto : '');
         if (!entryPhoto) return null;
+        const entryDiag =
+          normalizeAiDiagnostics(entry.aiDiagnostics) || (idx === 0 ? topDiag : null);
         return {
           id: entry.id || `entry-${record.id || 'm'}-${idx}`,
           photo: entryPhoto,
@@ -822,6 +928,7 @@ export function getMachineEntries(record) {
             ? ''
             : String(entry.gpsSource ?? (idx === 0 ? record.gpsSource : '') ?? '').trim(),
           createdAt: Number(entry.createdAt) || (idx === 0 ? Number(record.createdAt) || 0 : 0),
+          ...(entryDiag ? { aiDiagnostics: entryDiag } : {}),
         };
       })
       .filter(Boolean);
@@ -840,6 +947,7 @@ export function getMachineEntries(record) {
       lng: isToy ? null : typeof record.lng === 'number' ? record.lng : null,
       gpsSource: isToy ? '' : String(record.gpsSource || '').trim(),
       createdAt: Number(record.createdAt) || 0,
+      ...(topDiag ? { aiDiagnostics: topDiag } : {}),
     },
   ];
 }
@@ -998,6 +1106,7 @@ export function buildMergedMachineRecord(existing, incoming) {
   const existingEntries = getMachineEntries(existing);
   const isToy = Boolean(existing.isToyOrModel);
   const newCreatedAt = Number(incoming.createdAt) || Date.now();
+  const incomingDiag = normalizeAiDiagnostics(incoming);
   const newEntry = {
     id: `entry-${newCreatedAt}-${Math.random().toString(36).slice(2, 7)}`,
     photo: incoming.photo || incoming.photoDataUrl || '',
@@ -1006,6 +1115,7 @@ export function buildMergedMachineRecord(existing, incoming) {
     lng: isToy ? null : typeof incoming.lng === 'number' ? incoming.lng : null,
     gpsSource: isToy ? '' : String(incoming.gpsSource || 'GPS').trim(),
     createdAt: newCreatedAt,
+    ...(incomingDiag ? { aiDiagnostics: incomingDiag } : {}),
   };
 
   const mergedEntries = newEntry.photo
@@ -1027,6 +1137,11 @@ export function buildMergedMachineRecord(existing, incoming) {
     ? existingStats
     : incomingStats;
 
+  const coverDiag =
+    normalizeAiDiagnostics(cover.aiDiagnostics) ||
+    incomingDiag ||
+    normalizeAiDiagnostics(existing.aiDiagnostics);
+
   return normalizeMachineRecord({
     ...existing,
     photo: cover.photo || existing.photo,
@@ -1046,6 +1161,7 @@ export function buildMergedMachineRecord(existing, incoming) {
       ? ''
       : existing.capacityOrReach || incoming.capacityOrReach || '',
     ...(mergedStats.length > 0 ? { stats: mergedStats } : {}),
+    ...(coverDiag ? { aiDiagnostics: coverDiag } : {}),
     entries: mergedEntries,
   });
 }
@@ -1063,6 +1179,7 @@ export function removeEntryFromMachine(machine, entryIndex) {
 
   const isToy = Boolean(machine.isToyOrModel);
   const cover = remaining[0];
+  const coverDiag = normalizeAiDiagnostics(cover.aiDiagnostics);
 
   return normalizeMachineRecord({
     ...machine,
@@ -1072,6 +1189,7 @@ export function removeEntryFromMachine(machine, entryIndex) {
     lng: isToy ? null : cover.lng ?? null,
     gpsSource: isToy ? '' : cover.gpsSource || '',
     createdAt: cover.createdAt || machine.createdAt || Date.now(),
+    aiDiagnostics: coverDiag || undefined,
     entries: remaining,
   });
 }
@@ -1136,6 +1254,9 @@ export function normalizeMachineRecord(record) {
     isToy: inferredToy,
     category: resolved.category,
   });
+  const normalizedDiag =
+    normalizeAiDiagnostics(record.aiDiagnostics) ||
+    normalizeAiDiagnostics(cover?.aiDiagnostics);
 
   const normalizedRecord = {
     ...record,
@@ -1163,6 +1284,12 @@ export function normalizeMachineRecord(record) {
     normalizedRecord.stats = normalizedStats;
   } else {
     delete normalizedRecord.stats;
+  }
+
+  if (normalizedDiag) {
+    normalizedRecord.aiDiagnostics = normalizedDiag;
+  } else {
+    delete normalizedRecord.aiDiagnostics;
   }
 
   return normalizedRecord;

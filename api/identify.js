@@ -9,6 +9,7 @@ import {
   stripMachineTypePrefixFromName,
   normalizeMachineStats,
   applyEdgeCaseMachineGuards,
+  formatVisualCluesText,
 } from '../src/categories.js';
 
 const DAILY_LIMIT = 10;
@@ -1107,10 +1108,19 @@ export default async function handler(req, res) {
     parsedResult.stats = [];
   }
 
+  const finalConfidence = normalizeConfidenceLevel(
+    parsedResult?.confidence,
+    parsedResult?.status
+  );
+  const visualCluesText = formatVisualCluesText(parsedResult?.visualClues);
+
   return res.status(200).json({
     result: parsedResult,
+    modelUsed: usedModel,
     usedModel,
     escalated,
+    confidence: finalConfidence,
+    visualClues: visualCluesText,
     unlimited: isUnlimited,
     remaining,
     limit: DAILY_LIMIT,

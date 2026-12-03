@@ -1,0 +1,171 @@
+import React, { useEffect, useState } from 'react';
+import {
+  VISUAL_CLUE_LABELS,
+  normalizeAiDiagnostics,
+} from '../categories.js';
+
+const CONFIDENCE_STYLES = {
+  high: {
+    label: 'high',
+    badgeClass:
+      'bg-emerald-500/15 text-emerald-500 border-emerald-500/40',
+    dotClass: 'bg-emerald-500',
+  },
+  medium: {
+    label: 'medium',
+    badgeClass:
+      'bg-amber-500/15 text-amber-500 border-amber-500/40',
+    dotClass: 'bg-amber-500',
+  },
+  low: {
+    label: 'low',
+    badgeClass:
+      'bg-red-500/15 text-red-500 border-red-500/40',
+    dotClass: 'bg-red-500',
+  },
+};
+
+export default function AiDiagnosticsPanel({
+  source,
+  resetKey = '',
+  className = '',
+}) {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [resetKey]);
+
+  const diag = normalizeAiDiagnostics(source);
+  if (!diag) return null;
+
+  const confMeta = CONFIDENCE_STYLES[diag.confidence] || CONFIDENCE_STYLES.medium;
+  const clueEntries = diag.visualCluesDetails
+    ? Object.entries(VISUAL_CLUE_LABELS)
+        .map(([key, label]) => ({
+          key,
+          label,
+          value: diag.visualCluesDetails[key],
+        }))
+        .filter((item) => Boolean(item.value))
+    : [];
+
+  return (
+    <div
+      data-ai-diagnostics="true"
+      className={`w-full text-left ${className}`.trim()}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className="w-full rounded-[14px] bg-elevated/80 border border-highest/80 px-3 py-2 flex items-center justify-between gap-2 text-[0.76rem] font-extrabold text-muted hover:text-ink cursor-pointer transition-colors"
+      >
+        <span className="inline-flex items-center gap-1.5 min-w-0">
+          <svg
+            viewBox="0 0 20 20"
+            fill="none"
+            className="w-3.5 h-3.5 shrink-0 opacity-85"
+            aria-hidden="true"
+          >
+            <circle
+              cx="8.8"
+              cy="8.8"
+              r="5.6"
+              stroke="currentColor"
+              strokeWidth="2"
+            />
+            <path
+              d="M13 13l4 4"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+          <span>AI Diagnostika</span>
+          {diag.escalated && (
+            <span className="px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-400/35 text-[0.64rem] font-black leading-none">
+              Eskalované
+            </span>
+          )}
+        </span>
+        <span
+          aria-hidden="true"
+          className={`text-[0.72rem] leading-none transition-transform duration-150 ${
+            open ? 'rotate-180' : ''
+          }`}
+        >
+          ▾
+        </span>
+      </button>
+
+      {open && (
+        <div
+          data-ai-diagnostics-body="true"
+          className="mt-1.5 rounded-[16px] bg-app border border-elevated px-3 py-2.5 flex flex-col gap-2 text-[0.76rem] select-text"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+              Model
+            </span>
+            <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+              <code className="px-2 py-0.5 rounded-[8px] bg-elevated text-ink text-[0.74rem] font-extrabold">
+                {diag.modelUsed}
+              </code>
+              {diag.escalated && (
+                <span className="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-400/40 text-[0.68rem] font-black">
+                  (Eskalované)
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+              Istota
+            </span>
+            <span
+              data-ai-confidence={diag.confidence}
+              className={`px-2 py-0.5 rounded-full border text-[0.72rem] font-black inline-flex items-center gap-1.5 ${confMeta.badgeClass}`}
+            >
+              <span
+                aria-hidden="true"
+                className={`w-1.5 h-1.5 rounded-full ${confMeta.dotClass}`}
+              />
+              <span>{confMeta.label}</span>
+            </span>
+          </div>
+
+          {(clueEntries.length > 0 || diag.visualClues) && (
+            <div className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1.5">
+              <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                Čo AI videla (visualClues)
+              </span>
+              {clueEntries.length > 0 ? (
+                <dl className="m-0 flex flex-col gap-1">
+                  {clueEntries.map((item) => (
+                    <div
+                      key={item.key}
+                      className="text-[0.75rem] leading-[1.38] text-ink/90 break-words"
+                    >
+                      <dt className="inline font-extrabold text-muted">
+                        {item.label}:{' '}
+                      </dt>
+                      <dd className="inline m-0 font-semibold text-ink/90">
+                        {item.value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <p className="m-0 text-[0.75rem] font-semibold leading-[1.38] text-ink/90 whitespace-pre-line break-words">
+                  {diag.visualClues}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

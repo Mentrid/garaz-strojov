@@ -20,6 +20,7 @@ import {
   buildMergedMachineRecord,
   removeEntryFromMachine,
   normalizeMachineStats,
+  normalizeAiDiagnostics,
 } from './categories.js';
 import { getCategoryVisual } from './icons.js';
 import {
@@ -413,6 +414,7 @@ export default function App() {
             isToy: false,
             category: resolvedTaxonomy.category,
           });
+      const cleanAiDiagnostics = normalizeAiDiagnostics(targetDraft);
 
       let finalRecord = normalizeMachineRecord({
         id: recordId,
@@ -444,6 +446,7 @@ export default function App() {
           ? ''
           : (targetDraft.capacityOrReach || 'Štandardný výkon').trim(),
         ...(cleanStats.length > 0 ? { stats: cleanStats } : {}),
+        ...(cleanAiDiagnostics ? { aiDiagnostics: cleanAiDiagnostics } : {}),
         location: isToy ? '' : (targetDraft.location || 'Poprad').trim(),
         lat: isToy ? null : targetDraft.lat ?? 49.0558,
         lng: isToy ? null : targetDraft.lng ?? 20.2986,
@@ -1827,6 +1830,10 @@ export default function App() {
             isToy: false,
             category: resolved.category,
           }),
+      aiDiagnostics:
+        normalizeAiDiagnostics(activeEntry.aiDiagnostics) ||
+        normalizeAiDiagnostics(m.aiDiagnostics) ||
+        null,
       location: activeEntry.location || m.location || 'Poprad',
       lat: activeEntry.lat ?? m.lat ?? 49.0558,
       lng: activeEntry.lng ?? m.lng ?? 20.2986,
