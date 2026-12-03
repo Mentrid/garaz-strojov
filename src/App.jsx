@@ -270,7 +270,7 @@ export default function App() {
       setDailyQuota({
         uid: activeUser?.uid || null,
         remaining: aiResult.remaining,
-        limit: aiResult.limit || 10,
+        limit: aiResult.limit || 100,
         unlimited: Boolean(aiResult.unlimited),
       });
     }

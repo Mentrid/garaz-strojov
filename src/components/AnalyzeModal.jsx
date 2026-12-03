@@ -354,7 +354,7 @@ export default function AnalyzeModal({
     typeof draft.remaining === 'number' || draft.unlimited
       ? {
           remaining: draft.remaining,
-          limit: draft.limit || 10,
+          limit: draft.limit || 100,
           unlimited: Boolean(draft.unlimited),
         }
       : cachedUserQuota;
@@ -378,7 +378,7 @@ export default function AnalyzeModal({
     statusLabel = 'Nerozpoznaný stroj';
     statusBadgeClass = 'bg-amber-500/95 text-[#1f1600]';
   } else if (draft.mode === 'rate-limit') {
-    statusLabel = `Denný limit vyčerpaný (0 / ${draft.limit || 10})`;
+    statusLabel = `Denný limit vyčerpaný (0 / ${draft.limit || 100})`;
     statusBadgeClass = 'bg-red-600/95 text-white';
   } else if (draft.mode === 'missing-key' && !canAutoIdentify) {
     statusLabel = 'Prihlás sa cez Google';
@@ -454,8 +454,8 @@ export default function AnalyzeModal({
               ? 'AI limit: Vlastný API kľúč (∞)'
               : activeQuota?.unlimited
               ? 'AI limit: Neobmedzene (∞)'
-              : `AI limit: ${activeQuota?.remaining ?? 10} / ${
-                  activeQuota?.limit ?? 10
+              : `AI limit: ${activeQuota?.remaining ?? 100} / ${
+                  activeQuota?.limit ?? 100
                 } dnes`}
           </span>
           <span
@@ -471,7 +471,7 @@ export default function AnalyzeModal({
               ? 'Neobmedzene'
               : activeQuota?.unlimited
               ? 'Neobmedzene (∞)'
-              : `${activeQuota?.remaining ?? 10} / ${activeQuota?.limit ?? 10}`}
+              : `${activeQuota?.remaining ?? 100} / ${activeQuota?.limit ?? 100}`}
           </span>
         </div>
       )}
@@ -493,7 +493,7 @@ export default function AnalyzeModal({
                 </div>
                 <p className="m-0 text-[0.8rem] font-bold leading-[1.38] text-ink select-text break-words [overflow-wrap:anywhere]">
                   {draft.errorMessage ||
-                    'Prihlás sa cez Google účet (10 AI rozpoznaní denne zdarma) alebo zadaj vlastný Gemini API kľúč.'}
+                    'Prihlás sa cez Google účet (100 AI rozpoznaní denne zdarma) alebo zadaj vlastný Gemini API kľúč.'}
                 </p>
                 <button
                   type="button"
@@ -505,7 +505,7 @@ export default function AnalyzeModal({
                   <span>
                     {authBusy
                       ? 'Prihlasujem...'
-                      : 'Prihlásiť sa cez Google (10 rozpoznaní / deň)'}
+                      : 'Prihlásiť sa cez Google (100 rozpoznaní / deň)'}
                   </span>
                 </button>
                 <div className="flex gap-2 items-center">
@@ -551,11 +551,11 @@ export default function AnalyzeModal({
                 className="rounded-[18px] p-3.5 flex flex-col gap-2.5 bg-red-500/10 border-2 border-red-400/75 min-w-0 max-w-full break-words"
               >
                 <div className="text-[0.9rem] font-black text-heading">
-                  Denný limit AI rozpoznaní vyčerpaný (0 / {draft.limit || 10})
+                  Denný limit AI rozpoznaní vyčerpaný (0 / {draft.limit || 100})
                 </div>
                 <p className="m-0 text-[0.8rem] font-bold leading-[1.38] text-ink select-text break-words [overflow-wrap:anywhere]">
                   {draft.errorMessage ||
-                    'Vyčerpal si denný limit 10 AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.'}
+                    'Vyčerpal si denný limit 100 AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.'}
                 </p>
                 <div className="flex gap-2 items-center">
                   <div className="relative flex items-center flex-1 min-w-0">

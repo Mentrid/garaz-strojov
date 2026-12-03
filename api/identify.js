@@ -12,7 +12,7 @@ import {
   formatVisualCluesText,
 } from '../src/categories.js';
 
-const DAILY_LIMIT = 10;
+export const DAILY_LIMIT = 100;
 const UNLIMITED_EMAIL = 'ipistej@gmail.com';
 const DEFAULT_PROJECT_ID = firebaseConfig.projectId || 'garaz-strojov';
 const IDENTITY_TOOLKIT_LOOKUP_URL =
@@ -23,13 +23,18 @@ const FIRESTORE_OAUTH_SCOPE = 'https://www.googleapis.com/auth/datastore';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
 // 1. Primary model: gemini-3.8-flash
-// 2. Fallback model on network error / 503 / 429 / 404: gemini-3.5-flash-lite
-// 3. Escalation model on low confidence / missing brand+model: gemini-4-hydrogen
+// 2. Fallback model on outage / network error / 503 / 429 / 404: gemini-3.5-flash-lite
+// 3. Escalation cascade on confidence < 0.85 or ambiguity clues:
+//    gemini-4-hydrogen -> fallback gemini-4-argon (Tier 1 unlimited daily quota)
 const SERVER_MODEL_CHAIN = [
   'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
 ];
-const PRO_ESCALATION_MODEL = 'gemini-4-hydrogen';
+const ESCALATION_MODEL_CHAIN = [
+  'gemini-4-hydrogen',
+  'gemini-4-argon',
+];
+export const ESCALATION_CONFIDENCE_THRESHOLD = 0.85;
 const PRIMARY_RETRY_DELAY_MS = 600;
 const GEMINI_REQUEST_TIMEOUT_MS = 35000;
 const PRO_ESCALATION_TIMEOUT_MS = 40000;
@@ -585,6 +590,9 @@ const RENTAL_COMPANY_BRAND_REGEX =
 const GENERIC_ONLY_NAME_REGEX =
   /^(?:(?:zlty|zlta|zlte|oranzovy|oranzova|oranzove|cerveny|cervena|cervene|zeleny|zelena|zelene|modry|modra|modre|biely|biela|biele|cierny|cierna|cierne|sivy|siva|sive|stavebny|stavebna|stavebne|pasovy|pasova|pasove|kolesovy|kolesova|kolesove|velky|velka|maly|mala|mini|kompaktny|kompaktna|celny|celna|celne|teleskopicky|teleskopicka|klbovy|klbova|smykom|riadeny|riadena|terenny|terenna|skladovy|skladova|lesny|lesna|zahradny|zahradna|komunalny|komunalna|mestsky|mestska|zimny|zimna|horsky|horska|polnohospodarsky|polnohospodarska|smetiarsky|smetiarska|zametaci|zametacia|nakladny|nakladna|nakladne|pracovny|pracovna|hrackarsky|hrackarska|neznamy|neznama|nezname)\s+)*(?:traktor\s*bager|traktorbager|rypadlo[\s-]*nakladac|bager\s+na\s+pasoch|bager|minibager|rypadlo|nakladac|manipulator|buldozer|zeriav|autozeriav|plosina|miesacka|domiesavac|autodomiesavac|betonpumpa|valec|finiser|grejder|sklapac|vyklapac|damper|kamion|valnik|tahac|cisterna|odtahovka|prepravnik|vozik|vysokozdvizny\s*vozik|traktor|kombajn|rezacka|harvester|vyvazacka|kosacka|malotraktor|smetiar|smetiarske\s*auto|zametacie\s*auto|snezny\s*pluh|sypac|ratrak|pracovny\s*stroj|hrackarsky\s*stroj|nakladne\s*auto|nakladiak|stroj|vozidlo|auto)$/i;
 
+const AMBIGUITY_CLUE_REGEX =
+  /\b(rental|pozicovn\w*|prenaj\w*|repainted|prelakovan\w*|prefarben\w*|prestriekan\w*|weathered|vyblednut\w*|opotreben\w*|osuchan\w*|zhrdzaven\w*|hrdzav\w*|znecisten\w*|zablaten\w*|toy|hrack\w*|maket\w*|replik\w*|miniat\w*|plastov\w*|bruder|siku|lego|dickie|wader|majorette|uncertain|unsure|ambiguous|unclear|unreadable|illegible|obscured|blurred|blurry|generic|unknown|neist\w*|nejasn\w*|necitateln\w*|bez\s+citatelneho\s+napisu|bez\s+napisu|bez\s+loga|neznamy|nezname|vseobecn\w*|pravdepodobne|tazko\s+rozoznat|zakryt\w*|loxam|boels|ramirent|kiloutou|zeppelin\s*rental|sunbelt|hss\s*hire|cramo)\b/i;
+
 export function normalizeConfidenceLevel(rawConfidence, status = 'ok') {
   if (typeof rawConfidence === 'string') {
     const clean = rawConfidence.trim().toLowerCase();
@@ -594,11 +602,28 @@ export function normalizeConfidenceLevel(rawConfidence, status = 'ok') {
   }
   const num = Number(rawConfidence);
   if (Number.isFinite(num) && rawConfidence !== null && rawConfidence !== '') {
-    if (num >= 0.75) return 'high';
+    if (num >= ESCALATION_CONFIDENCE_THRESHOLD) return 'high';
     if (num >= 0.45) return 'medium';
     return 'low';
   }
   return status === 'ok' ? 'medium' : 'low';
+}
+
+export function resolveNumericConfidence(rawConfidence, status = 'ok') {
+  if (typeof rawConfidence === 'number' && Number.isFinite(rawConfidence)) {
+    return Math.max(0, Math.min(1, rawConfidence));
+  }
+  if (typeof rawConfidence === 'string') {
+    const clean = rawConfidence.trim().toLowerCase();
+    if (clean === 'high') return 0.92;
+    if (clean === 'medium') return 0.72;
+    if (clean === 'low') return 0.35;
+    const parsed = Number(clean);
+    if (Number.isFinite(parsed) && clean !== '') {
+      return Math.max(0, Math.min(1, parsed));
+    }
+  }
+  return status === 'ok' ? 0.72 : 0.2;
 }
 
 function isGenericOrMissingBrandModelName(name) {
@@ -610,9 +635,36 @@ function isGenericOrMissingBrandModelName(name) {
   return GENERIC_ONLY_NAME_REGEX.test(ascii);
 }
 
+function findAmbiguityClueMatch(parsed) {
+  const cluesText = formatVisualCluesText(parsed?.visualClues);
+  const combined = [
+    cluesText,
+    parsed?.shortDescription,
+    parsed?.detailedDescription,
+    parsed?.detectedObjectLabel,
+    parsed?.brand,
+    parsed?.model,
+    parsed?.name,
+    parsed?.exactName,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (!combined) return '';
+  const ascii = combined
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const match = ascii.match(AMBIGUITY_CLUE_REGEX);
+  return match ? match[1].toLowerCase() : '';
+}
+
 /**
- * Vráti dôvod eskalácie na výkonnejší model `gemini-4-hydrogen`, alebo prázdny reťazec ak eskalácia nie je potrebná.
- * Spúšťa sa po primárnom modeli (`gemini-3.8-flash`) aj po fallback modeli (`gemini-3.5-flash-lite`).
+ * Vráti dôvod eskalácie na výkonnejšiu kaskádu (`gemini-4-hydrogen` -> `gemini-4-argon`),
+ * alebo prázdny reťazec ak eskalácia nie je potrebná.
+ * Eskaluje sa agresívne pri:
+ *  - `confidence < 0.85` (vrátane textových úrovní `"medium"` a `"low"`),
+ *  - hračkách/maketách (`isToyOrModel === true`),
+ *  - indíciách nejednoznačnosti vo `visualClues` alebo popise (`rental`, `repainted`, `weathered`, `toy`, `uncertain`, `generic`, ...),
+ *  - chýbajúcej alebo generickej značke / modeli.
  */
 export function getEscalationReason(parsed) {
   if (!parsed || typeof parsed !== 'object') return '';
@@ -620,11 +672,24 @@ export function getEscalationReason(parsed) {
   const isMachine = parsed.isMachine === true || status === 'ok';
   if (!isMachine || (status && status !== 'ok')) return '';
 
-  const confLevel = normalizeConfidenceLevel(parsed.confidence, status || 'ok');
-  if (confLevel === 'low') return 'confidence=low';
+  const numericConfidence = resolveNumericConfidence(
+    parsed.confidenceScore ?? parsed.confidence,
+    status || 'ok'
+  );
+  if (numericConfidence < ESCALATION_CONFIDENCE_THRESHOLD) {
+    return `confidence<${ESCALATION_CONFIDENCE_THRESHOLD} (${
+      parsed.confidence ?? numericConfidence
+    })`;
+  }
 
-  // Pri bežnej hračke neeskaluj len kvôli chýbajúcemu OEM kódu modelu (eskaluj iba pri confidence === "low")
-  if (parsed.isToyOrModel === true) return '';
+  if (parsed.isToyOrModel === true) {
+    return 'ambiguity:toy';
+  }
+
+  const ambiguityMatch = findAmbiguityClueMatch(parsed);
+  if (ambiguityMatch) {
+    return `ambiguity:${ambiguityMatch}`;
+  }
 
   const brand = String(parsed.brand || '').trim();
   const model = String(parsed.model || '').trim();
@@ -641,7 +706,7 @@ export function getEscalationReason(parsed) {
 
 /**
  * Rozhodne, či sa má výsledok zo základného modelu (`gemini-3.8-flash` alebo fallback `gemini-3.5-flash-lite`)
- * automaticky eskalovať na výkonnejší model `gemini-4-hydrogen`.
+ * automaticky eskalovať na eskalačnú kaskádu (`gemini-4-hydrogen` -> `gemini-4-argon`).
  */
 export function shouldEscalateToProModel(parsed) {
   return Boolean(getEscalationReason(parsed));
@@ -737,11 +802,10 @@ export default async function handler(req, res) {
     });
   }
 
-  // Enforce daily limit (10 requests/day unless ipistej@gmail.com)
+  // Enforce daily limit (100 requests/day on Tier 1 unless ipistej@gmail.com)
   if (!isUnlimited && currentCount >= DAILY_LIMIT) {
     return res.status(429).json({
-      error:
-        'Vyčerpal si denný limit 10 AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.',
+      error: `Vyčerpal si denný limit ${DAILY_LIMIT} AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.`,
       remaining: 0,
       limit: DAILY_LIMIT,
       unlimited: false,
@@ -1008,59 +1072,63 @@ export default async function handler(req, res) {
     });
   }
 
-  // 5b. Automatic escalation to `gemini-4-hydrogen` ALWAYS when either primary (`gemini-3.8-flash`)
-  // or fallback (`gemini-3.5-flash-lite`) returns `isMachine: true` with `confidence === "low"`
-  // or without a concrete brand/model (e.g. generic "Pásové rýpadlo").
-  // Falls back safely to the original result if `gemini-4-hydrogen` fails, logging the exact error.
+  // 5b. Automatic escalation cascade (`gemini-4-hydrogen` -> fallback `gemini-4-argon`)
+  // triggered aggressively when `confidence < 0.85`, when `visualClues`/descriptions indicate
+  // ambiguity (`rental`, `repainted`, `weathered`, `toy`, `uncertain`, `generic`, ...),
+  // or when concrete brand/model is missing (after either `gemini-3.8-flash` or `gemini-3.5-flash-lite`).
+  // Falls back safely to the original result if all escalation models fail.
   let escalated = false;
   const escalationReason = getEscalationReason(parsedResult);
   if (escalationReason) {
-    console.info(
-      `[identify] Escalating from ${usedModel} to ${PRO_ESCALATION_MODEL} (reason: ${escalationReason})`
-    );
-    try {
-      const { res: proRes, preReadError } = await invokeGeminiModelOnce(
-        PRO_ESCALATION_MODEL,
-        {
-          includeTemperature: true,
-          thinkingLevel: null,
-          timeoutMs: PRO_ESCALATION_TIMEOUT_MS,
-        }
+    for (const escalationModel of ESCALATION_MODEL_CHAIN) {
+      console.info(
+        `[identify] Escalating from ${usedModel} to ${escalationModel} (reason: ${escalationReason})`
       );
-      if (proRes.ok) {
-        const proJson = await proRes.json().catch(() => null);
-        const proParsed = extractParsedResult(proJson, PRO_ESCALATION_MODEL);
-        if (proParsed && typeof proParsed === 'object') {
-          parsedResult = proParsed;
-          usedModel = PRO_ESCALATION_MODEL;
-          escalated = true;
+      try {
+        const { res: proRes, preReadError } = await invokeGeminiModelOnce(
+          escalationModel,
+          {
+            includeTemperature: true,
+            thinkingLevel: null,
+            timeoutMs: PRO_ESCALATION_TIMEOUT_MS,
+          }
+        );
+        if (proRes.ok) {
+          const proJson = await proRes.json().catch(() => null);
+          const proParsed = extractParsedResult(proJson, escalationModel);
+          if (proParsed && typeof proParsed === 'object') {
+            parsedResult = proParsed;
+            usedModel = escalationModel;
+            escalated = true;
+            break;
+          }
+        } else {
+          const proErrPayload =
+            preReadError?.errPayload || (await proRes.json().catch(() => ({})));
+          const proErrMsg =
+            preReadError?.errMsg ||
+            proErrPayload?.error?.message ||
+            `HTTP ${proRes.status}`;
+          console.error(
+            `[identify] Escalation to ${escalationModel} failed (HTTP ${proRes.status}): ${proErrMsg}`
+          );
+          diagnosticNotes.push(
+            `Eskalácia ${escalationModel}: HTTP ${proRes.status} (${proErrMsg})`
+          );
         }
-      } else {
-        const proErrPayload =
-          preReadError?.errPayload || (await proRes.json().catch(() => ({})));
-        const proErrMsg =
-          preReadError?.errMsg ||
-          proErrPayload?.error?.message ||
-          `HTTP ${proRes.status}`;
+      } catch (proErr) {
         console.error(
-          `[identify] Escalation to ${PRO_ESCALATION_MODEL} failed (HTTP ${proRes.status}): ${proErrMsg}`
+          `[identify] Escalation to ${escalationModel} threw error: ${
+            proErr?.message || proErr
+          }`
         );
         diagnosticNotes.push(
-          `Eskalácia ${PRO_ESCALATION_MODEL}: HTTP ${proRes.status} (${proErrMsg})`
+          `Eskalácia ${escalationModel}: ${
+            proErr?.message || 'sieťová chyba / timeout'
+          }`
         );
+        // Safe fallback: try next escalation model or keep original primary result
       }
-    } catch (proErr) {
-      console.error(
-        `[identify] Escalation to ${PRO_ESCALATION_MODEL} threw error: ${
-          proErr?.message || proErr
-        }`
-      );
-      diagnosticNotes.push(
-        `Eskalácia ${PRO_ESCALATION_MODEL}: ${
-          proErr?.message || 'sieťová chyba / timeout'
-        }`
-      );
-      // Safe fallback: keep original result from gemini-3.8-flash / gemini-3.5-flash-lite
     }
   }
 

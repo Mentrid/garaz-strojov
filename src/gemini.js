@@ -19,7 +19,7 @@ const MODELS_CACHE_STORAGE = 'garaz_gemini_models_cache';
 const QUOTA_CACHE_STORAGE = 'garaz_daily_quota_cache';
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 export const MIN_API_KEY_LENGTH = 20;
-export const DEFAULT_DAILY_LIMIT = 10;
+export const DEFAULT_DAILY_LIMIT = 100;
 export const UNLIMITED_ACCOUNT_EMAIL = 'ipistej@gmail.com';
 
 // 1. Primary model: gemini-3.8-flash
@@ -425,8 +425,7 @@ function isRetiredLegacyModelId(id) {
   return (
     clean.startsWith('gemini-1.') ||
     clean.startsWith('gemini-2.0') ||
-    clean.startsWith('gemini-2.5') ||
-    clean === 'gemini-4-argon'
+    clean.startsWith('gemini-2.5')
   );
 }
 
@@ -488,10 +487,12 @@ function scoreModelPreference(id) {
   if (id === 'gemini-3.8-flash') score += 1200;
   else if (id === 'gemini-3.5-flash-lite') score += 1150;
   else if (id === 'gemini-4-hydrogen') score += 1120;
+  else if (id === 'gemini-4-argon') score += 1100;
   else if (id === 'gemini-4-carbon') score += 1080;
   else if (id.includes('3.8-flash')) score += 1050;
   else if (id.includes('3.5-flash-lite')) score += 1000;
   else if (id.includes('4-hydrogen')) score += 970;
+  else if (id.includes('4-argon')) score += 950;
   else if (id.includes('4-carbon')) score += 940;
   else if (id.includes('flash')) score += 700;
   else if (id.includes('pro')) score += 600;
@@ -886,7 +887,7 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
       return buildEmptyErrorResult(
         'rate-limit',
         payload?.error ||
-          'Vyčerpal si denný limit 10 AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.',
+          `Vyčerpal si denný limit ${limitVal} AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.`,
         {
           viaServer: true,
           remaining: 0,
@@ -975,7 +976,7 @@ export async function analyzeMachineWithGemini(
     }
     return buildEmptyErrorResult(
       'missing-key',
-      'Pre automatické rozpoznanie stroja sa prihlás cez Google účet (10 AI rozpoznaní denne zdarma) alebo zadaj vlastný API kľúč.'
+      `Pre automatické rozpoznanie stroja sa prihlás cez Google účet (${DEFAULT_DAILY_LIMIT} AI rozpoznaní denne zdarma) alebo zadaj vlastný API kľúč.`
     );
   }
 

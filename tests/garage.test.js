@@ -48,7 +48,10 @@ import {
   writeAllowFileUploadPreference,
 } from '../src/utils/featureFlags.js';
 import identifyHandler, {
+  DAILY_LIMIT,
+  ESCALATION_CONFIDENCE_THRESHOLD,
   normalizeConfidenceLevel,
+  getEscalationReason,
   shouldEscalateToProModel,
 } from '../api/identify.js';
 
@@ -627,6 +630,7 @@ test('shouldEscalateToProModel triggers on low confidence or missing/rental bran
   assert.equal(normalizeConfidenceLevel(0.9), 'high');
 
   // High confidence + concrete OEM brand & model -> NO escalation
+  // High confidence (>= 0.85) with clean factory visualClues and concrete brand+model -> do NOT escalate
   assert.equal(
     shouldEscalateToProModel({
       status: 'ok',
@@ -635,11 +639,50 @@ test('shouldEscalateToProModel triggers on low confidence or missing/rental bran
       brand: 'JCB',
       model: '4CX',
       name: 'JCB 4CX',
+      visualClues: {
+        markingsAndLogos: 'JCB 4CX na ramene',
+        colorSchemeAndDesign: 'Žltá kabína JCB',
+      },
+    }),
+    false
+  );
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'ok',
+      isMachine: true,
+      confidence: 0.88,
+      brand: 'JCB',
+      model: '4CX',
+      name: 'JCB 4CX',
     }),
     false
   );
 
-  // Low confidence on a real machine -> ESCALATE
+  // Confidence < 0.85 (numeric 0.84 or "medium" or "low") -> ESCALATE
+  assert.equal(ESCALATION_CONFIDENCE_THRESHOLD, 0.85);
+  assert.equal(DAILY_LIMIT, 100);
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'ok',
+      isMachine: true,
+      confidence: 0.84,
+      brand: 'Kubota',
+      model: 'KX019',
+      name: 'Kubota KX019',
+    }),
+    true
+  );
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'ok',
+      isMachine: true,
+      confidence: 'medium',
+      brand: 'Kubota',
+      model: 'KX019',
+      name: 'Kubota KX019',
+    }),
+    true
+  );
   assert.equal(
     shouldEscalateToProModel({
       status: 'ok',
@@ -652,12 +695,42 @@ test('shouldEscalateToProModel triggers on low confidence or missing/rental bran
     true
   );
 
+  // Ambiguity clues in visualClues / description even with high confidence -> ESCALATE
+  for (const clue of ['rental', 'repainted', 'weathered', 'toy', 'uncertain', 'generic']) {
+    const reason = getEscalationReason({
+      status: 'ok',
+      isMachine: true,
+      confidence: 'high',
+      brand: 'Takeuchi',
+      model: 'TB216',
+      name: 'Takeuchi TB216',
+      visualClues: {
+        markingsAndLogos: `Machine appears ${clue} with faded decal`,
+      },
+    });
+    assert.ok(reason.startsWith('ambiguity:'), `Expected ambiguity escalation for "${clue}", got "${reason}"`);
+  }
+
+  // Toy record -> ESCALATE to verify replica / toy vs real
+  assert.equal(
+    shouldEscalateToProModel({
+      status: 'ok',
+      isMachine: true,
+      isToyOrModel: true,
+      confidence: 'high',
+      brand: 'Bruder',
+      model: 'JCB 3CX',
+      name: 'JCB 3CX',
+    }),
+    true
+  );
+
   // Missing concrete brand/model (generic name only) -> ESCALATE
   assert.equal(
     shouldEscalateToProModel({
       status: 'ok',
       isMachine: true,
-      confidence: 'medium',
+      confidence: 'high',
       brand: '',
       model: '',
       name: 'Pásový minibager',
@@ -670,7 +743,7 @@ test('shouldEscalateToProModel triggers on low confidence or missing/rental bran
     shouldEscalateToProModel({
       status: 'ok',
       isMachine: true,
-      confidence: 'medium',
+      confidence: 'high',
       brand: 'Loxam',
       model: '',
       name: 'Loxam',
@@ -697,7 +770,7 @@ test('shouldEscalateToProModel triggers on low confidence or missing/rental bran
   );
 });
 
-test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydrogen on low confidence, falls back safely on Argon failure and primary outage', async () => {
+test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydrogen -> gemini-4-argon cascade, falls back safely, and enforces Tier 1 limit 100', async () => {
   const prevFetch = globalThis.fetch;
   const prevApiKey = process.env.GEMINI_API_KEY;
   const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
@@ -772,8 +845,14 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydro
     ],
   };
 
-  const argonHighJson = {
+  const cleanHighJson = {
     ...flashLowJson,
+    visualClues: {
+      markingsAndLogos: 'Takeuchi TB216 čitateľne na ramene',
+      colorSchemeAndDesign: 'Fabrická sivo-červená kabína Takeuchi',
+      chassisAndWorkPart: 'Gumové pásy a podkopové rameno',
+      environmentAndScale: 'Vonku na stavbe',
+    },
     brand: 'Takeuchi',
     model: 'TB216',
     name: 'Takeuchi TB216',
@@ -810,7 +889,7 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydro
         seenTempsA.push(JSON.parse(init.body).generationConfig.temperature);
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(argonHighJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
           }),
           { status: 200 }
         );
@@ -826,12 +905,12 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydro
     assert.equal(resA.out.body.modelUsed, 'gemini-4-hydrogen');
     assert.equal(resA.out.body.usedModel, 'gemini-4-hydrogen');
     assert.equal(resA.out.body.escalated, true);
+    assert.equal(resA.out.body.limit, 100);
     assert.equal(resA.out.body.confidence, 'high');
-    assert.match(resA.out.body.visualClues, /Nápisy a logá: Loxam logo na červenom stroji/);
+    assert.match(resA.out.body.visualClues, /Nápisy a logá: Takeuchi TB216/);
     assert.equal(resA.out.body.result.exactName, 'Takeuchi TB216');
-    assert.equal(resA.out.body.result.confidence, 'high');
 
-    // Case B: gemini-4-hydrogen fails (HTTP 503) -> safely falls back to original gemini-3.8-flash result
+    // Case B: gemini-4-hydrogen fails (HTTP 503) -> automatically cascades to backup gemini-4-argon and succeeds!
     const calledModelsB = [];
     globalThis.fetch = async (url) => {
       const u = String(url);
@@ -858,22 +937,80 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydro
           status: 503,
         });
       }
+      if (u.includes('gemini-4-argon:generateContent')) {
+        calledModelsB.push('gemini-4-argon');
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
       throw new Error(`Unexpected URL: ${u}`);
     };
 
     const resB = makeRes();
     await identifyHandler(makeReq(), resB);
     assert.equal(resB.out.statusCode, 200);
-    assert.deepEqual(calledModelsB, ['gemini-3.8-flash', 'gemini-4-hydrogen']);
-    assert.equal(resB.out.body.modelUsed, 'gemini-3.8-flash');
-    assert.equal(resB.out.body.usedModel, 'gemini-3.8-flash');
-    assert.equal(resB.out.body.escalated, false);
-    assert.equal(resB.out.body.confidence, 'low');
-    assert.match(resB.out.body.visualClues, /Podvozok a pracovná časť:/);
-    assert.equal(resB.out.body.result.exactName, 'Pásový minibager');
-    assert.equal(resB.out.body.result.confidence, 'low');
+    assert.deepEqual(calledModelsB, [
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+      'gemini-4-argon',
+    ]);
+    assert.equal(resB.out.body.modelUsed, 'gemini-4-argon');
+    assert.equal(resB.out.body.escalated, true);
+    assert.equal(resB.out.body.result.exactName, 'Takeuchi TB216');
 
-    // Case C: gemini-3.8-flash returns high confidence + concrete brand & model -> NO escalation
+    // Case B2: BOTH gemini-4-hydrogen and gemini-4-argon fail (HTTP 503) -> safely falls back to original gemini-3.8-flash result
+    const calledModelsB2 = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-3.8-flash:generateContent')) {
+        calledModelsB2.push('gemini-3.8-flash');
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(flashLowJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-hydrogen:generateContent')) {
+        calledModelsB2.push('gemini-4-hydrogen');
+        return new Response(JSON.stringify({ error: { message: 'Overloaded' } }), {
+          status: 503,
+        });
+      }
+      if (u.includes('gemini-4-argon:generateContent')) {
+        calledModelsB2.push('gemini-4-argon');
+        return new Response(JSON.stringify({ error: { message: 'Overloaded' } }), {
+          status: 503,
+        });
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const resB2 = makeRes();
+    await identifyHandler(makeReq(), resB2);
+    assert.equal(resB2.out.statusCode, 200);
+    assert.deepEqual(calledModelsB2, [
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+      'gemini-4-argon',
+    ]);
+    assert.equal(resB2.out.body.modelUsed, 'gemini-3.8-flash');
+    assert.equal(resB2.out.body.escalated, false);
+    assert.equal(resB2.out.body.result.exactName, 'Pásový minibager');
+    assert.equal(resB2.out.body.result.confidence, 'low');
+
+    // Case C: gemini-3.8-flash returns high confidence + clean factory clues + concrete brand & model -> NO escalation
     const calledModelsC = [];
     globalThis.fetch = async (url) => {
       const u = String(url);
@@ -889,12 +1026,12 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydro
         calledModelsC.push('gemini-3.8-flash');
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(argonHighJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
           }),
           { status: 200 }
         );
       }
-      throw new Error(`Should not escalate when gemini-3.8-flash is confident: ${u}`);
+      throw new Error(`Should not escalate when gemini-3.8-flash is confident and unambiguous: ${u}`);
     };
 
     const resC = makeRes();
@@ -926,7 +1063,7 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydro
         calledModelsD.push('gemini-3.5-flash-lite');
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(argonHighJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
           }),
           { status: 200 }
         );
@@ -955,8 +1092,8 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydro
       exactName: 'Pásové rýpadlo',
       confidence: 'medium',
     };
-    const yanmarArgonJson = {
-      ...genericExcavatorJson,
+    const yanmarHighJson = {
+      ...cleanHighJson,
       brand: 'Yanmar',
       model: 'ViO80',
       name: 'Yanmar ViO80',
@@ -994,7 +1131,7 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydro
         calledModelsE.push('gemini-4-hydrogen');
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(yanmarArgonJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(yanmarHighJson) }] } }],
           }),
           { status: 200 }
         );
@@ -1040,7 +1177,7 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-hydro
         }
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(argonHighJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
           }),
           { status: 200 }
         );
