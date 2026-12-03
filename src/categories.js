@@ -891,7 +891,8 @@ export function normalizeAiDiagnostics(source) {
  */
 export function getMachineEntries(record) {
   if (!record || typeof record !== 'object') return [];
-  const topPhoto = record.photo || record.image || record.imageUrl || '';
+  const topImageUrl = record.imageUrl || record.photo || record.image || '';
+  const topThumbUrl = record.thumbUrl || '';
   const topDiag = normalizeAiDiagnostics(record.aiDiagnostics);
   const isToy =
     Boolean(record.isToyOrModel) ||
@@ -902,17 +903,21 @@ export function getMachineEntries(record) {
     const normalized = record.entries
       .map((entry, idx) => {
         if (!entry || typeof entry !== 'object') return null;
-        const entryPhoto =
+        const entryImageUrl =
+          entry.imageUrl ||
           entry.photo ||
           entry.image ||
-          entry.imageUrl ||
-          (idx === 0 ? topPhoto : '');
-        if (!entryPhoto) return null;
+          (idx === 0 ? topImageUrl : '');
+        if (!entryImageUrl) return null;
+        const entryThumbUrl =
+          entry.thumbUrl || (idx === 0 ? topThumbUrl : '') || '';
         const entryDiag =
           normalizeAiDiagnostics(entry.aiDiagnostics) || (idx === 0 ? topDiag : null);
         return {
           id: entry.id || `entry-${record.id || 'm'}-${idx}`,
-          photo: entryPhoto,
+          photo: entryImageUrl,
+          imageUrl: entryImageUrl,
+          ...(entryThumbUrl ? { thumbUrl: entryThumbUrl } : {}),
           location: isToy
             ? ''
             : String(entry.location ?? (idx === 0 ? record.location : '') ?? '').trim(),
@@ -942,12 +947,14 @@ export function getMachineEntries(record) {
     if (normalized.length > 0) return normalized;
   }
 
-  if (!topPhoto) return [];
+  if (!topImageUrl) return [];
 
   return [
     {
       id: `entry-${record.id || 'legacy'}-0`,
-      photo: topPhoto,
+      photo: topImageUrl,
+      imageUrl: topImageUrl,
+      ...(topThumbUrl ? { thumbUrl: topThumbUrl } : {}),
       location: isToy ? '' : String(record.location || '').trim(),
       lat: isToy ? null : typeof record.lat === 'number' ? record.lat : null,
       lng: isToy ? null : typeof record.lng === 'number' ? record.lng : null,
@@ -1113,9 +1120,14 @@ export function buildMergedMachineRecord(existing, incoming) {
   const isToy = Boolean(existing.isToyOrModel);
   const newCreatedAt = Number(incoming.createdAt) || Date.now();
   const incomingDiag = normalizeAiDiagnostics(incoming);
+  const incomingImageUrl =
+    incoming.imageUrl || incoming.photo || incoming.photoDataUrl || '';
+  const incomingThumbUrl = incoming.thumbUrl || incoming.thumbDataUrl || '';
   const newEntry = {
     id: `entry-${newCreatedAt}-${Math.random().toString(36).slice(2, 7)}`,
-    photo: incoming.photo || incoming.photoDataUrl || '',
+    photo: incomingImageUrl,
+    imageUrl: incomingImageUrl,
+    ...(incomingThumbUrl ? { thumbUrl: incomingThumbUrl } : {}),
     location: isToy ? '' : String(incoming.location || '').trim(),
     lat: isToy ? null : typeof incoming.lat === 'number' ? incoming.lat : null,
     lng: isToy ? null : typeof incoming.lng === 'number' ? incoming.lng : null,
@@ -1124,7 +1136,7 @@ export function buildMergedMachineRecord(existing, incoming) {
     ...(incomingDiag ? { aiDiagnostics: incomingDiag } : {}),
   };
 
-  const mergedEntries = newEntry.photo
+  const mergedEntries = newEntry.imageUrl
     ? [newEntry, ...existingEntries]
     : existingEntries;
   const cover = mergedEntries[0] || newEntry;
@@ -1147,10 +1159,14 @@ export function buildMergedMachineRecord(existing, incoming) {
     normalizeAiDiagnostics(cover.aiDiagnostics) ||
     incomingDiag ||
     normalizeAiDiagnostics(existing.aiDiagnostics);
+  const coverImageUrl = cover.imageUrl || cover.photo || existing.imageUrl || existing.photo;
+  const coverThumbUrl = cover.thumbUrl || '';
 
   return normalizeMachineRecord({
     ...existing,
-    photo: cover.photo || existing.photo,
+    photo: coverImageUrl,
+    imageUrl: coverImageUrl,
+    ...(coverThumbUrl ? { thumbUrl: coverThumbUrl } : { thumbUrl: undefined }),
     location: isToy ? '' : cover.location || existing.location || '',
     lat: isToy ? null : cover.lat ?? existing.lat ?? null,
     lng: isToy ? null : cover.lng ?? existing.lng ?? null,
@@ -1186,10 +1202,13 @@ export function removeEntryFromMachine(machine, entryIndex) {
   const isToy = Boolean(machine.isToyOrModel);
   const cover = remaining[0];
   const coverDiag = normalizeAiDiagnostics(cover.aiDiagnostics);
+  const coverImageUrl = cover.imageUrl || cover.photo;
 
   return normalizeMachineRecord({
     ...machine,
-    photo: cover.photo,
+    photo: coverImageUrl,
+    imageUrl: coverImageUrl,
+    thumbUrl: cover.thumbUrl || undefined,
     location: isToy ? '' : cover.location || '',
     lat: isToy ? null : cover.lat ?? null,
     lng: isToy ? null : cover.lng ?? null,
@@ -1263,6 +1282,8 @@ export function normalizeMachineRecord(record) {
   const normalizedDiag =
     normalizeAiDiagnostics(record.aiDiagnostics) ||
     normalizeAiDiagnostics(cover?.aiDiagnostics);
+  const coverImageUrl = cover?.imageUrl || cover?.photo || record.imageUrl || record.photo || '';
+  const coverThumbUrl = cover?.thumbUrl || record.thumbUrl || '';
 
   const normalizedRecord = {
     ...record,
@@ -1277,7 +1298,7 @@ export function normalizeMachineRecord(record) {
     ...(cleanedDetailedDesc !== undefined
       ? { detailedDescription: cleanedDetailedDesc }
       : {}),
-    ...(cover?.photo ? { photo: cover.photo } : {}),
+    ...(coverImageUrl ? { photo: coverImageUrl, imageUrl: coverImageUrl } : {}),
     ...(hydratedEntries.length > 0 ? { entries: hydratedEntries } : {}),
     group: resolved.group,
     category: resolved.category,
@@ -1285,6 +1306,12 @@ export function normalizeMachineRecord(record) {
     isToyOrModel: inferredToy,
     categoryEmoji: inferredToy ? '🧸' : record.categoryEmoji || subMeta.emoji || '🚜',
   };
+
+  if (coverThumbUrl) {
+    normalizedRecord.thumbUrl = coverThumbUrl;
+  } else {
+    delete normalizedRecord.thumbUrl;
+  }
 
   if (normalizedStats.length > 0) {
     normalizedRecord.stats = normalizedStats;

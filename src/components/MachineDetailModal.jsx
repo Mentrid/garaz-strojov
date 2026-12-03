@@ -126,7 +126,12 @@ export function PhotoLightboxModal({ machine, initialIndex = 0, onClose }) {
         )}
 
         <img
-          src={activeEntry.photo}
+          src={
+            activeEntry.imageUrl ||
+            activeEntry.photo ||
+            machine.imageUrl ||
+            machine.photo
+          }
           alt={exactName}
           className="max-w-full max-h-[74dvh] rounded-[22px] object-contain shadow-2xl"
         />
@@ -342,7 +347,12 @@ export default function MachineDetailModal({
               className="relative w-full aspect-[4/3] rounded-[22px] overflow-hidden bg-[#0c0f14] cursor-pointer touch-pan-y select-none"
             >
               <img
-                src={activeEntry.photo}
+                src={
+                  activeEntry.imageUrl ||
+                  activeEntry.photo ||
+                  machine.imageUrl ||
+                  machine.photo
+                }
                 alt={exactName}
                 className="w-full h-full object-cover block"
               />

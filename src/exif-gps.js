@@ -130,6 +130,10 @@ export async function reverseGeocodeSlovak(lat, lng) {
 export const AI_IMAGE_MAX_DIM = 1600;
 export const AI_IMAGE_MIN_DIM = 1280;
 export const AI_IMAGE_JPEG_QUALITY = 0.85;
+export const FULL_IMAGE_MAX_DIM = 1600;
+export const FULL_IMAGE_JPEG_QUALITY = 0.85;
+export const THUMB_IMAGE_MAX_DIM = 400;
+export const THUMB_IMAGE_JPEG_QUALITY = 0.7;
 const AI_MAX_BASE64_CHARS = 3000000;
 
 function renderScaledJpegDataUrl(img, maxDim, quality) {
@@ -153,28 +157,33 @@ function renderScaledJpegDataUrl(img, maxDim, quality) {
 }
 
 /**
- * Compresses an uploaded/captured image into a crisp JPEG data URL for IndexedDB/Firestore
- * and produces a high-clarity JPEG payload (max 1600px longer side @ 0.85) so Gemini Vision
- * can reliably read tiny hood/boom model markings (e.g. JCB 4CX, PC138US, 7745).
+ * Compresses an uploaded/captured image into:
+ * - `photoDataUrl`: full-resolution JPEG (max 1600px longer side @ 0.85) for detail view & Storage
+ * - `thumbDataUrl`: lightweight gallery thumbnail JPEG (max 400px longer side @ 0.70)
+ * - `aiBase64`: high-clarity JPEG payload (max 1600px @ 0.85) for Gemini Vision
  */
-export function compressImageFile(fileOrBlob, maxDim = 1150, quality = 0.84) {
+export function compressImageFile(
+  fileOrBlob,
+  maxDim = FULL_IMAGE_MAX_DIM,
+  quality = FULL_IMAGE_JPEG_QUALITY
+) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(fileOrBlob);
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(url);
-      let dataUrl = renderScaledJpegDataUrl(img, maxDim, quality);
-      // Guarantee photoDataUrl stays safely below Cloud Firestore 1 MiB document limit
-      if (dataUrl.length > 750000) {
-        dataUrl = renderScaledJpegDataUrl(img, maxDim, 0.66);
-      }
-
-      // High-clarity payload (max 1600px @ 0.85, stepping to 1280px @ 0.85 only if payload exceeds safe Vercel body limit)
-      let aiDataUrl = renderScaledJpegDataUrl(
+      const fullDataUrl = renderScaledJpegDataUrl(img, maxDim, quality);
+      const thumbDataUrl = renderScaledJpegDataUrl(
         img,
-        AI_IMAGE_MAX_DIM,
-        AI_IMAGE_JPEG_QUALITY
+        THUMB_IMAGE_MAX_DIM,
+        THUMB_IMAGE_JPEG_QUALITY
       );
+
+      // High-clarity AI payload (max 1600px @ 0.85, stepping to 1280px @ 0.85 only if payload exceeds safe Vercel body limit)
+      let aiDataUrl =
+        maxDim === AI_IMAGE_MAX_DIM && quality === AI_IMAGE_JPEG_QUALITY
+          ? fullDataUrl
+          : renderScaledJpegDataUrl(img, AI_IMAGE_MAX_DIM, AI_IMAGE_JPEG_QUALITY);
       let base64 = aiDataUrl.split(',')[1] || '';
       if (base64.length > AI_MAX_BASE64_CHARS) {
         aiDataUrl = renderScaledJpegDataUrl(
@@ -186,7 +195,8 @@ export function compressImageFile(fileOrBlob, maxDim = 1150, quality = 0.84) {
       }
 
       resolve({
-        photoDataUrl: dataUrl,
+        photoDataUrl: fullDataUrl,
+        thumbDataUrl,
         aiBase64: base64,
         mimeType: 'image/jpeg',
       });
@@ -196,6 +206,101 @@ export function compressImageFile(fileOrBlob, maxDim = 1150, quality = 0.84) {
       reject(new Error('Nepodarilo sa načítať obrázok.'));
     };
     img.src = url;
+  });
+}
+
+/**
+ * Generates a lightweight Canvas JPEG thumbnail (default max 400px, quality 0.70) from a data URL.
+ */
+export function generateThumbnailDataUrl(
+  sourceDataUrl,
+  maxDim = THUMB_IMAGE_MAX_DIM,
+  quality = THUMB_IMAGE_JPEG_QUALITY
+) {
+  if (
+    typeof sourceDataUrl !== 'string' ||
+    !sourceDataUrl.startsWith('data:image/') ||
+    typeof document === 'undefined' ||
+    typeof Image === 'undefined'
+  ) {
+    return Promise.resolve('');
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        resolve(renderScaledJpegDataUrl(img, maxDim, quality));
+      } catch {
+        resolve('');
+      }
+    };
+    img.onerror = () => resolve('');
+    img.src = sourceDataUrl;
+  });
+}
+
+/**
+ * Prepares both the full-resolution main image (max 1600px, JPEG 0.85) and the gallery thumbnail
+ * (max 400px, JPEG 0.70) via Canvas before saving to Firebase Storage / Firestore / IndexedDB.
+ * Already-hosted remote URLs (e.g. when editing an existing saved record) are preserved as-is.
+ */
+export function prepareMachineImagePair(
+  sourceImageUrl,
+  existingThumbUrl = ''
+) {
+  if (typeof sourceImageUrl !== 'string' || !sourceImageUrl) {
+    return Promise.resolve({
+      imageDataUrl: '',
+      thumbDataUrl: existingThumbUrl || '',
+    });
+  }
+  if (
+    !sourceImageUrl.startsWith('data:image/') ||
+    typeof document === 'undefined' ||
+    typeof Image === 'undefined'
+  ) {
+    return Promise.resolve({
+      imageDataUrl: sourceImageUrl,
+      thumbDataUrl: existingThumbUrl || '',
+    });
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const imageDataUrl =
+          w > FULL_IMAGE_MAX_DIM || h > FULL_IMAGE_MAX_DIM
+            ? renderScaledJpegDataUrl(
+                img,
+                FULL_IMAGE_MAX_DIM,
+                FULL_IMAGE_JPEG_QUALITY
+              )
+            : sourceImageUrl;
+        const thumbDataUrl =
+          existingThumbUrl && existingThumbUrl.startsWith('data:image/')
+            ? existingThumbUrl
+            : renderScaledJpegDataUrl(
+                img,
+                THUMB_IMAGE_MAX_DIM,
+                THUMB_IMAGE_JPEG_QUALITY
+              );
+        resolve({ imageDataUrl, thumbDataUrl });
+      } catch {
+        resolve({
+          imageDataUrl: sourceImageUrl,
+          thumbDataUrl: existingThumbUrl || '',
+        });
+      }
+    };
+    img.onerror = () =>
+      resolve({
+        imageDataUrl: sourceImageUrl,
+        thumbDataUrl: existingThumbUrl || '',
+      });
+    img.src = sourceImageUrl;
   });
 }
 

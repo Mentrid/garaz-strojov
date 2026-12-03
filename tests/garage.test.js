@@ -30,7 +30,12 @@ import {
   AI_IMAGE_MAX_DIM,
   AI_IMAGE_MIN_DIM,
   AI_IMAGE_JPEG_QUALITY,
+  FULL_IMAGE_MAX_DIM,
+  FULL_IMAGE_JPEG_QUALITY,
+  THUMB_IMAGE_MAX_DIM,
+  THUMB_IMAGE_JPEG_QUALITY,
 } from '../src/exif-gps.js';
+import { prepareMachineForFirestore } from '../src/db.js';
 import { ICONS, renderIcon } from '../src/icons.js';
 import { evaluateLocalDetections } from '../src/local-detector.js';
 import {
@@ -1253,6 +1258,128 @@ test('formatVisualCluesText and normalizeAiDiagnostics format clues cleanly and 
   assert.equal(entries[0].aiDiagnostics.confidence, 'medium');
   assert.equal(entries[1].aiDiagnostics.modelUsed, 'gemini-3.8-flash');
   assert.equal(entries[1].aiDiagnostics.escalated, false);
+});
+
+test('thumbnail and full-image constants match gallery/detail specs', () => {
+  assert.equal(FULL_IMAGE_MAX_DIM, 1600);
+  assert.equal(FULL_IMAGE_JPEG_QUALITY, 0.85);
+  assert.equal(THUMB_IMAGE_MAX_DIM, 400);
+  assert.equal(THUMB_IMAGE_JPEG_QUALITY, 0.7);
+});
+
+test('imageUrl and thumbUrl are preserved through normalize, merge, remove, and legacy photo fallback', () => {
+  // Legacy record with only `photo` (no `imageUrl`, no `thumbUrl`)
+  const legacy = normalizeMachineRecord({
+    id: 'm-legacy-1',
+    exactName: 'CAT 320',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'data:image/jpeg;base64,LEGACY',
+    createdAt: 1000,
+  });
+  assert.equal(legacy.imageUrl, 'data:image/jpeg;base64,LEGACY');
+  assert.equal(legacy.photo, 'data:image/jpeg;base64,LEGACY');
+  assert.equal(legacy.thumbUrl, undefined);
+
+  // Record with Firebase Storage full imageUrl and thumbUrl
+  const cloud = normalizeMachineRecord({
+    id: 'm-cloud-1',
+    exactName: 'CAT 320',
+    group: 'stavba',
+    category: 'Bagre',
+    imageUrl: 'https://firebasestorage.googleapis.com/v0/b/x/o/photo_0.jpg?alt=media',
+    thumbUrl: 'https://firebasestorage.googleapis.com/v0/b/x/o/photo_0_thumb.jpg?alt=media',
+    createdAt: 2000,
+  });
+  assert.equal(
+    cloud.imageUrl,
+    'https://firebasestorage.googleapis.com/v0/b/x/o/photo_0.jpg?alt=media'
+  );
+  assert.equal(
+    cloud.thumbUrl,
+    'https://firebasestorage.googleapis.com/v0/b/x/o/photo_0_thumb.jpg?alt=media'
+  );
+  assert.equal(cloud.photo, cloud.imageUrl);
+
+  // Merge new cloud photo into legacy record -> newest entry becomes cover with thumbUrl
+  const merged = buildMergedMachineRecord(legacy, cloud);
+  const entries = getMachineEntries(merged);
+  assert.equal(entries.length, 2);
+  assert.equal(merged.imageUrl, cloud.imageUrl);
+  assert.equal(merged.thumbUrl, cloud.thumbUrl);
+  assert.equal(entries[0].thumbUrl, cloud.thumbUrl);
+  assert.equal(entries[1].imageUrl, 'data:image/jpeg;base64,LEGACY');
+  assert.equal(entries[1].thumbUrl, undefined);
+
+  // Removing newest entry falls back cleanly to legacy entry without stale thumbUrl
+  const afterRemove = removeEntryFromMachine(merged, 0);
+  assert.equal(afterRemove.imageUrl, 'data:image/jpeg;base64,LEGACY');
+  assert.equal(afterRemove.thumbUrl, undefined);
+});
+
+test('prepareMachineForFirestore persists imageUrl and thumbUrl cleanly for both Storage URLs and inline fallback', () => {
+  const cloudDoc = prepareMachineForFirestore(
+    {
+      id: 'm-fs-cloud',
+      exactName: 'Liebherr LTM 1090',
+      group: 'stavba',
+      category: 'Žeriavy a plošiny',
+      imageUrl: 'https://example.com/machines/m1/e1.jpg',
+      thumbUrl: 'https://example.com/machines/m1/e1_thumb.jpg',
+      createdAt: 3000,
+    },
+    'uid-123'
+  );
+  assert.equal(cloudDoc.imageUrl, 'https://example.com/machines/m1/e1.jpg');
+  assert.equal(cloudDoc.thumbUrl, 'https://example.com/machines/m1/e1_thumb.jpg');
+  assert.equal(cloudDoc.photo, 'https://example.com/machines/m1/e1.jpg');
+  assert.equal(cloudDoc.entries[0].imageUrl, 'https://example.com/machines/m1/e1.jpg');
+  assert.equal(cloudDoc.entries[0].thumbUrl, 'https://example.com/machines/m1/e1_thumb.jpg');
+
+  // Offline / Storage-fallback record with inline Data URLs does not duplicate Base64 in `photo` or `entries[0]`
+  const inlineDoc = prepareMachineForFirestore(
+    {
+      id: 'm-fs-inline',
+      exactName: 'JCB 3CX',
+      group: 'stavba',
+      category: 'Bagre',
+      imageUrl: 'data:image/jpeg;base64,FULLDATA',
+      thumbUrl: 'data:image/jpeg;base64,THUMBDATA',
+      createdAt: 4000,
+    },
+    'uid-123'
+  );
+  assert.equal(inlineDoc.imageUrl, 'data:image/jpeg;base64,FULLDATA');
+  assert.equal(inlineDoc.thumbUrl, 'data:image/jpeg;base64,THUMBDATA');
+  assert.equal(inlineDoc.photo, undefined);
+  assert.equal(inlineDoc.entries[0].imageUrl, undefined);
+  assert.equal(inlineDoc.entries[0].thumbUrl, undefined);
+
+  // Reading back the inline Firestore doc restores full imageUrl & thumbUrl cleanly
+  const restored = normalizeMachineRecord(inlineDoc);
+  assert.equal(restored.imageUrl, 'data:image/jpeg;base64,FULLDATA');
+  assert.equal(restored.photo, 'data:image/jpeg;base64,FULLDATA');
+  assert.equal(restored.thumbUrl, 'data:image/jpeg;base64,THUMBDATA');
+  assert.equal(restored.entries[0].imageUrl, 'data:image/jpeg;base64,FULLDATA');
+  assert.equal(restored.entries[0].thumbUrl, 'data:image/jpeg;base64,THUMBDATA');
+});
+
+test('MachineCard lazy-loads thumbUrl with fallback and MachineDetailModal loads full imageUrl', () => {
+  const cardSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/MachineCard.jsx'),
+    'utf8'
+  );
+  assert.match(cardSrc, /machine\.thumbUrl/);
+  assert.match(cardSrc, /machine\.imageUrl/);
+  assert.match(cardSrc, /loading="lazy"/);
+
+  const detailSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/MachineDetailModal.jsx'),
+    'utf8'
+  );
+  assert.match(detailSrc, /activeEntry\.imageUrl/);
+  assert.match(detailSrc, /machine\.imageUrl/);
+  assert.doesNotMatch(detailSrc, /thumbUrl/);
 });
 
 

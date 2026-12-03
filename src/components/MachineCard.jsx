@@ -49,7 +49,13 @@ export default function MachineCard({ machine, onOpen }) {
   const isToy = isToyRecord(machine);
   const subVis = getCategoryVisual(machine.category);
   const entries = getMachineEntries(machine);
-  const coverPhoto = entries[0]?.photo || machine.photo;
+  const coverPhoto =
+    machine.thumbUrl ||
+    entries[0]?.thumbUrl ||
+    machine.imageUrl ||
+    entries[0]?.imageUrl ||
+    entries[0]?.photo ||
+    machine.photo;
   const photoCount = entries.length;
   const exactName =
     machine.exactName ||
@@ -75,6 +81,7 @@ export default function MachineCard({ machine, onOpen }) {
           src={coverPhoto}
           alt={exactName}
           loading="lazy"
+          decoding="async"
           className="w-full h-full object-cover block"
         />
         {photoCount > 1 && (

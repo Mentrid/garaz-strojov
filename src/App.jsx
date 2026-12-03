@@ -48,6 +48,7 @@ import {
 } from './local-detector.js';
 import {
   compressImageFile,
+  prepareMachineImagePair,
   resolvePhotoLocation,
   reverseGeocodeSlovak,
 } from './exif-gps.js';
@@ -347,7 +348,10 @@ export default function App() {
   );
 
   const persistDraftMachineAndOpenDetail = useCallback(
-    async (targetDraft, { silentNavigation = false } = {}) => {
+    async (
+      targetDraft,
+      { silentNavigation = false, imageDataUrl = '', thumbDataUrl = '' } = {}
+    ) => {
       if (!targetDraft) return null;
       const isValidMachineResult =
         targetDraft.mode === 'gemini' &&
@@ -368,6 +372,15 @@ export default function App() {
       if (!silentNavigation) {
         triggerHaptic(30);
       }
+
+      const preparedMedia = await prepareMachineImagePair(
+        imageDataUrl || targetDraft.photoDataUrl || '',
+        thumbDataUrl || targetDraft.thumbDataUrl || ''
+      );
+      const resolvedImageUrl =
+        preparedMedia.imageDataUrl || targetDraft.photoDataUrl || '';
+      const resolvedThumbUrl =
+        preparedMedia.thumbDataUrl || targetDraft.thumbDataUrl || '';
 
       const isToy = isToyRecord(targetDraft);
       const recordId =
@@ -451,7 +464,9 @@ export default function App() {
         lat: isToy ? null : targetDraft.lat ?? 49.0558,
         lng: isToy ? null : targetDraft.lng ?? 20.2986,
         gpsSource: isToy ? '' : targetDraft.gpsSource || 'GPS',
-        photo: targetDraft.photoDataUrl,
+        photo: resolvedImageUrl,
+        imageUrl: resolvedImageUrl,
+        ...(resolvedThumbUrl ? { thumbUrl: resolvedThumbUrl } : {}),
         createdAt: targetDraft.createdAt || Date.now(),
       });
 
@@ -473,7 +488,11 @@ export default function App() {
             idx === editIdx
               ? {
                   ...entry,
-                  photo: targetDraft.photoDataUrl || entry.photo,
+                  photo: resolvedImageUrl || entry.photo,
+                  imageUrl: resolvedImageUrl || entry.imageUrl || entry.photo,
+                  ...(resolvedThumbUrl || entry.thumbUrl
+                    ? { thumbUrl: resolvedThumbUrl || entry.thumbUrl }
+                    : {}),
                   location: isToy ? '' : finalRecord.location,
                   lat: isToy ? null : finalRecord.lat,
                   lng: isToy ? null : finalRecord.lng,
@@ -488,9 +507,13 @@ export default function App() {
                 }
           );
           const cover = updatedEntries[0];
+          const coverImageUrl =
+            cover?.imageUrl || cover?.photo || finalRecord.imageUrl || finalRecord.photo;
           finalRecord = normalizeMachineRecord({
             ...finalRecord,
-            photo: cover?.photo || finalRecord.photo,
+            photo: coverImageUrl,
+            imageUrl: coverImageUrl,
+            ...(cover?.thumbUrl ? { thumbUrl: cover.thumbUrl } : {}),
             location: isToy ? '' : cover?.location || finalRecord.location,
             lat: isToy ? null : cover?.lat ?? finalRecord.lat,
             lng: isToy ? null : cover?.lng ?? finalRecord.lng,
@@ -513,7 +536,14 @@ export default function App() {
       const activeUser = auth.currentUser || currentUserRef.current;
       let savedRecord = finalRecord;
       try {
-        savedRecord = await saveMachineToDB(finalRecord, activeUser?.uid || null);
+        savedRecord = await saveMachineToDB(
+          finalRecord,
+          activeUser?.uid || null,
+          {
+            imageDataUrl: finalRecord.imageUrl || resolvedImageUrl,
+            thumbDataUrl: finalRecord.thumbUrl || resolvedThumbUrl,
+          }
+        );
       } catch (err) {
         setSyncInfo({
           state: 'error',
@@ -681,13 +711,14 @@ export default function App() {
         checkImageQuality(fileOrBlob),
         compressImageFile(fileOrBlob),
       ]);
-      const { photoDataUrl, aiBase64, mimeType } = compressed;
+      const { photoDataUrl, thumbDataUrl, aiBase64, mimeType } = compressed;
       const sessionToken = `${Date.now()}-${Math.random()}`;
 
       if (!qualityCheck.ok) {
         const rejectedDraft = {
           _sessionToken: sessionToken,
           photoDataUrl,
+          thumbDataUrl: thumbDataUrl || '',
           aiBase64: '',
           mimeType,
           analyzing: false,
@@ -709,6 +740,7 @@ export default function App() {
       const initialDraft = {
         _sessionToken: sessionToken,
         photoDataUrl,
+        thumbDataUrl: thumbDataUrl || '',
         aiBase64,
         mimeType,
         analyzing: true,
@@ -1792,7 +1824,9 @@ export default function App() {
       Math.min(Number(entryIndex) || 0, Math.max(0, entries.length - 1))
     );
     const activeEntry = entries[safeIdx] || {
-      photo: m.photo,
+      photo: m.imageUrl || m.photo,
+      imageUrl: m.imageUrl || m.photo,
+      thumbUrl: m.thumbUrl || '',
       location: m.location,
       lat: m.lat,
       lng: m.lng,
@@ -1809,7 +1843,8 @@ export default function App() {
       originalMachineName: m.originalMachineName || '',
       toyManufacturer: m.toyManufacturer || '',
       toyDimensions: m.toyDimensions || '',
-      photoDataUrl: activeEntry.photo || m.photo,
+      photoDataUrl: activeEntry.imageUrl || activeEntry.photo || m.imageUrl || m.photo,
+      thumbDataUrl: activeEntry.thumbUrl || m.thumbUrl || '',
       aiBase64: '',
       mimeType: 'image/jpeg',
       analyzing: false,
@@ -2042,7 +2077,9 @@ export default function App() {
             setDraft(null);
             setScreen(backScreen);
           }}
-          onSave={() => persistDraftMachineAndOpenDetail(draft)}
+          onSave={(preparedMedia) =>
+            persistDraftMachineAndOpenDetail(draft, preparedMedia || {})
+          }
           onCancel={() => {
             triggerHaptic(15);
             const cameFromParking = Boolean(draft.parkingId);
@@ -2064,6 +2101,8 @@ export default function App() {
             setMapModalMachine({
               exactName: draft.exactName,
               photo: draft.photoDataUrl,
+              imageUrl: draft.photoDataUrl,
+              thumbUrl: draft.thumbDataUrl || '',
               location: draft.location,
               lat: draft.lat,
               lng: draft.lng,
@@ -2091,7 +2130,9 @@ export default function App() {
               activeEntry
                 ? {
                     ...target,
-                    photo: activeEntry.photo || target.photo,
+                    photo: activeEntry.imageUrl || activeEntry.photo || target.imageUrl || target.photo,
+                    imageUrl: activeEntry.imageUrl || activeEntry.photo || target.imageUrl || target.photo,
+                    thumbUrl: activeEntry.thumbUrl || target.thumbUrl || '',
                     location: activeEntry.location || target.location,
                     lat: activeEntry.lat ?? target.lat,
                     lng: activeEntry.lng ?? target.lng,
@@ -2104,7 +2145,7 @@ export default function App() {
             triggerHaptic(16);
             const target = m || activeMachine;
             savePhotoToDeviceGallery(
-              activeEntry?.photo || target.photo,
+              activeEntry?.imageUrl || activeEntry?.photo || target.imageUrl || target.photo,
               target.exactName || target.name || 'stroj',
               showToast
             );

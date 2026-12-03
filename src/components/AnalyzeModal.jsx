@@ -14,6 +14,7 @@ import {
   setGeminiApiKey,
 } from '../gemini.js';
 import { COLOR_PRESETS, isToyRecord } from '../utils/garageHelpers.js';
+import { prepareMachineImagePair } from '../exif-gps.js';
 import SvgIcon from './SvgIcon.jsx';
 import FilterBar from './FilterBar.jsx';
 import AiDiagnosticsPanel from './AiDiagnosticsPanel.jsx';
@@ -23,6 +24,7 @@ function KidConfirmScreen({
   existingMatch,
   onUpdateDraft,
   onConfirmSave,
+  saving = false,
   onRetake,
   onClose,
 }) {
@@ -154,11 +156,18 @@ function KidConfirmScreen({
           <button
             id="btn-kid-confirm-save"
             type="button"
+            disabled={saving}
             onClick={onConfirmSave}
-            className="w-full min-h-[62px] border-0 rounded-[22px] px-4 text-[1.08rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-yellow"
+            className="w-full min-h-[62px] border-0 rounded-[22px] px-4 text-[1.08rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-yellow disabled:opacity-65 disabled:cursor-wait"
           >
             <SvgIcon name="ui-confirm-yes" className="w-8 h-8" />
-            <span>{existingMatch ? 'Áno, pridať fotku' : 'Áno, uložiť'}</span>
+            <span>
+              {saving
+                ? 'Ukladám...'
+                : existingMatch
+                ? 'Áno, pridať fotku'
+                : 'Áno, uložiť'}
+            </span>
           </button>
 
           <button
@@ -295,8 +304,27 @@ export default function AnalyzeModal({
 }) {
   const [inlineKey, setInlineKey] = useState(() => getGeminiApiKey());
   const [showKey, setShowKey] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    setIsSaving(false);
+  }, [draft?._sessionToken, draft?.existingId]);
 
   if (!draft) return null;
+
+  const handlePrepareAndSave = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      const prepared = await prepareMachineImagePair(
+        draft.photoDataUrl,
+        draft.thumbDataUrl || ''
+      );
+      await onSave(prepared);
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   if (!draft.isEditingExisting && !draft.analyzing) {
     if (draft.reviewMode === 'confirm') {
@@ -305,7 +333,8 @@ export default function AnalyzeModal({
           draft={draft}
           existingMatch={existingMatch}
           onUpdateDraft={onUpdateDraft}
-          onConfirmSave={onSave}
+          onConfirmSave={handlePrepareAndSave}
+          saving={isSaving}
           onRetake={onRetake}
           onClose={onCancel}
         />
@@ -1154,12 +1183,15 @@ export default function AnalyzeModal({
           <button
             id="btn-save-machine"
             type="button"
-            onClick={onSave}
-            className="w-full min-h-[64px] border-0 rounded-[22px] px-5 text-[1.12rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-orange mt-1"
+            disabled={isSaving}
+            onClick={handlePrepareAndSave}
+            className="w-full min-h-[64px] border-0 rounded-[22px] px-5 text-[1.12rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-orange disabled:opacity-65 disabled:cursor-wait mt-1"
           >
             <SvgIcon name="ui-confirm-yes" className="w-8 h-8" />
             <span>
-              {draft.isEditingExisting
+              {isSaving
+                ? 'Ukladám...'
+                : draft.isEditingExisting
                 ? 'Uložiť zmeny'
                 : existingMatch
                 ? 'Pridať do galérie stroja'

@@ -8,12 +8,20 @@ import {
   onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
-import { db as firestoreDb } from './firebase.js';
+import {
+  ref as storageRef,
+  uploadString,
+  getDownloadURL,
+} from 'firebase/storage';
+import { db as firestoreDb, storage as firebaseStorage } from './firebase.js';
 import {
   normalizeMachineRecord,
   getMachineEntries,
 } from './categories.js';
-import { recompressDataUrl } from './exif-gps.js';
+import {
+  recompressDataUrl,
+  generateThumbnailDataUrl,
+} from './exif-gps.js';
 
 const DB_NAME = 'garaz_strojov_db';
 const DB_VERSION = 6;
@@ -230,25 +238,141 @@ const RECOMPRESS_STEPS = [
   { maxDim: 480, quality: 0.48 },
 ];
 
+function isDataImageUrl(val) {
+  return typeof val === 'string' && val.startsWith('data:image/');
+}
+
+function sanitizeStorageSegment(str, fallback = 'img') {
+  const cleaned = String(str || '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  return cleaned || fallback;
+}
+
+async function uploadDataUrlToStorage(path, dataUrl) {
+  const fileRef = storageRef(firebaseStorage, path);
+  await uploadString(fileRef, dataUrl, 'data_url', {
+    contentType: 'image/jpeg',
+    cacheControl: 'public, max-age=31536000',
+  });
+  return getDownloadURL(fileRef);
+}
+
 /**
- * Pripraví záznam pre zápis do Firestore bez duplikácie Base64 fotky v entries[0]
- * (hlavná fotka je v `photo`, entries[0] ju automaticky preberá pri načítaní).
+ * Nahrá hlavný obrázok aj malý náhľad (`*_thumb.jpg`) do Firebase Storage
+ * a nahradí Base64 data URL za rýchle HTTPS odkazy (`imageUrl` + `thumbUrl`).
+ * Ak je zariadenie offline alebo Firebase Storage v projekte nie je aktívny/povolený,
+ * bezpečne vráti lokálne dáta, aby uloženie stroja nikdy nezlyhalo.
+ */
+export async function uploadMachineMediaToStorage(
+  rawMachine,
+  uid,
+  media = null
+) {
+  const normalized = normalizeMachineRecord(rawMachine);
+  if (
+    !uid ||
+    !firebaseStorage ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false)
+  ) {
+    return normalized;
+  }
+
+  const entries = getMachineEntries(normalized);
+  if (entries.length === 0) return normalized;
+
+  const safeMachineId = sanitizeStorageSegment(normalized.id, 'machine');
+  let changed = false;
+
+  const nextEntries = [];
+  for (let idx = 0; idx < entries.length; idx += 1) {
+    const entry = entries[idx];
+    let fullUrl =
+      (idx === 0 && media?.imageDataUrl) || entry.imageUrl || entry.photo || '';
+    let thumbUrl =
+      (idx === 0 && media?.thumbDataUrl) || entry.thumbUrl || '';
+
+    const needsFullUpload = isDataImageUrl(fullUrl);
+    if (needsFullUpload && !thumbUrl) {
+      thumbUrl = await generateThumbnailDataUrl(fullUrl);
+    }
+    const needsThumbUpload = isDataImageUrl(thumbUrl);
+
+    if (needsFullUpload || needsThumbUpload) {
+      const entryKey = sanitizeStorageSegment(entry.id, `photo_${idx}`);
+      const basePath = `users/${uid}/machines/${safeMachineId}/${entryKey}`;
+      try {
+        const [uploadedFullUrl, uploadedThumbUrl] = await Promise.all([
+          needsFullUpload
+            ? uploadDataUrlToStorage(`${basePath}.jpg`, fullUrl)
+            : Promise.resolve(fullUrl),
+          needsThumbUpload
+            ? uploadDataUrlToStorage(`${basePath}_thumb.jpg`, thumbUrl)
+            : Promise.resolve(thumbUrl),
+        ]);
+        fullUrl = uploadedFullUrl || fullUrl;
+        thumbUrl = uploadedThumbUrl || thumbUrl;
+        changed = true;
+      } catch (err) {
+        console.warn(
+          '[storage] Nepodarilo sa nahrať obrázok/náhľad do Firebase Storage (používam fallback):',
+          err?.code || err?.message || err
+        );
+      }
+    }
+
+    nextEntries.push({
+      ...entry,
+      photo: fullUrl,
+      imageUrl: fullUrl,
+      ...(thumbUrl ? { thumbUrl } : {}),
+    });
+  }
+
+  if (!changed) return normalized;
+
+  const cover = nextEntries[0];
+  return normalizeMachineRecord({
+    ...normalized,
+    photo: cover?.imageUrl || normalized.photo || '',
+    imageUrl: cover?.imageUrl || normalized.imageUrl || normalized.photo || '',
+    ...(cover?.thumbUrl ? { thumbUrl: cover.thumbUrl } : {}),
+    entries: nextEntries,
+  });
+}
+
+/**
+ * Pripraví záznam pre zápis do Firestore s oboma adresami `imageUrl` (veľký obrázok)
+ * aj `thumbUrl` (malý náhľad), bez zbytočnej duplikácie veľkých Base64 reťazcov pri offline fallbacku.
  */
 export function prepareMachineForFirestore(machine, uid = null) {
   const normalized = normalizeMachineRecord(machine);
   const entries = getMachineEntries(normalized);
-  const compactEntries = entries.map((entry, idx) =>
-    sanitizeForFirestore({
+  const coverImageUrl =
+    entries[0]?.imageUrl || entries[0]?.photo || normalized.imageUrl || normalized.photo || '';
+  const coverThumbUrl = entries[0]?.thumbUrl || normalized.thumbUrl || '';
+  const coverIsInlineDataUrl = isDataImageUrl(coverImageUrl);
+
+  const compactEntries = entries.map((entry, idx) => {
+    const entryImageUrl = entry.imageUrl || entry.photo || '';
+    const entryThumbUrl = entry.thumbUrl || '';
+    const skipDupCoverPhoto = idx === 0 && isDataImageUrl(entryImageUrl);
+    const skipDupCoverThumb = idx === 0 && isDataImageUrl(entryThumbUrl);
+    return sanitizeForFirestore({
       id: entry.id,
-      ...(idx > 0 ? { photo: entry.photo } : {}),
+      ...(!skipDupCoverPhoto
+        ? { imageUrl: entryImageUrl, photo: entryImageUrl }
+        : {}),
+      ...(entryThumbUrl && !skipDupCoverThumb ? { thumbUrl: entryThumbUrl } : {}),
       location: entry.location,
       lat: entry.lat,
       lng: entry.lng,
       gpsSource: entry.gpsSource,
       createdAt: entry.createdAt,
       ...(entry.aiDiagnostics ? { aiDiagnostics: entry.aiDiagnostics } : {}),
-    })
-  );
+    });
+  });
 
   const compactStats = Array.isArray(normalized.stats)
     ? normalized.stats.map((stat) =>
@@ -263,7 +387,10 @@ export function prepareMachineForFirestore(machine, uid = null) {
 
   return sanitizeForFirestore({
     ...normalized,
-    photo: entries[0]?.photo || normalized.photo || '',
+    imageUrl: coverImageUrl,
+    // Keep `photo` synced for backwards compatibility; omit duplicate inline Base64 if already in `imageUrl`
+    photo: coverIsInlineDataUrl ? undefined : coverImageUrl,
+    ...(coverThumbUrl ? { thumbUrl: coverThumbUrl } : {}),
     entries: compactEntries,
     ...(compactStats && compactStats.length > 0 ? { stats: compactStats } : {}),
     ...(normalized.aiDiagnostics
@@ -283,8 +410,8 @@ function estimatePayloadBytes(obj) {
 }
 
 /**
- * Zabezpečí, aby viac-fotkový záznam stroja bezpečne zapadol pod 1 MiB limit dokumentu vo Firestore
- * (cieľ < 880 kB) postupnou inteligentnou kompresiou fotografií v galérii.
+ * Zabezpečí, aby záznam stroja (pri offline / fallback uložení s inline Base64) bezpečne zapadol
+ * pod 1 MiB limit dokumentu vo Firestore (cieľ < 880 kB).
  */
 export async function fitMachineEntriesForFirestore(
   rawMachine,
@@ -292,7 +419,7 @@ export async function fitMachineEntriesForFirestore(
 ) {
   let machine = normalizeMachineRecord(rawMachine);
   let entries = getMachineEntries(machine);
-  if (entries.length <= 1) return machine;
+  if (entries.length === 0) return machine;
 
   if (estimatePayloadBytes(prepareMachineForFirestore(machine)) <= maxBytes) {
     return machine;
@@ -300,15 +427,24 @@ export async function fitMachineEntriesForFirestore(
 
   for (const step of RECOMPRESS_STEPS) {
     const nextEntries = await Promise.all(
-      entries.map(async (entry) => ({
-        ...entry,
-        photo: await recompressDataUrl(entry.photo, step.maxDim, step.quality),
-      }))
+      entries.map(async (entry) => {
+        const recompressed = await recompressDataUrl(
+          entry.imageUrl || entry.photo,
+          step.maxDim,
+          step.quality
+        );
+        return {
+          ...entry,
+          photo: recompressed,
+          imageUrl: recompressed,
+        };
+      })
     );
     entries = nextEntries;
     machine = normalizeMachineRecord({
       ...machine,
-      photo: entries[0]?.photo || machine.photo,
+      photo: entries[0]?.imageUrl || machine.photo,
+      imageUrl: entries[0]?.imageUrl || machine.imageUrl || machine.photo,
       entries,
     });
     if (estimatePayloadBytes(prepareMachineForFirestore(machine)) <= maxBytes) {
@@ -325,7 +461,8 @@ let syncRunCounter = 0;
 async function uploadMachinesSafely(uid, items) {
   for (const rawItem of items) {
     if (!rawItem?.id || isLegacySeedId(rawItem.id)) continue;
-    const item = await fitMachineEntriesForFirestore(rawItem);
+    const withStorageUrls = await uploadMachineMediaToStorage(rawItem, uid);
+    const item = await fitMachineEntriesForFirestore(withStorageUrls);
     try {
       const ref = doc(firestoreDb, 'users', uid, 'machines', item.id);
       await setDoc(ref, prepareMachineForFirestore(item, uid), { merge: true });
@@ -465,8 +602,20 @@ export async function syncUserGarage(user, { onMachines, onSyncState } = {}) {
   }
 }
 
-export async function saveMachineToDB(rawMachine, uid = null) {
-  const machine = await fitMachineEntriesForFirestore(rawMachine);
+export async function saveMachineToDB(rawMachine, uid = null, media = null) {
+  let machine = normalizeMachineRecord({
+    ...rawMachine,
+    ...(media?.imageDataUrl
+      ? { imageUrl: media.imageDataUrl, photo: media.imageDataUrl }
+      : {}),
+    ...(media?.thumbDataUrl ? { thumbUrl: media.thumbDataUrl } : {}),
+  });
+
+  if (uid) {
+    machine = await uploadMachineMediaToStorage(machine, uid, media);
+  }
+  machine = await fitMachineEntriesForFirestore(machine);
+
   const db = await openDB();
   await new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');

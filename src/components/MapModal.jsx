@@ -37,7 +37,12 @@ export default function MapModal({ machine, onClose }) {
         <div className="flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src={machine.photo || machine.photoDataUrl}
+              src={
+                machine.thumbUrl ||
+                machine.imageUrl ||
+                machine.photo ||
+                machine.photoDataUrl
+              }
               alt={exactName}
               className="w-[46px] h-[46px] rounded-[13px] object-cover shrink-0"
             />
