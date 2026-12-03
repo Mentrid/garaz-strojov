@@ -1605,5 +1605,32 @@ test('findDuplicateMachineByHash detects near-duplicate angles (<= 10 bits), ign
   assert.match(modalSrc, /Nahradiť pôvodnú/);
 });
 
+test('SplashScreen plays /intro.mp4 with required mobile/desktop layout, skip button, 400ms fade-out, 9s fallback, and App.jsx sessionStorage guard', () => {
+  assert.ok(
+    fs.existsSync(path.join(rootDir, 'public/intro.mp4')),
+    'public/intro.mp4 must exist'
+  );
+
+  const splashSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/SplashScreen.jsx'),
+    'utf8'
+  );
+  assert.match(splashSrc, /src="\/intro\.mp4"/);
+  assert.match(splashSrc, /\bautoPlay\b/);
+  assert.match(splashSrc, /\bmuted\b/);
+  assert.match(splashSrc, /\bplaysInline\b/);
+  assert.doesNotMatch(splashSrc, /\bloop\b/);
+  assert.match(splashSrc, /w-full h-full object-cover md:max-w-md md:object-contain/);
+  assert.match(splashSrc, /onEnded=/);
+  assert.match(splashSrc, /Preskočiť/);
+  assert.match(splashSrc, /SPLASH_FADE_MS = 400/);
+  assert.match(splashSrc, /SPLASH_FALLBACK_MS = 9000/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /sessionStorage\.getItem\('splashShown'\)/);
+  assert.match(appSrc, /sessionStorage\.setItem\('splashShown', '1'\)/);
+  assert.match(appSrc, /<SplashScreen\s+onFinish=/);
+});
+
 
 

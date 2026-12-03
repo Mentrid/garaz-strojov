@@ -1,4 +1,4 @@
-const CACHE_NAME = 'garaz-strojov-v16';
+const CACHE_NAME = 'garaz-strojov-v17';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -42,8 +42,13 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept Firebase Auth helper endpoints or backend API endpoints
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__/')) {
+  // Never intercept Firebase Auth helper endpoints, backend API endpoints, or video/Range requests
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/__/') ||
+    url.pathname.endsWith('.mp4') ||
+    request.headers.has('range')
+  ) {
     return;
   }
 

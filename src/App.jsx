@@ -95,6 +95,7 @@ import AnalyzeModal from './components/AnalyzeModal.jsx';
 import LiveCameraModal from './components/LiveCameraModal.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import NicknameModal from './components/NicknameModal.jsx';
+import SplashScreen from './components/SplashScreen.jsx';
 
 const MapModal = lazy(() => import('./components/MapModal.jsx'));
 
@@ -116,6 +117,13 @@ function formatCameraAccessError(err) {
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(() => {
+    try {
+      return sessionStorage.getItem('splashShown') !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [theme, setTheme] = useState(() => {
     try {
       return localStorage.getItem('garaz_theme') || 'dark';
@@ -2401,8 +2409,19 @@ export default function App() {
     );
   };
 
+  const handleSplashFinish = useCallback(() => {
+    try {
+      sessionStorage.setItem('splashShown', '1');
+    } catch {
+      // Ignore storage restrictions
+    }
+    setShowSplash(false);
+  }, []);
+
   return (
-    <div className="app-shell">
+    <>
+      {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
+      <div className="app-shell">
       <Header
         theme={theme}
         user={activeUser}
@@ -2599,6 +2618,7 @@ export default function App() {
           {toastMessage}
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }
