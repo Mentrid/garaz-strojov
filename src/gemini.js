@@ -749,6 +749,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
   const resolvedVisualClues =
     (typeof extra?.visualClues === 'string' && extra.visualClues.trim()) ||
     formatVisualCluesText(parsed?.visualClues);
+  const resolvedDiagnosticNotes = Array.isArray(extra?.diagnosticNotes)
+    ? extra.diagnosticNotes.map((n) => String(n || '').trim()).filter(Boolean)
+    : [];
   const aiDiagnostics = normalizeAiDiagnostics({
     modelUsed: resolvedModelUsed,
     escalated: resolvedEscalated,
@@ -758,6 +761,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
       parsed?.visualClues && typeof parsed.visualClues === 'object'
         ? parsed.visualClues
         : undefined,
+    ...(resolvedDiagnosticNotes.length > 0
+      ? { diagnosticNotes: resolvedDiagnosticNotes }
+      : {}),
   });
 
   return {
@@ -769,6 +775,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     confidence,
     confidenceLevel: resolvedConfidenceLevel,
     visualClues: resolvedVisualClues,
+    ...(resolvedDiagnosticNotes.length > 0
+      ? { diagnosticNotes: resolvedDiagnosticNotes }
+      : {}),
     ...(aiDiagnostics ? { aiDiagnostics } : {}),
     retryHint,
     isMachine,
@@ -912,6 +921,10 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
         escalated: Boolean(payload?.escalated),
         confidenceLevel: payload?.confidence,
         visualClues: payload?.visualClues,
+        ...(Array.isArray(payload?.diagnosticNotes) &&
+        payload.diagnosticNotes.length > 0
+          ? { diagnosticNotes: payload.diagnosticNotes }
+          : {}),
         ...quotaInfo,
       }
     );

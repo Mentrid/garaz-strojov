@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CATEGORY_GROUPS,
   getGroupById,
@@ -21,10 +21,17 @@ import AiDiagnosticsPanel from './AiDiagnosticsPanel.jsx';
 function KidConfirmScreen({
   draft,
   existingMatch,
+  onUpdateDraft,
   onConfirmSave,
   onRetake,
   onClose,
 }) {
+  const [isEditingName, setIsEditingName] = useState(false);
+
+  useEffect(() => {
+    setIsEditingName(false);
+  }, [draft._sessionToken]);
+
   const machineName = (draft.exactName || 'pracovný stroj').trim();
   const catVisual = getCategoryVisual(draft.category || 'Špeciálne stroje');
   const existingCount = existingMatch ? getMachineEntries(existingMatch).length : 0;
@@ -57,9 +64,74 @@ function KidConfirmScreen({
           </span>
         </div>
 
-        <h2 className="m-0 mt-1 text-[1.42rem] font-black tracking-[-0.02em] leading-[1.2] text-ink">
-          Je toto {machineName}?
-        </h2>
+        {isEditingName ? (
+          <div className="w-full mt-1 flex flex-col gap-1.5 text-left">
+            <label
+              htmlFor="input-kid-confirm-name"
+              className="text-[0.7rem] font-extrabold uppercase tracking-[0.04em] text-muted text-center"
+            >
+              Upraviť názov stroja pred uložením
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                id="input-kid-confirm-name"
+                type="text"
+                autoFocus
+                value={draft.exactName || ''}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  onUpdateDraft?.({ exactName: nextVal, name: nextVal });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setIsEditingName(false);
+                  }
+                }}
+                placeholder="napr. Yanmar ViO80, JCB 4CX..."
+                className="flex-1 min-w-0 border-2 border-brand-yellow rounded-[14px] bg-app text-ink px-3 py-2 text-[0.98rem] font-black outline-none select-text text-center"
+              />
+              <button
+                id="btn-kid-edit-name-done"
+                type="button"
+                onClick={() => setIsEditingName(false)}
+                aria-label="Potvrdiť upravený názov"
+                className="shrink-0 h-[42px] px-3 border-0 rounded-[14px] bg-brand-yellow text-on-yellow text-[0.82rem] font-black cursor-pointer"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="w-full mt-1 flex items-center justify-center gap-2">
+            <h2 className="m-0 text-[1.42rem] font-black tracking-[-0.02em] leading-[1.2] text-ink break-words">
+              Je toto {machineName}?
+            </h2>
+            <button
+              id="btn-kid-edit-name"
+              type="button"
+              onClick={() => setIsEditingName(true)}
+              aria-label="Upraviť názov stroja"
+              title="Upraviť názov stroja"
+              className="w-8 h-8 shrink-0 rounded-full bg-elevated border border-highest text-muted hover:text-ink hover:border-brand-yellow inline-flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                className="w-4 h-4"
+                aria-hidden="true"
+              >
+                <path
+                  d="M13.6 3.4a2.1 2.1 0 0 1 3 3L7.1 15.9l-4.1 1.1 1.1-4.1L13.6 3.4Z"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          </div>
+        )}
 
         {existingMatch && (
           <div className="w-full rounded-[16px] px-3 py-2 bg-brand-yellow/15 border border-brand-yellow/45 text-[0.8rem] font-extrabold text-heading">
@@ -232,6 +304,7 @@ export default function AnalyzeModal({
         <KidConfirmScreen
           draft={draft}
           existingMatch={existingMatch}
+          onUpdateDraft={onUpdateDraft}
           onConfirmSave={onSave}
           onRetake={onRetake}
           onClose={onCancel}

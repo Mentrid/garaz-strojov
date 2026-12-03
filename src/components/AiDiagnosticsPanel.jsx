@@ -164,6 +164,20 @@ export default function AiDiagnosticsPanel({
               )}
             </div>
           )}
+
+          {Array.isArray(diag.diagnosticNotes) &&
+            diag.diagnosticNotes.length > 0 && (
+              <div className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1">
+                <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-amber-500">
+                  Poznámky k výberu modelu / eskalácii
+                </span>
+                <ul className="m-0 pl-4 flex flex-col gap-0.5 text-[0.72rem] font-semibold leading-[1.35] text-muted break-words">
+                  {diag.diagnosticNotes.map((note, idx) => (
+                    <li key={idx}>{note}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
         </div>
       )}
     </div>

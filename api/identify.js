@@ -31,8 +31,8 @@ const SERVER_MODEL_CHAIN = [
 ];
 const PRO_ESCALATION_MODEL = 'gemini-4-argon';
 const PRIMARY_RETRY_DELAY_MS = 600;
-const GEMINI_REQUEST_TIMEOUT_MS = 25000;
-const PRO_ESCALATION_TIMEOUT_MS = 30000;
+const GEMINI_REQUEST_TIMEOUT_MS = 35000;
+const PRO_ESCALATION_TIMEOUT_MS = 40000;
 
 const FALLBACK_GROUP_IDS = ['stavba', 'nakladiaky', 'pole-les', 'mesto-zima'];
 const FALLBACK_SUBCATEGORY_NAMES = [
@@ -583,7 +583,7 @@ const RENTAL_COMPANY_BRAND_REGEX =
   /\b(loxam|boels|ramirent|kiloutou|zeppelin\s*rental|sunbelt|hss\s*hire|cramo)\b/i;
 
 const GENERIC_ONLY_NAME_REGEX =
-  /^(?:(?:zlty|zlta|zlte|oranzovy|oranzova|oranzove|cerveny|cervena|cervene|zeleny|zelena|zelene|modry|modra|modre|biely|biela|biele|cierny|cierna|cierne|sivy|siva|sive|stavebny|stavebna|stavebne|pasovy|pasova|pasove|kolesovy|kolesova|kolesove|velky|velka|maly|mala|mini|kompaktny|kompaktna)\s+)*(?:traktor\s*bager|traktorbager|bager|minibager|rypadlo|nakladac|buldozer|zeriav|autozeriav|plosina|miesacka|domiesavac|autodomiesavac|betonpumpa|valec|finiser|grejder|sklapac|damper|kamion|valnik|tahac|cisterna|odtahovka|prepravnik|vozik|vysokozdvizny\s*vozik|traktor|kombajn|rezacka|harvester|vyvazacka|kosacka|malotraktor|smetiar|smetiarske\s*auto|zametacie\s*auto|snezny\s*pluh|sypac|ratrak|pracovny\s*stroj|hrackarsky\s*stroj|nakladne\s*auto)$/i;
+  /^(?:(?:zlty|zlta|zlte|oranzovy|oranzova|oranzove|cerveny|cervena|cervene|zeleny|zelena|zelene|modry|modra|modre|biely|biela|biele|cierny|cierna|cierne|sivy|siva|sive|stavebny|stavebna|stavebne|pasovy|pasova|pasove|kolesovy|kolesova|kolesove|velky|velka|maly|mala|mini|kompaktny|kompaktna|celny|celna|celne|teleskopicky|teleskopicka|klbovy|klbova|smykom|riadeny|riadena|terenny|terenna|skladovy|skladova|lesny|lesna|zahradny|zahradna|komunalny|komunalna|mestsky|mestska|zimny|zimna|horsky|horska|polnohospodarsky|polnohospodarska|smetiarsky|smetiarska|zametaci|zametacia|nakladny|nakladna|nakladne|pracovny|pracovna|hrackarsky|hrackarska|neznamy|neznama|nezname)\s+)*(?:traktor\s*bager|traktorbager|rypadlo[\s-]*nakladac|bager\s+na\s+pasoch|bager|minibager|rypadlo|nakladac|manipulator|buldozer|zeriav|autozeriav|plosina|miesacka|domiesavac|autodomiesavac|betonpumpa|valec|finiser|grejder|sklapac|vyklapac|damper|kamion|valnik|tahac|cisterna|odtahovka|prepravnik|vozik|vysokozdvizny\s*vozik|traktor|kombajn|rezacka|harvester|vyvazacka|kosacka|malotraktor|smetiar|smetiarske\s*auto|zametacie\s*auto|snezny\s*pluh|sypac|ratrak|pracovny\s*stroj|hrackarsky\s*stroj|nakladne\s*auto|nakladiak|stroj|vozidlo|auto)$/i;
 
 export function normalizeConfidenceLevel(rawConfidence, status = 'ok') {
   if (typeof rawConfidence === 'string') {
@@ -611,34 +611,40 @@ function isGenericOrMissingBrandModelName(name) {
 }
 
 /**
- * Rozhodne, či sa má výsledok zo základného modelu (`gemini-3.8-flash`) automaticky
- * eskalovať na výkonnejší model `gemini-4-argon`.
- * Eskaluje sa, keď je na fotke stroj (`isMachine: true`) a zároveň:
- *  - `confidence === "low"`, ALEBO
- *  - pri reálnom stroji chýba konkrétna značka/model (alebo ide iba o názov požičovne či všeobecný typ stroja).
+ * Vráti dôvod eskalácie na výkonnejší model `gemini-4-argon`, alebo prázdny reťazec ak eskalácia nie je potrebná.
+ * Spúšťa sa po primárnom modeli (`gemini-3.8-flash`) aj po fallback modeli (`gemini-3.5-flash-lite`).
  */
-export function shouldEscalateToProModel(parsed) {
-  if (!parsed || typeof parsed !== 'object') return false;
+export function getEscalationReason(parsed) {
+  if (!parsed || typeof parsed !== 'object') return '';
   const status = String(parsed.status || '').trim().toLowerCase();
   const isMachine = parsed.isMachine === true || status === 'ok';
-  if (!isMachine || (status && status !== 'ok')) return false;
+  if (!isMachine || (status && status !== 'ok')) return '';
 
   const confLevel = normalizeConfidenceLevel(parsed.confidence, status || 'ok');
-  if (confLevel === 'low') return true;
+  if (confLevel === 'low') return 'confidence=low';
 
   // Pri bežnej hračke neeskaluj len kvôli chýbajúcemu OEM kódu modelu (eskaluj iba pri confidence === "low")
-  if (parsed.isToyOrModel === true) return false;
+  if (parsed.isToyOrModel === true) return '';
 
   const brand = String(parsed.brand || '').trim();
   const model = String(parsed.model || '').trim();
   const name = String(parsed.name || parsed.exactName || '').trim();
 
-  if (!brand || RENTAL_COMPANY_BRAND_REGEX.test(brand)) return true;
-  if (isGenericOrMissingBrandModelName(name)) return true;
-  if (RENTAL_COMPANY_BRAND_REGEX.test(name) && !model) return true;
-  if (!model) return true;
+  if (!brand || isGenericOrMissingBrandModelName(brand)) return 'missing_brand';
+  if (RENTAL_COMPANY_BRAND_REGEX.test(brand)) return 'rental_brand';
+  if (isGenericOrMissingBrandModelName(name)) return 'generic_name';
+  if (RENTAL_COMPANY_BRAND_REGEX.test(name) && !model) return 'rental_name_without_model';
+  if (!model) return 'missing_model';
 
-  return false;
+  return '';
+}
+
+/**
+ * Rozhodne, či sa má výsledok zo základného modelu (`gemini-3.8-flash` alebo fallback `gemini-3.5-flash-lite`)
+ * automaticky eskalovať na výkonnejší model `gemini-4-argon`.
+ */
+export function shouldEscalateToProModel(parsed) {
+  return Boolean(getEscalationReason(parsed));
 }
 
 function getTodayUtcDateString() {
@@ -773,33 +779,118 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Chýba obrázok stroja (imageBase64).' });
   }
 
-  // 5. Call Google Gemini Vision REST API with short retry + fallback chain on 503 / 429 / 404
+  // 5. Call Google Gemini Vision REST API with short retry, parameter fallback & model fallback chain
   let parsedResult = null;
   let usedModel = SERVER_MODEL_CHAIN[0];
   let lastApiErr = null;
   let lastStatus = 500;
+  const diagnosticNotes = [];
 
-  const geminiRequestBody = JSON.stringify({
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          { text: promptText },
-          {
-            inlineData: {
-              mimeType,
-              data: imageBase64,
-            },
-          },
-        ],
-      },
-    ],
-    generationConfig: {
-      temperature: 0.15,
+  const buildGeminiRequestBody = ({
+    includeTemperature = true,
+    thinkingLevel = null,
+  } = {}) => {
+    const generationConfig = {
+      ...(includeTemperature ? { temperature: 0.15 } : {}),
+      ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
-    },
-  });
+    };
+    return JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: promptText },
+            {
+              inlineData: {
+                mimeType,
+                data: imageBase64,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig,
+    });
+  };
+
+  const invokeGeminiModelOnce = async (
+    modelId,
+    { includeTemperature = true, thinkingLevel = null, timeoutMs = GEMINI_REQUEST_TIMEOUT_MS } = {}
+  ) => {
+    const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(
+      modelId
+    )}:generateContent`;
+    const runFetch = async (opts) => {
+      const fetchOptions = {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiApiKey,
+        },
+        body: buildGeminiRequestBody(opts),
+      };
+      if (typeof AbortSignal?.timeout === 'function') {
+        fetchOptions.signal = AbortSignal.timeout(timeoutMs);
+      }
+      return fetch(endpoint, fetchOptions);
+    };
+
+    let currentOpts = { includeTemperature, thinkingLevel };
+    let res = await runFetch(currentOpts);
+
+    // If a Gemini 3.8 / 4 model rejects deprecated sampling or thinkingConfig params with HTTP 400,
+    // log the exact API error and retry once without the rejected field.
+    if (!res.ok && res.status === 400) {
+      const errPayload = await res.json().catch(() => ({}));
+      const errMsg = errPayload?.error?.message || 'HTTP 400 Bad Request';
+      console.error(
+        `[identify] Model ${modelId} returned HTTP 400 with params ${JSON.stringify(
+          currentOpts
+        )}: ${errMsg}`
+      );
+      const rejectsThinking = /thinking/i.test(errMsg);
+      const rejectsTemp = /temperature|sampling/i.test(errMsg);
+      if (
+        (rejectsThinking && currentOpts.thinkingLevel) ||
+        (rejectsTemp && currentOpts.includeTemperature)
+      ) {
+        currentOpts = {
+          includeTemperature: rejectsTemp ? false : currentOpts.includeTemperature,
+          thinkingLevel: rejectsThinking ? null : currentOpts.thinkingLevel,
+        };
+        diagnosticNotes.push(
+          `${modelId}: HTTP 400 (${errMsg}) -> opakujem bez nepodporovaného parametra`
+        );
+        res = await runFetch(currentOpts);
+      } else {
+        return { res, preReadError: { errPayload, errMsg } };
+      }
+    }
+
+    return { res, preReadError: null };
+  };
+
+  const extractParsedResult = (geminiJson, modelId) => {
+    if (!geminiJson || typeof geminiJson !== 'object') {
+      throw new Error(`Model ${modelId} vrátil neplatnú JSON odpoveď.`);
+    }
+    if (geminiJson?.promptFeedback?.blockReason) {
+      throw new Error(
+        `Model ${modelId} zablokoval požiadavku (${geminiJson.promptFeedback.blockReason}).`
+      );
+    }
+    const candidate = geminiJson?.candidates?.[0];
+    const parts = candidate?.content?.parts || [];
+    const textPart =
+      parts.find((p) => typeof p.text === 'string' && !p.thought) || parts[0];
+    if (!textPart?.text) {
+      const reason = candidate?.finishReason || 'NO_CONTENT';
+      throw new Error(`Model ${modelId} nevrátil text odpovede (${reason}).`);
+    }
+    return parseJsonSafely(textPart.text);
+  };
 
   const retryDelayMs = Number(
     process.env.GEMINI_RETRY_DELAY_MS ?? PRIMARY_RETRY_DELAY_MS
@@ -808,31 +899,35 @@ export default async function handler(req, res) {
   outerModelLoop: for (let i = 0; i < SERVER_MODEL_CHAIN.length; i++) {
     const modelId = SERVER_MODEL_CHAIN[i];
     const maxAttempts = i === 0 ? 2 : 1;
+    // Gemini 3.8 Flash defaults to medium thinking which can spike latency with responseSchema;
+    // using low thinking keeps primary vision identification fast and reliable.
+    const modelThinkingLevel = modelId === 'gemini-3.8-flash' ? 'low' : null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(
-          modelId
-        )}:generateContent`;
-        const fetchOptions = {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': geminiApiKey,
-          },
-          body: geminiRequestBody,
-        };
-        if (typeof AbortSignal?.timeout === 'function') {
-          fetchOptions.signal = AbortSignal.timeout(GEMINI_REQUEST_TIMEOUT_MS);
-        }
-        const geminiRes = await fetch(endpoint, fetchOptions);
+        const { res: geminiRes, preReadError } = await invokeGeminiModelOnce(
+          modelId,
+          {
+            includeTemperature: true,
+            thinkingLevel: modelThinkingLevel,
+            timeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
+          }
+        );
 
         if (!geminiRes.ok) {
-          const errPayload = await geminiRes.json().catch(() => ({}));
-          const errMsg = errPayload?.error?.message || `HTTP ${geminiRes.status}`;
+          const errPayload =
+            preReadError?.errPayload || (await geminiRes.json().catch(() => ({})));
+          const errMsg =
+            preReadError?.errMsg ||
+            errPayload?.error?.message ||
+            `HTTP ${geminiRes.status}`;
           lastStatus = geminiRes.status;
           lastApiErr = new Error(
             `Model ${modelId} (HTTP ${geminiRes.status}): ${errMsg}`
+          );
+
+          console.error(
+            `[identify] Primary/fallback model ${modelId} failed (attempt ${attempt}/${maxAttempts}, HTTP ${geminiRes.status}): ${errMsg}`
           );
 
           const isFatalKeyError =
@@ -864,8 +959,10 @@ export default async function handler(req, res) {
           if (
             isServerOverload ||
             geminiRes.status === 429 ||
-            geminiRes.status === 404
+            geminiRes.status === 404 ||
+            geminiRes.status === 400
           ) {
+            diagnosticNotes.push(`${modelId}: HTTP ${geminiRes.status} (${errMsg})`);
             continue outerModelLoop;
           }
 
@@ -875,31 +972,25 @@ export default async function handler(req, res) {
         }
 
         const geminiJson = await geminiRes.json().catch(() => null);
-        if (!geminiJson || typeof geminiJson !== 'object') {
-          throw new Error(`Model ${modelId} vrátil neplatnú JSON odpoveď.`);
-        }
-        if (geminiJson?.promptFeedback?.blockReason) {
-          throw new Error(
-            `Model ${modelId} zablokoval požiadavku (${geminiJson.promptFeedback.blockReason}).`
-          );
-        }
-        const candidate = geminiJson?.candidates?.[0];
-        const parts = candidate?.content?.parts || [];
-        const textPart =
-          parts.find((p) => typeof p.text === 'string' && !p.thought) || parts[0];
-        if (!textPart?.text) {
-          const reason = candidate?.finishReason || 'NO_CONTENT';
-          throw new Error(`Model ${modelId} nevrátil text odpovede (${reason}).`);
-        }
-        parsedResult = parseJsonSafely(textPart.text);
+        parsedResult = extractParsedResult(geminiJson, modelId);
         usedModel = modelId;
         break outerModelLoop;
       } catch (err) {
         lastApiErr = err;
-        if (attempt < maxAttempts && retryDelayMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        console.error(
+          `[identify] Model ${modelId} threw error (attempt ${attempt}/${maxAttempts}): ${
+            err?.message || err
+          }`
+        );
+        if (attempt < maxAttempts) {
+          if (retryDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          }
           continue;
         }
+        diagnosticNotes.push(
+          `${modelId}: ${err?.message || 'sieťová chyba / timeout'}`
+        );
       }
     }
   }
@@ -917,45 +1008,58 @@ export default async function handler(req, res) {
     });
   }
 
-  // 5b. Automatic escalation to `gemini-4-argon` when fast model is uncertain (`confidence === "low"`)
-  // or failed to identify a concrete real-machine brand/model (same image, prompt & temperature: 0.15).
-  // Falls back safely to the original Flash result if `gemini-4-argon` fails (timeout, rate-limit, etc.).
+  // 5b. Automatic escalation to `gemini-4-argon` ALWAYS when either primary (`gemini-3.8-flash`)
+  // or fallback (`gemini-3.5-flash-lite`) returns `isMachine: true` with `confidence === "low"`
+  // or without a concrete brand/model (e.g. generic "Pásové rýpadlo").
+  // Falls back safely to the original result if `gemini-4-argon` fails, logging the exact error.
   let escalated = false;
-  if (shouldEscalateToProModel(parsedResult)) {
+  const escalationReason = getEscalationReason(parsedResult);
+  if (escalationReason) {
+    console.info(
+      `[identify] Escalating from ${usedModel} to ${PRO_ESCALATION_MODEL} (reason: ${escalationReason})`
+    );
     try {
-      const proEndpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(
-        PRO_ESCALATION_MODEL
-      )}:generateContent`;
-      const proFetchOptions = {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': geminiApiKey,
-        },
-        body: geminiRequestBody,
-      };
-      if (typeof AbortSignal?.timeout === 'function') {
-        proFetchOptions.signal = AbortSignal.timeout(PRO_ESCALATION_TIMEOUT_MS);
-      }
-      const proRes = await fetch(proEndpoint, proFetchOptions);
+      const { res: proRes, preReadError } = await invokeGeminiModelOnce(
+        PRO_ESCALATION_MODEL,
+        {
+          includeTemperature: true,
+          thinkingLevel: null,
+          timeoutMs: PRO_ESCALATION_TIMEOUT_MS,
+        }
+      );
       if (proRes.ok) {
         const proJson = await proRes.json().catch(() => null);
-        if (proJson && typeof proJson === 'object' && !proJson?.promptFeedback?.blockReason) {
-          const proCandidate = proJson?.candidates?.[0];
-          const proParts = proCandidate?.content?.parts || [];
-          const proTextPart =
-            proParts.find((p) => typeof p.text === 'string' && !p.thought) || proParts[0];
-          if (proTextPart?.text) {
-            const proParsed = parseJsonSafely(proTextPart.text);
-            if (proParsed && typeof proParsed === 'object') {
-              parsedResult = proParsed;
-              usedModel = PRO_ESCALATION_MODEL;
-              escalated = true;
-            }
-          }
+        const proParsed = extractParsedResult(proJson, PRO_ESCALATION_MODEL);
+        if (proParsed && typeof proParsed === 'object') {
+          parsedResult = proParsed;
+          usedModel = PRO_ESCALATION_MODEL;
+          escalated = true;
         }
+      } else {
+        const proErrPayload =
+          preReadError?.errPayload || (await proRes.json().catch(() => ({})));
+        const proErrMsg =
+          preReadError?.errMsg ||
+          proErrPayload?.error?.message ||
+          `HTTP ${proRes.status}`;
+        console.error(
+          `[identify] Escalation to ${PRO_ESCALATION_MODEL} failed (HTTP ${proRes.status}): ${proErrMsg}`
+        );
+        diagnosticNotes.push(
+          `Eskalácia ${PRO_ESCALATION_MODEL}: HTTP ${proRes.status} (${proErrMsg})`
+        );
       }
-    } catch {
+    } catch (proErr) {
+      console.error(
+        `[identify] Escalation to ${PRO_ESCALATION_MODEL} threw error: ${
+          proErr?.message || proErr
+        }`
+      );
+      diagnosticNotes.push(
+        `Eskalácia ${PRO_ESCALATION_MODEL}: ${
+          proErr?.message || 'sieťová chyba / timeout'
+        }`
+      );
       // Safe fallback: keep original result from gemini-3.8-flash / gemini-3.5-flash-lite
     }
   }
@@ -1121,6 +1225,7 @@ export default async function handler(req, res) {
     escalated,
     confidence: finalConfidence,
     visualClues: visualCluesText,
+    ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     unlimited: isUnlimited,
     remaining,
     limit: DAILY_LIMIT,

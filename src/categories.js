@@ -870,12 +870,18 @@ export function normalizeAiDiagnostics(source) {
     base.status ?? source.status ?? 'ok'
   );
 
+  const rawNotes = base.diagnosticNotes ?? source.diagnosticNotes;
+  const diagnosticNotes = Array.isArray(rawNotes)
+    ? rawNotes.map((n) => String(n || '').trim()).filter(Boolean)
+    : [];
+
   return {
     modelUsed: modelUsed || 'neznámy model',
     escalated: Boolean(base.escalated ?? source.escalated),
     confidence,
     visualClues: visualCluesText,
     ...(visualCluesDetails ? { visualCluesDetails } : {}),
+    ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
   };
 }
 

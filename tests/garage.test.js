@@ -942,6 +942,118 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates to gemini-4-argon
     assert.equal(resD.out.body.modelUsed, 'gemini-3.5-flash-lite');
     assert.equal(resD.out.body.usedModel, 'gemini-3.5-flash-lite');
     assert.equal(resD.out.body.escalated, false);
+    assert.ok(Array.isArray(resD.out.body.diagnosticNotes));
+    assert.equal(resD.out.body.diagnosticNotes.length > 0, true);
+
+    // Case E: gemini-3.8-flash fails -> falls back to gemini-3.5-flash-lite returning generic "Pásové rýpadlo"
+    // -> MUST still escalate to gemini-4-argon and return modelUsed="gemini-4-argon", escalated=true
+    const genericExcavatorJson = {
+      ...flashLowJson,
+      brand: '',
+      model: '',
+      name: 'Pásové rýpadlo',
+      exactName: 'Pásové rýpadlo',
+      confidence: 'medium',
+    };
+    const yanmarArgonJson = {
+      ...genericExcavatorJson,
+      brand: 'Yanmar',
+      model: 'ViO80',
+      name: 'Yanmar ViO80',
+      exactName: 'Yanmar ViO80',
+      confidence: 'high',
+    };
+    const calledModelsE = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-3.8-flash:generateContent')) {
+        calledModelsE.push('gemini-3.8-flash');
+        return new Response(
+          JSON.stringify({ error: { message: 'Quota exceeded for gemini-3.8-flash' } }),
+          { status: 429 }
+        );
+      }
+      if (u.includes('gemini-3.5-flash-lite:generateContent')) {
+        calledModelsE.push('gemini-3.5-flash-lite');
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(genericExcavatorJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-argon:generateContent')) {
+        calledModelsE.push('gemini-4-argon');
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(yanmarArgonJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const resE = makeRes();
+    await identifyHandler(makeReq(), resE);
+    assert.equal(resE.out.statusCode, 200);
+    assert.deepEqual(calledModelsE, [
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-4-argon',
+    ]);
+    assert.equal(resE.out.body.modelUsed, 'gemini-4-argon');
+    assert.equal(resE.out.body.escalated, true);
+    assert.equal(resE.out.body.result.exactName, 'Yanmar ViO80');
+    assert.ok(
+      resE.out.body.diagnosticNotes.some((n) => n.includes('gemini-3.8-flash'))
+    );
+
+    // Case F: gemini-3.8-flash rejects thinkingConfig with HTTP 400 -> retries cleanly on gemini-3.8-flash without falling back
+    let flash400Calls = 0;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-3.8-flash:generateContent')) {
+        flash400Calls += 1;
+        const cfg = JSON.parse(init.body).generationConfig;
+        if (cfg.thinkingConfig) {
+          return new Response(
+            JSON.stringify({ error: { message: 'Unsupported field thinkingConfig' } }),
+            { status: 400 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(argonHighJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Should not fall back when HTTP 400 retry succeeds: ${u}`);
+    };
+
+    const resF = makeRes();
+    await identifyHandler(makeReq(), resF);
+    assert.equal(resF.out.statusCode, 200);
+    assert.equal(flash400Calls, 2);
+    assert.equal(resF.out.body.modelUsed, 'gemini-3.8-flash');
+    assert.equal(resF.out.body.escalated, false);
   } finally {
     globalThis.fetch = prevFetch;
     if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
