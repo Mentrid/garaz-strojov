@@ -28,7 +28,7 @@ const SERVER_MODEL_CHAIN = [PRIMARY_MODEL];
 const ESCALATION_MODEL_CHAIN = [];
 export const ESCALATION_CONFIDENCE_THRESHOLD = 0.85;
 const PRIMARY_RETRY_DELAY_MS = 600;
-const GEMINI_REQUEST_TIMEOUT_MS = 35000;
+const GEMINI_REQUEST_TIMEOUT_MS = 50000;
 const PRO_ESCALATION_TIMEOUT_MS = 40000;
 
 const FALLBACK_GROUP_IDS = ['stavba', 'nakladiaky', 'pole-les', 'mesto-zima'];
@@ -864,7 +864,7 @@ export default async function handler(req, res) {
     thinkingLevel = null,
   } = {}) => {
     const generationConfig = {
-      ...(includeTemperature ? { temperature: 0.15 } : {}),
+      ...(includeTemperature ? { temperature: 0.1 } : {}),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       ...(includeResponseSchema ? { responseSchema: RESPONSE_SCHEMA } : {}),
@@ -999,7 +999,7 @@ export default async function handler(req, res) {
   outerModelLoop: for (let i = 0; i < SERVER_MODEL_CHAIN.length; i++) {
     const modelId = SERVER_MODEL_CHAIN[i];
     const maxAttempts = i === 0 ? 2 : 1;
-    const modelThinkingLevel = modelId === 'gemini-4-neon' ? 'low' : null;
+    const modelThinkingLevel = modelId === 'gemini-4-neon' ? 'medium' : null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {

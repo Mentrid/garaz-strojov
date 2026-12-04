@@ -561,7 +561,7 @@ test('AI image payload resolution (1600px @ 0.85), temperature 0.15, forced visu
       idxVisual > 0 && idxVisual < idxBrand && idxBrand < idxModel && idxModel < idxName,
       `Expected visualClues -> brand -> model -> name ordering in ${label}`
     );
-    assert.ok(src.includes('temperature: 0.15'), `Missing temperature 0.15 in ${label}`);
+    assert.match(src, /temperature:\s*0\.15?\b/, `Missing low temperature (0.1/0.15) in ${label}`);
     assert.ok(src.includes("responseMimeType: 'application/json'"), `Missing JSON mimeType in ${label}`);
     assert.ok(
       src.includes('Loxam') && src.includes('Boels') && src.includes('Ramirent'),
@@ -572,6 +572,11 @@ test('AI image payload resolution (1600px @ 0.85), temperature 0.15, forced visu
       `Missing confidence enum ['high', 'medium', 'low'] in ${label}`
     );
   }
+  assert.ok(apiSrc.includes('temperature: 0.1'), 'Expected temperature: 0.1 in api/identify.js');
+  assert.ok(
+    apiSrc.includes('GEMINI_REQUEST_TIMEOUT_MS = 50000'),
+    'Expected GEMINI_REQUEST_TIMEOUT_MS = 50000 in api/identify.js'
+  );
   assert.ok(!apiSrc.includes('firebase-admin'));
 });
 
@@ -803,7 +808,7 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     assert.match(apiSrc, /gemini-4-neon/);
     assert.doesNotMatch(apiSrc, /gemini-3\.5-flash-lite/);
 
-    // Case A: standard identification calls gemini-4-neon with temperature 0.15, thinkingLevel 'low', and returns full JSON schema
+    // Case A: standard identification calls gemini-4-neon with temperature 0.1, thinkingLevel 'medium', and returns full JSON schema
     const calledModelsA = [];
     const seenTempsA = [];
     const seenThinkingA = [];
@@ -836,8 +841,8 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     await identifyHandler(makeReq(), resA);
     assert.equal(resA.out.statusCode, 200);
     assert.deepEqual(calledModelsA, ['gemini-4-neon']);
-    assert.deepEqual(seenTempsA, [0.15]);
-    assert.deepEqual(seenThinkingA, [{ thinkingLevel: 'low' }]);
+    assert.deepEqual(seenTempsA, [0.1]);
+    assert.deepEqual(seenThinkingA, [{ thinkingLevel: 'medium' }]);
     assert.equal(resA.out.body.modelUsed, 'gemini-4-neon');
     assert.equal(resA.out.body.usedModel, 'gemini-4-neon');
     assert.equal(resA.out.body.escalated, false);
