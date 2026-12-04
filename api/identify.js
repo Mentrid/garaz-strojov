@@ -999,7 +999,7 @@ export default async function handler(req, res) {
   outerModelLoop: for (let i = 0; i < SERVER_MODEL_CHAIN.length; i++) {
     const modelId = SERVER_MODEL_CHAIN[i];
     const maxAttempts = i === 0 ? 2 : 1;
-    const modelThinkingLevel = null;
+    const modelThinkingLevel = modelId === 'gemini-4-neon' ? 'low' : null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {

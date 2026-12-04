@@ -803,9 +803,10 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     assert.match(apiSrc, /gemini-4-neon/);
     assert.doesNotMatch(apiSrc, /gemini-3\.5-flash-lite/);
 
-    // Case A: standard identification calls gemini-4-neon with temperature 0.15 and returns full JSON schema
+    // Case A: standard identification calls gemini-4-neon with temperature 0.15, thinkingLevel 'low', and returns full JSON schema
     const calledModelsA = [];
     const seenTempsA = [];
+    const seenThinkingA = [];
     globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
@@ -818,7 +819,9 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
       }
       if (u.includes('gemini-4-neon:generateContent')) {
         calledModelsA.push('gemini-4-neon');
-        seenTempsA.push(JSON.parse(init.body).generationConfig.temperature);
+        const genCfg = JSON.parse(init.body).generationConfig;
+        seenTempsA.push(genCfg.temperature);
+        seenThinkingA.push(genCfg.thinkingConfig);
         return new Response(
           JSON.stringify({
             candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
@@ -834,6 +837,7 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     assert.equal(resA.out.statusCode, 200);
     assert.deepEqual(calledModelsA, ['gemini-4-neon']);
     assert.deepEqual(seenTempsA, [0.15]);
+    assert.deepEqual(seenThinkingA, [{ thinkingLevel: 'low' }]);
     assert.equal(resA.out.body.modelUsed, 'gemini-4-neon');
     assert.equal(resA.out.body.usedModel, 'gemini-4-neon');
     assert.equal(resA.out.body.escalated, false);
