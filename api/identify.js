@@ -551,23 +551,40 @@ async function writeDailyLimitCount(
   }
 }
 
-function parseJsonSafely(rawText) {
-  const trimmed = (rawText || '').trim();
+export function parseJsonSafely(rawText) {
+  const trimmed = String(rawText || '')
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+    .trim();
   if (!trimmed) throw new Error('Prázdna odpoveď z modelu Gemini.');
   let parsed;
   try {
     parsed = JSON.parse(trimmed);
   } catch {
-    const cleaned = trimmed
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-    const firstBrace = cleaned.indexOf('{');
-    const lastBrace = cleaned.lastIndexOf('}');
-    if (firstBrace >= 0 && lastBrace > firstBrace) {
-      parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
-    } else {
-      throw new Error('Odpoveď AI nebola v platnom JSON formáte.');
+    // Support fenced ```json ... ``` blocks anywhere inside prose/thinking preamble
+    const fencedMatches = [...trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)\s*```/gi)];
+    for (let i = fencedMatches.length - 1; i >= 0; i -= 1) {
+      const candidate = (fencedMatches[i]?.[1] || '').trim();
+      if (!candidate) continue;
+      try {
+        parsed = JSON.parse(candidate);
+        break;
+      } catch {
+        // Try earlier fenced block or brace slicing
+      }
+    }
+
+    if (!parsed) {
+      const cleaned = trimmed
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      if (firstBrace >= 0 && lastBrace > firstBrace) {
+        parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      } else {
+        throw new Error('Odpoveď AI nebola v platnom JSON formáte.');
+      }
     }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -843,13 +860,14 @@ export default async function handler(req, res) {
 
   const buildGeminiRequestBody = ({
     includeTemperature = true,
+    includeResponseSchema = true,
     thinkingLevel = null,
   } = {}) => {
     const generationConfig = {
       ...(includeTemperature ? { temperature: 0.15 } : {}),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
-      responseSchema: RESPONSE_SCHEMA,
+      ...(includeResponseSchema ? { responseSchema: RESPONSE_SCHEMA } : {}),
     };
     return JSON.stringify({
       contents: [
@@ -872,7 +890,12 @@ export default async function handler(req, res) {
 
   const invokeGeminiModelOnce = async (
     modelId,
-    { includeTemperature = true, thinkingLevel = null, timeoutMs = GEMINI_REQUEST_TIMEOUT_MS } = {}
+    {
+      includeTemperature = true,
+      includeResponseSchema = true,
+      thinkingLevel = null,
+      timeoutMs = GEMINI_REQUEST_TIMEOUT_MS,
+    } = {}
   ) => {
     const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(
       modelId
@@ -892,12 +915,12 @@ export default async function handler(req, res) {
       return fetch(endpoint, fetchOptions);
     };
 
-    let currentOpts = { includeTemperature, thinkingLevel };
+    let currentOpts = { includeTemperature, includeResponseSchema, thinkingLevel };
     let res = await runFetch(currentOpts);
 
-    // If a Gemini 3.8 / 4 model rejects deprecated sampling or thinkingConfig params with HTTP 400,
-    // log the exact API error and retry once without the rejected field.
-    if (!res.ok && res.status === 400) {
+    // If a Gemini 4 model rejects sampling, thinkingConfig, or responseSchema/nullable params with HTTP 400,
+    // log the exact API error and retry cleanly without the rejected field.
+    for (let retry400 = 0; retry400 < 2 && !res.ok && res.status === 400; retry400 += 1) {
       const errPayload = await res.json().catch(() => ({}));
       const errMsg = errPayload?.error?.message || 'HTTP 400 Bad Request';
       console.error(
@@ -907,13 +930,16 @@ export default async function handler(req, res) {
       );
       const rejectsThinking = /thinking/i.test(errMsg);
       const rejectsTemp = /temperature|sampling/i.test(errMsg);
-      if (
-        (rejectsThinking && currentOpts.thinkingLevel) ||
-        (rejectsTemp && currentOpts.includeTemperature)
-      ) {
+      const rejectsSchema = /schema|nullable|response_schema|responseSchema/i.test(errMsg);
+      const canStripThinking = rejectsThinking && Boolean(currentOpts.thinkingLevel);
+      const canStripTemp = rejectsTemp && currentOpts.includeTemperature;
+      const canStripSchema = rejectsSchema && currentOpts.includeResponseSchema;
+
+      if (canStripThinking || canStripTemp || canStripSchema) {
         currentOpts = {
-          includeTemperature: rejectsTemp ? false : currentOpts.includeTemperature,
-          thinkingLevel: rejectsThinking ? null : currentOpts.thinkingLevel,
+          includeTemperature: canStripTemp ? false : currentOpts.includeTemperature,
+          includeResponseSchema: canStripSchema ? false : currentOpts.includeResponseSchema,
+          thinkingLevel: canStripThinking ? null : currentOpts.thinkingLevel,
         };
         diagnosticNotes.push(
           `${modelId}: HTTP 400 (${errMsg}) -> opakujem bez nepodporovaného parametra`
@@ -937,14 +963,33 @@ export default async function handler(req, res) {
       );
     }
     const candidate = geminiJson?.candidates?.[0];
-    const parts = candidate?.content?.parts || [];
-    const textPart =
-      parts.find((p) => typeof p.text === 'string' && !p.thought) || parts[0];
-    if (!textPart?.text) {
+    const parts = Array.isArray(candidate?.content?.parts)
+      ? candidate.content.parts
+      : [];
+    const nonThoughtTexts = parts
+      .filter((p) => typeof p?.text === 'string' && !p.thought && p.text.trim())
+      .map((p) => p.text.trim());
+
+    if (nonThoughtTexts.length === 0) {
       const reason = candidate?.finishReason || 'NO_CONTENT';
       throw new Error(`Model ${modelId} nevrátil text odpovede (${reason}).`);
     }
-    return parseJsonSafely(textPart.text);
+
+    // Try joined non-thought parts first, then individual parts (last-to-first) for thinking/preamble outputs
+    let lastParseErr = null;
+    try {
+      return parseJsonSafely(nonThoughtTexts.join('\n'));
+    } catch (err) {
+      lastParseErr = err;
+    }
+    for (let i = nonThoughtTexts.length - 1; i >= 0; i -= 1) {
+      try {
+        return parseJsonSafely(nonThoughtTexts[i]);
+      } catch (err) {
+        lastParseErr = err;
+      }
+    }
+    throw lastParseErr || new Error(`Model ${modelId} nevrátil platný JSON objekt.`);
   };
 
   const retryDelayMs = Number(

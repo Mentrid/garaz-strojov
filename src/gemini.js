@@ -553,22 +553,38 @@ export async function discoverVisionModels(explicitKey) {
 }
 
 function parseJsonResponseSafely(rawText) {
-  const trimmed = (rawText || '').trim();
+  const trimmed = String(rawText || '')
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+    .trim();
   if (!trimmed) throw new Error('Prázdna odpoveď z modelu Gemini.');
   let parsed;
   try {
     parsed = JSON.parse(trimmed);
   } catch {
-    const cleaned = trimmed
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-    const firstBrace = cleaned.indexOf('{');
-    const lastBrace = cleaned.lastIndexOf('}');
-    if (firstBrace >= 0 && lastBrace > firstBrace) {
-      parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
-    } else {
-      throw new Error('Odpoveď AI nebola v platnom JSON formáte.');
+    const fencedMatches = [...trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)\s*```/gi)];
+    for (let i = fencedMatches.length - 1; i >= 0; i -= 1) {
+      const candidate = (fencedMatches[i]?.[1] || '').trim();
+      if (!candidate) continue;
+      try {
+        parsed = JSON.parse(candidate);
+        break;
+      } catch {
+        // Try earlier fenced block or brace slicing
+      }
+    }
+
+    if (!parsed) {
+      const cleaned = trimmed
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      if (firstBrace >= 0 && lastBrace > firstBrace) {
+        parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      } else {
+        throw new Error('Odpoveď AI nebola v platnom JSON formáte.');
+      }
     }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -902,6 +918,20 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
       return buildEmptyErrorResult('api-error', serverErrMsg, { viaServer: true });
     }
 
+    if (
+      !payload ||
+      !payload.result ||
+      typeof payload.result !== 'object' ||
+      Array.isArray(payload.result) ||
+      Object.keys(payload.result).length === 0
+    ) {
+      return buildEmptyErrorResult(
+        'api-error',
+        payload?.error || 'Server vrátil neúplnú odpoveď z AI služby. Skús analýzu znova.',
+        { viaServer: true }
+      );
+    }
+
     const quotaInfo = {
       unlimited: Boolean(payload?.unlimited),
       remaining: typeof payload?.remaining === 'number' ? payload.remaining : null,
@@ -913,7 +943,7 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
       payload?.modelUsed || payload?.usedModel || 'gemini-4-neon';
 
     return normalizeParsedMachine(
-      payload?.result || {},
+      payload.result,
       resolvedModelUsed,
       {
         viaServer: true,
@@ -1020,7 +1050,7 @@ export async function analyzeMachineWithGemini(
         modelId
       )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const body = {
+      const buildBody = ({ includeTemperature = true, includeResponseSchema = true } = {}) => ({
         contents: [
           {
             role: 'user',
@@ -1036,20 +1066,44 @@ export async function analyzeMachineWithGemini(
           },
         ],
         generationConfig: {
-          temperature: 0.15,
+          ...(includeTemperature ? { temperature: 0.15 } : {}),
           responseMimeType: 'application/json',
-          responseSchema: VISION_RESPONSE_SCHEMA,
+          ...(includeResponseSchema ? { responseSchema: VISION_RESPONSE_SCHEMA } : {}),
         },
-      };
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify(body),
       });
+
+      const doFetch = (opts) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(buildBody(opts)),
+        });
+
+      let reqOpts = { includeTemperature: true, includeResponseSchema: true };
+      let res = await doFetch(reqOpts);
+
+      if (!res.ok && res.status === 400) {
+        const errPayload400 = await res.json().catch(() => ({}));
+        const msg400 = errPayload400?.error?.message || '';
+        const stripTemp = /temperature|sampling/i.test(msg400) && reqOpts.includeTemperature;
+        const stripSchema =
+          /schema|nullable|response_schema|responseSchema/i.test(msg400) &&
+          reqOpts.includeResponseSchema;
+        if (stripTemp || stripSchema) {
+          reqOpts = {
+            includeTemperature: stripTemp ? false : reqOpts.includeTemperature,
+            includeResponseSchema: stripSchema ? false : reqOpts.includeResponseSchema,
+          };
+          res = await doFetch(reqOpts);
+        } else {
+          const formatted = formatGoogleApiError(res, errPayload400);
+          lastError = new Error(`Model ${modelId} — ${formatted}`);
+          continue;
+        }
+      }
 
       if (!res.ok) {
         const errPayload = await res.json().catch(() => ({}));
@@ -1079,13 +1133,37 @@ export async function analyzeMachineWithGemini(
         );
       }
       const candidate = json?.candidates?.[0];
-      const parts = candidate?.content?.parts || [];
-      const textPart = parts.find((p) => typeof p.text === 'string' && !p.thought) || parts[0];
-      if (!textPart?.text) {
+      const parts = Array.isArray(candidate?.content?.parts)
+        ? candidate.content.parts
+        : [];
+      const nonThoughtTexts = parts
+        .filter((p) => typeof p?.text === 'string' && !p.thought && p.text.trim())
+        .map((p) => p.text.trim());
+      if (nonThoughtTexts.length === 0) {
         const reason = candidate?.finishReason || 'NO_CONTENT';
         throw new Error(`Model ${modelId} nevrátil text odpovede (${reason}).`);
       }
-      const parsed = parseJsonResponseSafely(textPart.text);
+
+      let parsed = null;
+      let parseErr = null;
+      try {
+        parsed = parseJsonResponseSafely(nonThoughtTexts.join('\n'));
+      } catch (e) {
+        parseErr = e;
+      }
+      if (!parsed) {
+        for (let i = nonThoughtTexts.length - 1; i >= 0; i -= 1) {
+          try {
+            parsed = parseJsonResponseSafely(nonThoughtTexts[i]);
+            break;
+          } catch (e) {
+            parseErr = e;
+          }
+        }
+      }
+      if (!parsed) {
+        throw parseErr || new Error(`Model ${modelId} nevrátil platný JSON objekt.`);
+      }
 
       return normalizeParsedMachine(parsed, modelId, { viaServer: false });
     } catch (err) {

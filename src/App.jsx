@@ -44,10 +44,6 @@ import {
 } from './gemini.js';
 import { checkImageQuality } from './image-quality.js';
 import {
-  precheckMachineLocally,
-  warmupLocalDetector,
-} from './local-detector.js';
-import {
   compressImageFile,
   prepareMachineImagePair,
   resolvePhotoLocation,
@@ -888,40 +884,15 @@ export default function App() {
         lat: 49.0512,
         lng: 20.2967,
         gpsSource: 'GPS',
-        mode: 'local-precheck',
+        mode: 'pending',
         errorMessage: '',
       };
       draftRef.current = initialDraft;
       setDraft(initialDraft);
       setScreen('analysis');
 
-      // 2. Lokálne on-device predtriedenie cez MediaPipe ObjectDetector (funguje aj offline z cache)
-      const localPrecheck = await precheckMachineLocally(photoDataUrl);
-      if (draftRef.current?._sessionToken !== sessionToken) return;
-
-      if (localPrecheck.decision === 'reject') {
-        const rejectedDraft = {
-          ...initialDraft,
-          aiBase64: '',
-          analyzing: false,
-          mode: 'local-precheck',
-          reviewMode: 'retry',
-          status:
-            localPrecheck.reason === 'screen_or_picture'
-              ? 'screen_or_picture'
-              : 'not_a_machine',
-          localRejectReason: localPrecheck.reason || 'not_a_machine',
-          confidence: 0,
-          retryHint: localPrecheck.retryHint || '',
-          isMachine: false,
-          errorMessage: '',
-        };
-        draftRef.current = rejectedDraft;
-        setDraft(rejectedDraft);
-        return;
-      }
-
-      // 3. Offline režim -> zaparkovať fotku aj s aktuálnou GPS polohou do Parkoviska
+      // 2. Offline režim -> zaparkovať fotku aj s aktuálnou GPS polohou do Parkoviska
+      // (Lokálny COCO detektor je obídený, aby falošne nezamietal pásové bagre, valce či žeriavy.)
       const currentlyOnline =
         typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
       setIsOnline(currentlyOnline);
@@ -1789,9 +1760,6 @@ export default function App() {
         },
       }
     );
-
-    // Silent background warmup of on-device MediaPipe EfficientDet-Lite0
-    warmupLocalDetector();
 
     return () => {
       mounted = false;

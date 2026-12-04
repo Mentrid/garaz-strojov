@@ -492,7 +492,12 @@ export default function AnalyzeModal({
         />
       );
     }
-    if (draft.reviewMode === 'retry') {
+    if (
+      draft.reviewMode === 'retry' &&
+      draft.mode !== 'api-error' &&
+      draft.mode !== 'rate-limit' &&
+      draft.mode !== 'missing-key'
+    ) {
       return (
         <KidRetryScreen
           draft={draft}

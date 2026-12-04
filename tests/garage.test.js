@@ -43,7 +43,10 @@ import {
   STORAGE_UPLOAD_TIMEOUT_MS,
 } from '../src/db.js';
 import { ICONS, renderIcon } from '../src/icons.js';
-import { evaluateLocalDetections } from '../src/local-detector.js';
+import {
+  evaluateLocalDetections,
+  precheckMachineLocally,
+} from '../src/local-detector.js';
 import {
   MAX_NICKNAME_LENGTH,
   sanitizeNickname,
@@ -72,6 +75,7 @@ import identifyHandler, {
   normalizeConfidenceLevel,
   getEscalationReason,
   shouldEscalateToProModel,
+  parseJsonSafely,
 } from '../api/identify.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -183,116 +187,45 @@ test('garageHelpers sanitizeNickname, rank title (ignoring toys), and counts', (
   );
 });
 
-test('local detector prioritizes screen_or_picture even when truck is inside frame', () => {
-  const tvWithTruck = evaluateLocalDetections(
-    [
-      {
-        categories: [{ categoryName: 'tv', score: 0.55 }],
-        boundingBox: { width: 500, height: 350 },
-      },
-      {
-        categories: [{ categoryName: 'truck', score: 0.92 }],
-        boundingBox: { width: 220, height: 150 },
-      },
-    ],
-    640,
-    480
-  );
-  assert.equal(tvWithTruck.decision, 'reject');
-  assert.equal(tvWithTruck.reason, 'screen_or_picture');
-  assert.ok(tvWithTruck.retryHint.length > 10);
-
-  const bookWithExcavator = evaluateLocalDetections(
-    [
-      {
-        categories: [{ categoryName: 'book', score: 0.48 }],
-        boundingBox: { width: 400, height: 400 },
-      },
-      {
-        categories: [{ categoryName: 'truck', score: 0.85 }],
-        boundingBox: { width: 180, height: 120 },
-      },
-    ],
-    640,
-    480
-  );
-  assert.equal(bookWithExcavator.decision, 'reject');
-  assert.equal(bookWithExcavator.reason, 'screen_or_picture');
-});
-
-test('local detector privacy, non-machine, and valid machine rules', () => {
-  const personOnly = evaluateLocalDetections(
+test('local detector never falsely rejects tracked excavators/cranes/rollers and always passes to Gemini API', async () => {
+  // Even if COCO only detects a person (operator in cab) or a misclassified object without 'truck',
+  // local detector MUST pass the photo through to Gemini Vision API instead of showing "Hľadáme pracovný stroj!".
+  const excavatorWithOperator = evaluateLocalDetections(
     [
       {
         categories: [{ categoryName: 'person', score: 0.78 }],
         boundingBox: { width: 150, height: 220 },
       },
-    ],
-    640,
-    480
-  );
-  assert.equal(personOnly.decision, 'reject');
-  assert.equal(personOnly.reason, 'person');
-
-  // Dominant person (> 40% of image) next to truck -> reject
-  const dominantPersonWithTruck = evaluateLocalDetections(
-    [
       {
-        categories: [{ categoryName: 'person', score: 0.82 }],
-        boundingBox: { width: 450, height: 350 },
-      },
-      {
-        categories: [{ categoryName: 'truck', score: 0.85 }],
-        boundingBox: { width: 200, height: 150 },
-      },
-    ],
-    640,
-    480
-  );
-  assert.equal(dominantPersonWithTruck.decision, 'reject');
-  assert.equal(dominantPersonWithTruck.reason, 'person');
-
-  // Small operator/bystander (<= 40%) next to truck -> pass to Gemini
-  const bystanderWithTruck = evaluateLocalDetections(
-    [
-      {
-        categories: [{ categoryName: 'person', score: 0.72 }],
-        boundingBox: { width: 80, height: 180 },
-      },
-      {
-        categories: [{ categoryName: 'truck', score: 0.89 }],
-        boundingBox: { width: 320, height: 240 },
-      },
-    ],
-    640,
-    480
-  );
-  assert.equal(bystanderWithTruck.decision, 'pass');
-
-  const dogOnly = evaluateLocalDetections(
-    [
-      {
-        categories: [{ categoryName: 'dog', score: 0.85 }],
+        categories: [{ categoryName: 'chair', score: 0.65 }],
         boundingBox: { width: 200, height: 200 },
       },
     ],
     640,
     480
   );
-  assert.equal(dogOnly.decision, 'reject');
-  assert.equal(dogOnly.reason, 'not_a_machine');
+  assert.equal(excavatorWithOperator.decision, 'pass');
 
-  const cleanTruck = evaluateLocalDetections(
-    [
-      {
-        categories: [{ categoryName: 'truck', score: 0.88 }],
-        boundingBox: { width: 420, height: 280 },
-      },
-    ],
-    640,
-    480
+  const precheckRes = await precheckMachineLocally('data:image/jpeg;base64,FAKE');
+  assert.equal(precheckRes.decision, 'pass');
+});
+
+test('parseJsonSafely extracts JSON from Markdown fences and thinking preambles cleanly', () => {
+  const withThinkingAndFence = `<thought>Checking excavator tracks and boom...</thought>
+Here is the machine identification:
+\`\`\`json
+{"status":"ok","isMachine":true,"exactName":"CAT 320","group":"stavba","category":"Bagre"}
+\`\`\`
+Hope this helps!`;
+  const parsed = parseJsonSafely(withThinkingAndFence);
+  assert.equal(parsed.status, 'ok');
+  assert.equal(parsed.isMachine, true);
+  assert.equal(parsed.exactName, 'CAT 320');
+
+  assert.throws(
+    () => parseJsonSafely('Model returned plain error text without JSON'),
+    /JSON/
   );
-  assert.equal(cleanTruck.decision, 'pass');
 });
 
 test('Gemini and API response schemas include screen_or_picture and have zero empty enum entries', () => {
@@ -1010,6 +943,82 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     assert.equal(neon400Calls, 2);
     assert.equal(resD.out.body.modelUsed, 'gemini-4-neon');
     assert.equal(resD.out.body.escalated, false);
+
+    // Case E: gemini-4-neon rejects responseSchema with HTTP 400 -> retries without responseSchema
+    // and parses multi-part response containing a thought part + Markdown fenced JSON
+    let neonSchemaCalls = 0;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        neonSchemaCalls += 1;
+        const cfg = JSON.parse(init.body).generationConfig;
+        if (cfg.responseSchema) {
+          return new Response(
+            JSON.stringify({ error: { message: 'Invalid response_schema: nullable not supported' } }),
+            { status: 400 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { thought: true, text: 'Analyzing tracked excavator...' },
+                    {
+                      text: `Tu je výsledok:\n\`\`\`json\n${JSON.stringify(cleanHighJson)}\n\`\`\``,
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const resE = makeRes();
+    await identifyHandler(makeReq(), resE);
+    assert.equal(resE.out.statusCode, 200);
+    assert.equal(neonSchemaCalls, 2);
+    assert.equal(resE.out.body.result.exactName, 'Takeuchi TB216');
+    assert.equal(resE.out.body.modelUsed, 'gemini-4-neon');
+
+    // Case F: gemini-4-neon returns HTTP 404 -> returns HTTP 502 with real error message (never not_a_machine)
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        return new Response(
+          JSON.stringify({ error: { message: 'models/gemini-4-neon is not found' } }),
+          { status: 404 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const resF = makeRes();
+    await identifyHandler(makeReq(), resF);
+    assert.equal(resF.out.statusCode, 502);
+    assert.match(resF.out.body.error, /HTTP 404/);
+    assert.equal(resF.out.body.result, undefined);
   } finally {
     globalThis.fetch = prevFetch;
     if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
