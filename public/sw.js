@@ -1,4 +1,4 @@
-const CACHE_NAME = 'garaz-strojov-v17';
+const CACHE_NAME = 'garaz-strojov-v18';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -34,6 +34,16 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function putInCache(request, response) {
+  if (response && response.ok && response.status === 200 && response.type === 'basic') {
+    const copy = response.clone();
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.put(request, copy))
+      .catch(() => {});
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -52,24 +62,46 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Immutable Vite hashed bundles (/assets/*): cache-first for near-instant PWA boot
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((res) => {
+          putInCache(request, res);
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // App shell HTML (navigation): stale-while-revalidate so index.html & boot splash paint immediately
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(
+      caches.match('/index.html').then((cached) => {
+        const networkPromise = fetch(request)
+          .then((res) => {
+            putInCache('/index.html', res);
+            return res;
+          })
+          .catch(() => cached || new Response('', { status: 504, statusText: 'Offline' }));
+        return cached || networkPromise;
+      })
+    );
+    return;
+  }
+
+  // Other same-origin static files: network-first with cache fallback
   event.respondWith(
     fetch(request)
       .then((res) => {
-        if (res && res.ok && res.status === 200 && res.type === 'basic') {
-          const copy = res.clone();
-          caches
-            .open(CACHE_NAME)
-            .then((cache) => cache.put(request, copy))
-            .catch(() => {});
-        }
+        putInCache(request, res);
         return res;
       })
       .catch(() =>
         caches.match(request).then((cached) => {
           if (cached) return cached;
-          if (request.mode === 'navigate') {
-            return caches.match('/index.html');
-          }
           return new Response('', { status: 504, statusText: 'Offline' });
         })
       )

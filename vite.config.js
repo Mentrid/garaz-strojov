@@ -95,10 +95,6 @@ export default defineConfig(({ mode }) => {
                 name: 'vendor-exifr',
                 test: /node_modules\/exifr\//,
               },
-              {
-                name: 'vendor-lottie',
-                test: /node_modules\/(lottie-react|lottie-web)\//,
-              },
             ],
           },
         },

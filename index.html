@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#14171C" id="meta-theme-color" />
+    <meta name="theme-color" content="#020617" id="meta-theme-color" />
     <meta name="description" content="Garáž strojov – interaktívna detská zbierka strojov (Stavba, Nákladiaky, Pole a les, Mesto a zima, Hračky) s AI rozpoznávaním a mapou nálezov." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -16,8 +16,212 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
     <title>Garáž strojov</title>
+    <style>
+      html, body {
+        margin: 0;
+        background-color: #020617;
+      }
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        background: radial-gradient(circle at 50% 42%, #0f172a 0%, #020617 72%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        cursor: pointer;
+        user-select: none;
+        -webkit-user-select: none;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        opacity: 1;
+        transition: opacity 0.38s ease-out;
+      }
+      #boot-splash.boot-splash-hide {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #btn-skip-splash {
+        position: absolute;
+        top: calc(16px + env(safe-area-inset-top, 0px));
+        right: 16px;
+        z-index: 2;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 9999px;
+        background: rgba(15, 23, 42, 0.72);
+        color: rgba(255, 255, 255, 0.88);
+        padding: 8px 16px;
+        font-size: 13px;
+        font-weight: 800;
+        letter-spacing: 0.01em;
+        cursor: pointer;
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+      }
+      .boot-stage {
+        position: relative;
+        width: 204px;
+        height: 204px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .boot-glow {
+        position: absolute;
+        inset: 14px;
+        border-radius: 9999px;
+        background: radial-gradient(circle, rgba(255, 184, 0, 0.28) 0%, rgba(255, 122, 0, 0.08) 52%, transparent 74%);
+        animation: bootGlowPulse 1.6s ease-in-out infinite;
+      }
+      .boot-svg {
+        position: relative;
+        width: 192px;
+        height: 192px;
+        overflow: visible;
+      }
+      .boot-gear {
+        transform-origin: 100px 100px;
+        animation: bootGearSpin 2.4s cubic-bezier(0.35, 0.08, 0.25, 1) forwards, bootPopIn 0.45s cubic-bezier(0.2, 1.15, 0.35, 1) forwards;
+      }
+      .boot-machine {
+        transform-origin: 100px 104px;
+        animation: bootMachineBounce 0.9s cubic-bezier(0.25, 1.25, 0.45, 1) 0.1s both;
+      }
+      .boot-arm {
+        transform-origin: 108px 98px;
+        animation: bootArmWave 1.15s ease-in-out 0.28s 2 alternate;
+      }
+      .boot-title {
+        margin: 18px 0 0;
+        font-size: 30px;
+        line-height: 1.15;
+        font-weight: 900;
+        letter-spacing: -0.02em;
+        color: #ffffff;
+        text-align: center;
+        animation: bootTitleRise 0.48s cubic-bezier(0.2, 0.9, 0.25, 1) 0.12s both;
+      }
+      .boot-bar {
+        margin-top: 16px;
+        width: 132px;
+        height: 5px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+      }
+      .boot-bar-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 9999px;
+        background: linear-gradient(90deg, #ff7a00 0%, #ffb800 100%);
+        transform-origin: left center;
+        animation: bootBarFill 1.85s cubic-bezier(0.22, 0.85, 0.36, 1) forwards;
+      }
+      @keyframes bootGlowPulse {
+        0%, 100% { transform: scale(0.94); opacity: 0.72; }
+        50% { transform: scale(1.06); opacity: 1; }
+      }
+      @keyframes bootPopIn {
+        0% { transform: scale(0.72) rotate(-25deg); opacity: 0; }
+        100% { transform: scale(1) rotate(0deg); opacity: 1; }
+      }
+      @keyframes bootGearSpin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(135deg); }
+      }
+      @keyframes bootMachineBounce {
+        0% { transform: translateY(14px) scale(0.78); opacity: 0; }
+        65% { transform: translateY(-4px) scale(1.04); opacity: 1; }
+        100% { transform: translateY(0) scale(1); opacity: 1; }
+      }
+      @keyframes bootArmWave {
+        0% { transform: rotate(-10deg); }
+        100% { transform: rotate(12deg); }
+      }
+      @keyframes bootTitleRise {
+        0% { transform: translateY(10px); opacity: 0; }
+        100% { transform: translateY(0); opacity: 1; }
+      }
+      @keyframes bootBarFill {
+        0% { transform: scaleX(0.08); }
+        100% { transform: scaleX(1); }
+      }
+    </style>
   </head>
   <body>
+    <div id="boot-splash" role="dialog" aria-modal="true" aria-label="Úvodná animácia Garáž strojov">
+      <button id="btn-skip-splash" type="button">Preskočiť</button>
+      <div class="boot-stage" aria-hidden="true">
+        <div class="boot-glow"></div>
+        <svg class="boot-svg" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <g class="boot-gear">
+            <circle cx="100" cy="100" r="70" stroke="#FFB800" stroke-width="14" stroke-dasharray="18 13.4" stroke-linecap="round" />
+            <circle cx="100" cy="100" r="56" fill="#0F172A" stroke="#FF7A00" stroke-width="4" />
+          </g>
+          <g class="boot-machine">
+            <rect x="64" y="114" width="60" height="16" rx="8" fill="#1E293B" stroke="#FFB800" stroke-width="3" />
+            <circle cx="75" cy="122" r="4" fill="#FFB800" />
+            <circle cx="94" cy="122" r="4" fill="#FFB800" />
+            <circle cx="113" cy="122" r="4" fill="#FFB800" />
+            <path d="M68 112V90C68 84.5 72.5 80 78 80H102C107.5 80 112 84.5 112 90V112H68Z" fill="#FFB800" />
+            <rect x="76" y="86" width="24" height="15" rx="4" fill="#020617" />
+            <g class="boot-arm">
+              <path d="M108 98L130 76L146 92" stroke="#FF7A00" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M142 90L156 97L149 111C144 109 140 104 140 97L142 90Z" fill="#FFB800" />
+            </g>
+          </g>
+        </svg>
+      </div>
+      <h1 class="boot-title">Garáž strojov</h1>
+      <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill"></div></div>
+    </div>
+    <script>
+      (function () {
+        var el = document.getElementById('boot-splash');
+        if (!el) return;
+        try {
+          if (sessionStorage.getItem('splashShown') === '1') {
+            el.remove();
+            return;
+          }
+        } catch (e) {}
+
+        var dismissed = false;
+        var autoTimer = null;
+        var removeTimer = null;
+
+        function dismiss() {
+          if (dismissed) return;
+          dismissed = true;
+          if (autoTimer) clearTimeout(autoTimer);
+          try {
+            sessionStorage.setItem('splashShown', '1');
+          } catch (e) {}
+          el.classList.add('boot-splash-hide');
+          removeTimer = setTimeout(function () {
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+          }, 400);
+        }
+
+        el.addEventListener('click', dismiss);
+        var skipBtn = document.getElementById('btn-skip-splash');
+        if (skipBtn) {
+          skipBtn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            dismiss();
+          });
+        }
+
+        autoTimer = setTimeout(dismiss, 1950);
+        window.__garazBootSplash = {
+          startedAt: Date.now(),
+          dismiss: dismiss,
+          isDismissed: function () { return dismissed; }
+        };
+      })();
+    </script>
+
     <div id="app" class="app-shell" aria-live="polite"></div>
 
     <!-- Native mobile rear camera capture -->

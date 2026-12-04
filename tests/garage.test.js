@@ -1605,30 +1605,36 @@ test('findDuplicateMachineByHash detects near-duplicate angles (<= 10 bits), ign
   assert.match(modalSrc, /Nahradiť pôvodnú/);
 });
 
-test('SplashScreen plays Lottie /splash-animation.json with title, tap/button skip, 400ms fade-out, 2.5s fallback, and App.jsx sessionStorage guard', () => {
-  const animPath = path.join(rootDir, 'public/splash-animation.json');
-  assert.ok(fs.existsSync(animPath), 'public/splash-animation.json must exist');
-  const parsedAnim = JSON.parse(fs.readFileSync(animPath, 'utf8'));
-  assert.ok(typeof parsedAnim.v === 'string' && Array.isArray(parsedAnim.layers) && parsedAnim.layers.length > 0);
+test('Instant inline #boot-splash in index.html paints on frame 1 with matching manifest colors, fast SW caching, and zero-flicker React bridge', () => {
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.match(indexHtml, /id="boot-splash"/);
+  assert.match(indexHtml, /id="btn-skip-splash"/);
+  assert.match(indexHtml, /Preskočiť/);
+  assert.match(indexHtml, /Garáž strojov/);
+  assert.match(indexHtml, /<svg class="boot-svg"/);
+  assert.match(indexHtml, /sessionStorage\.getItem\('splashShown'\)/);
+  assert.match(indexHtml, /sessionStorage\.setItem\('splashShown', '1'\)/);
+  assert.match(indexHtml, /content="#020617"/);
+
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(rootDir, 'public/manifest.webmanifest'), 'utf8')
+  );
+  assert.equal(manifest.background_color, '#020617');
+  assert.equal(manifest.theme_color, '#020617');
+
+  const swSrc = fs.readFileSync(path.join(rootDir, 'public/sw.js'), 'utf8');
+  assert.match(swSrc, /url\.pathname\.startsWith\('\/assets\/'\)/);
+  assert.match(swSrc, /caches\.match\('\/index\.html'\)/);
 
   const splashSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/SplashScreen.jsx'),
     'utf8'
   );
-  assert.match(splashSrc, /import \{ Lottie \} from 'lottie-react'/);
-  assert.match(splashSrc, /\/splash-animation\.json/);
-  assert.match(splashSrc, /loop=\{false\}/);
-  assert.match(splashSrc, /autoplay=\{true\}/);
-  assert.match(splashSrc, /complete:\s*triggerExit/);
-  assert.match(splashSrc, /onClick=\{triggerExit\}/);
-  assert.match(splashSrc, /Garáž strojov/);
-  assert.match(splashSrc, /Preskočiť/);
-  assert.match(splashSrc, /SPLASH_FADE_MS = 400/);
+  assert.doesNotMatch(splashSrc, /lottie-react/);
+  assert.match(splashSrc, /__garazBootSplash/);
   assert.match(splashSrc, /SPLASH_FALLBACK_MS = 2500/);
 
   const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
-  assert.match(appSrc, /sessionStorage\.getItem\('splashShown'\)/);
-  assert.match(appSrc, /sessionStorage\.setItem\('splashShown', '1'\)/);
   assert.match(appSrc, /<SplashScreen\s+onFinish=/);
 });
 
