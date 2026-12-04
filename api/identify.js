@@ -1,6 +1,7 @@
 import { SignJWT, importPKCS8 } from 'jose';
 import { firebaseConfig } from '../src/firebase-config.js';
 import {
+  CATEGORY_GROUPS,
   GROUP_IDS,
   ALL_SUBCATEGORY_NAMES,
   normalizeTaxonomyPair,
@@ -22,13 +23,14 @@ const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const FIRESTORE_OAUTH_SCOPE = 'https://www.googleapis.com/auth/datastore';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
-// Primary & sole vision model for machine identification: gemini-4-neon
+// Primary & sole model for two-step machine identification pipeline: gemini-4-neon
 export const PRIMARY_MODEL = 'gemini-4-neon';
 const SERVER_MODEL_CHAIN = [PRIMARY_MODEL];
 const ESCALATION_MODEL_CHAIN = [];
 export const ESCALATION_CONFIDENCE_THRESHOLD = 0.85;
 const PRIMARY_RETRY_DELAY_MS = 600;
 const GEMINI_REQUEST_TIMEOUT_MS = 50000;
+const STEP2_REQUEST_TIMEOUT_MS = 25000;
 const PRO_ESCALATION_TIMEOUT_MS = 40000;
 
 const FALLBACK_GROUP_IDS = ['stavba', 'nakladiaky', 'pole-les', 'mesto-zima'];
@@ -69,140 +71,145 @@ const SCHEMA_CATEGORY_ENUM = (
   .map((v) => String(v || '').trim())
   .filter(Boolean);
 
-function buildDefaultMachinePrompt() {
-  return `Si špičkový znalec stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských, komunálnych a zimných pracovných strojov, ako aj ich hračiek a zberateľských makiet (napr. Bruder, SIKU, LEGO Technic, Dickie Toys, Lena, Wader, Majorette), a zároveň milý sprievodca pre 3-ročné dieťa.
+function buildStep1VisionPrompt() {
+  return `Si expert na presnú vizuálnu identifikáciu stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských a zimných pracovných strojov (a ich fyzických 3D hračiek/makiet ako Bruder, SIKU, LEGO Technic).
 
-POSTUPUJ PRÍSNE V DVOCH KROKOCH (VYNÚTENÉ PORADIE UVAŽOVANIA):
-KROK 1 — NAJPRV VYPLŇ POLE "visualClues" (úplne prvé pole v JSON, skôr než určíš značku, model, názov alebo kategóriu!):
-- "markingsAndLogos": pozorne prečítaj VŠETKY viditeľné nápisy, logá, výrobné štítky a číselné typové kódy na kapote, kabíne, dverách, protizávaží a ramene (napr. "JCB 4CX", "Komatsu PC138US", "Zetor 7745", "CAT 320", "Tatra 815", alebo logo požičovne "Loxam"/"Boels"/"Ramirent", či logo hračky "Bruder", "SIKU", "LEGO"). Ak nie je čitateľný žiadny text, uveď "bez čitateľného nápisu".
-- "colorSchemeAndDesign": popíš tvar a konštrukciu kabíny, tvar protizávažia, profil kapoty a farebnú schému. POZOR NA POŽIČOVNE!
-- "chassisAndWorkPart": presne popíš podvozok (pásy vs. kolesá, počet náprav, kĺbový rám) a geometriu ramena / HLAVNÚ pracovnú časť alebo nadstavbu (predná nakladacia lopata + zadné podkopové rameno, rýpadlové rameno, miešací bubon na betón, valcová cisterna, lisovacia nadstavba na odpad, predná snežná radlica / posýpač, hákový nakladač, žacia lišta, výložník žeriava, zametacie kefy).
-- "environmentAndScale": presne posúď prostredie a mierku — ide o skutočný exteriér (stavba, cesta, pole, reálny asfalt, veľké kolesá voči okoliu), ALEBO o hračku/model (koberec, stôl, polička, detská ruka, interiér, plastové spoje/skrutky/kĺby, liaty plast bez skiel kabíny, obrovské steblá trávy alebo škáry zámkovej dlažby voči kolesám)?
+Tvoja JEDINÁ úloha v tomto kroku je maximálne presne určiť, či je na fotke pracovný stroj, či ide o hračku/model, a identifikovať PÔVODNÉHO VÝROBCU (brand), PRESNÝ MODEL (model) a TYP STROJA (machineType).
 
-PRAVIDLO „TVAR NAD FARBOU“ (POŽIČOVNE STROJOV):
-- Farba stroja môže byť zmenená požičovňou (napr. Loxam = červená, Boels = oranžová, Ramirent = sivá/modrá, Kiloutou = žltá/červená).
-- Ak vidíš logo požičovne, farbu úplne ignoruj a urči skutočného výrobcu výhradne podľa konštrukcie kabíny, tvaru protizávažia, geometrie ramena a malých výrobných štítkov.
-- Do polí "brand", "name" a "exactName" uveď skutočného výrobcu a model (napr. "Takeuchi TB216", "Kubota KX019-4", "Wacker Neuson EZ17"), NIE názov požičovne (ten uveď iba v krajnom prípade, ak skutočný výrobca vôbec nie je rozpoznateľný).
+PRÍSNE PRAVIDLÁ:
+1. NAJPRV vyplň "visualNotes" (stručný technický rozbor):
+   - Všetky čitateľné nápisy, logá a výrobné štítky.
+   - Hlavná viditeľná farba stroja z fotky.
+   - Konštrukčné detaily: tvar kabíny a dverí, profil kapoty a vetracích mriežok, tvar protizávažia (zero-tail vs. klasické), geometria a výrezy na ramene, podvozok (gumené/oceľové pásy vs. kolesá, počet náprav) a hlavné pracovné náradie/nadstavba (predná lopata + zadný podkop = traktor bager, miešací bubon, cisterna, radlica, tiltrotátor, lyžica, žeriav).
+   - Prostredie a mierka (skutočný exteriér vs. interiér/koberec/stôl/plastové spoje = hračka; alebo fotka obrazovky/monitoru/2D obrázka).
 
-KROK 2 — AŽ NA ZÁKLADE "visualClues" URČI POLIA "brand", "model", "name", "exactName", PRESNÚ KLASIFIKÁCIU, ÚROVEŇ ISTOTY ("confidence") A 3 ATRIBÚTY ("stats").
+2. PRAVIDLO „TVAR NAD FARBOU“ — POŽIČOVNE STROJOV:
+   - ÚPLNE IGNORUJ firemné farby a polepy požičovní ako LOXAM (červená), RAMIRENT (sivá/modrá), BOELS (oranžová), Kiloutou (žltá/červená), Loxam, Boels, Ramirent a pod.!
+   - Do polí "brand", "model" a "exactName" NIKDY nepíš názov požičovne (LOXAM/RAMIRENT/BOELS), pokiaľ sa dá konštrukčne určiť pôvodný výrobca!
+   - Urči pôvodného výrobcu a model (napr. Yanmar ViO57-6, Wacker Neuson EZ50, Kubota KX057-4, Takeuchi TB260, JCB 4CX, Caterpillar 320, Komatsu PC138US, Volvo ECR58, Bobcat E55, Liebherr, Hitachi, Zetor, Tatra) VÝHRADNE podľa konštrukčných detailov kabíny, kapoty, vetracích otvorov, protizávažia, geometrie ramena, podvozku a malých výrobných štítkov.
 
-DVOJÚROVŇOVÁ STROMOVÁ TAXONÓMIA STROJOV (4 skupiny → 20 podkategórií):
-1. "group": "stavba" (Stavba) → povolené "category":
-   - "Bagre" (pásové a kolesové rýpadlá, minibagre, kráčajúce bagre, TRAKTOR BAGRE s prednou lopatou aj zadným podkopovým ramenom)
-   - "Nakladače" (čelné kolesové nakladače bez zadného podkopu, šmykom riadené nakladače, teleskopické manipulátory)
-   - "Buldozéry" (pásové buldozéry a hŕňače s radlicou)
-   - "Žeriavy a plošiny" (autožeriavy, vežové žeriavy, montážne a zdvíhacie plošiny)
-   - "Miešačky a betón" (autodomiešavače s miešacím bubnom, betónpumpy, miešačky betónu)
-   - "Valce a cestári" (cestné valce, asfaltové finišery, cestné frézy, grejdre)
-   - "Špeciálne stroje" (vrtné a pilótovacie súpravy, drviče, koľajové, letiskové, hasičské či iné netypické pracovné stroje)
-2. "group": "nakladiaky" (Nákladiaky) → povolené "category":
-   - "Sklápače" (stavebné sklápače, vyklápače, kĺbové dampery)
-   - "Kamióny a valníky" (ťahače s návesom, plachtové a skriňové kamióny, valníky, hákové a kontajnerové nosiče)
-   - "Cisterny" (palivové, potravinárske, vodné, fekálne a silocisterny)
-   - "Odťahovky a prepravníky" (odťahové vozidlá, autoprepravníky, podvalníky na prepravu strojov)
-   - "Vysokozdvižné vozíky" (skladové a terénne vysokozdvižné vozíky, retraky, paletové vozíky)
-3. "group": "pole-les" (Pole a les) → povolené "category":
-   - "Traktory" (čisté poľnohospodárske traktory s vlečkou, pluhom či bránami — NIKDY nie traktor bager!)
-   - "Kombajny a zberače" (obilné kombajny, silážne rezačky, zberače úrody, lisy na balíky)
-   - "Lesné stroje" (harvestery, vyvážačky dreva, lesné kolesové traktory LKT)
-   - "Kosačky a záhrada" (záhradné traktory, ridery, komunálne a parkové kosačky, malotraktory)
-4. "group": "mesto-zima" (Mesto a zima) → povolené "category":
-   - "Smetiari" (smetiarske a zberové vozidlá s lisovacou nadstavbou na odpad)
-   - "Zametacie a čistiace autá" (mestské zametacie vozidlá s kefami, polievacie a kanalizačné autá)
-   - "Snežné pluhy a sypače" (zimné cestárske autá s prednou radlicou a/alebo posýpačom, snežné frézy)
-   - "Ratraky a horské stroje" (pásové ratraky na úpravu zjazdoviek a horské snežné pracovné stroje)
+3. KEDY NASTAVIŤ "isMachine": false:
+   - Ak na fotke NIE JE pracovný stroj ani jeho 3D hračka (napr. bežné osobné auto, SUV, bežná dodávka bez pracovnej nadstavby, človek/tvár, zviera, nábytok, jedlo), ALEBO ak ide o odfotenú obrazovku/monitor/2D tlačený obrázok, ALEBO je fotka príliš rozmazaná na rozpoznanie → nastav "isMachine": false, "isToyOrModel": false, "brand": "", "model": "", "exactName": "", "machineType": "", "confidence": "low".
+   - Ochrana súkromia: pri človeku/tvári neopisuj osobu, uveď iba "nie je pracovný stroj".
 
-PRÍSNE PRAVIDLÁ PRE HRANIČNÉ PRÍPADY, ISTOTU ("confidence") A AUTENTICITU:
-0. KONTROLA AUTENTICITY FOTKY (ZÁKAZ OBRAZOVIEK A 2D OBRÁZKOV — NAJVYŠŠIA PRIORITA!):
-   - Skontroluj, či nejde o FOTKU OBRAZOVKY (TV, monitor, notebook, tablet, mobil — mriežka pixelov, moiré efekt, odlesk displeja, rám obrazovky, YouTube/video lišta, titulky, UI) ALEBO o ODFOTENÝ 2D OBRÁZOK (tlačená fotografia, plagát, stránka knihy, ilustrácia/kresba, krabica/obal od hračky).
-   - Ak ide o obrazovku alebo 2D obrázok → VŽDY vráť "status": "screen_or_picture", "confidence": "low", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [] a hravú 1–2 vetnú hlášku v "retryHint".
-   - DÔLEŽITÉ: Fyzická 3D hračka alebo model (na koberci, stole, podlahe či v piesku) JE POVOLENÝ ("status": "ok", "isToyOrModel": true).
-1. TRAKTOR BAGER (RÝPADLO-NAKLADAČ):
-   - Každý stroj s prednou nakladacou lopatou AJ zadným podkopovým ramenom (napr. JCB 3CX, JCB 4CX, CAT 428, CAT 432, Case 580, Komatsu WB93, Volvo BL71) VŽDY zaraď do "group": "stavba", "category": "Bagre" — NIKDY do "Traktory" ani do "Nakladače"!
-   - PRAVOPISNÉ PRAVIDLO: Nikdy nepoužívaj nesprávny tvar „traktorbagor“ (ani jeho skloňovanie). Vždy používaj výhradne správny slovenský tvar „traktor bager“ (v množnom čísle „traktor bagre“).
-2. NÁKLADNÉ AUTÁ SA RADIA PODĽA PRACOVNEJ NADSTAVBY (nadstavba má prednosť pred podvozkom nákladiaku!):
-   - podvozok nákladiaku + miešací bubon alebo betónpumpa → "group": "stavba", "category": "Miešačky a betón"
-   - podvozok nákladiaku + valcová cisterna → "group": "nakladiaky", "category": "Cisterny"
-   - podvozok nákladiaku + lisovacia nadstavba na odpad → "group": "mesto-zima", "category": "Smetiari"
-   - podvozok nákladiaku + snežná radlica / posýpač → "group": "mesto-zima", "category": "Snežné pluhy a sypače"
-   - podvozok nákladiaku + zametacie kefy / kropiaca nadstavba → "group": "mesto-zima", "category": "Zametacie a čistiace autá"
-3. HRAČKA VS. REÁLNY STROJ (PRÍSNA KONTROLA PROSTREDIA A MIERKY!):
-   - Dôkladne vyhodnoť "visualClues.environmentAndScale": koberec, podlaha v izbe, stôl, detská ruka, interiér, plastové spoje/skrutky/kĺby, liate plastové kolesá, mierka stroja voči steblám trávy či zámkovej dlažbe, alebo značky Bruder, SIKU, LEGO Technic, Dickie Toys, Lena, Wader, Majorette.
-   - Ak ide o fyzickú hračku alebo zberateľský model, VŽDY nastav "status": "ok", "isMachine": true, "isToyOrModel": true (čím sa zaradí do kategórie Hračky), aj keď vyzerá veľmi realisticky alebo je odfotená vonku na piesku či tráve!
-   - Pri všetkých hračkách ("isToyOrModel": true):
-     * Nastav "group" a "category" podľa typu stroja z 20 podkategórií vyššie, "categoryEmoji": "🧸".
-     * Nastav "toyManufacturer" (ak je rozpoznateľný; inak "") a "toyDimensions" (iba ak presný model spoľahlivo poznáš; inak "").
-     * Ak ide o presnú licencovanú repliku skutočného stroja (napr. Bruder JCB 3CX, SIKU Claas Xerion), nastav "isExactReplica": true, "originalMachineName": značka a model skutočného stroja, "name" a "exactName": značka a model, "detailedDescription": 1–2 zaujímavé vety o predlohe; pri bežnej hračke "isExactReplica": false, "originalMachineName": "", "detailedDescription": "".
-     * VŽDY nechaj "chassis": "", "weight": "", "capacityOrReach": "" a "stats": [].
-4. SKUTOČNÝ PRACOVNÝ STROJ → nastav "status": "ok", "isMachine": true, "isToyOrModel": false, "isExactReplica": false, presné "group" + "category", prázdne hračkárske polia ("originalMachineName": "", "toyManufacturer": "", "toyDimensions": ""), pole "stats" s presne 3 porovnávacími atribútmi a úprimnú úroveň istoty "confidence" ("high", "medium", "low"):
-   - "high": skutočný výrobca aj presný model sú zreteľne čitateľné alebo jednoznačne rozpoznateľné.
-   - "medium": skutočný výrobca a typ stroja sú spoľahlivo rozpoznané, presný model je mierne neistý.
-   - "low": VŽDY nastav "confidence": "low", ak nevieš spoľahlivo určiť skutočného výrobcu (napr. stroj je prelakovaný vo farbách požičovne Loxam/Boels/Ramirent bez jasného OEM štítku) ALEBO ak si nie si istý presným modelom!
-5. NEJASNÁ FOTKA ALEBO ŽIADNY STROJ (NIKDY NEHÁDAJ NEZMYSLY!):
-   - Ak je fotka príliš rozmazaná, tmavá alebo je stroj príliš ďaleko na spoľahlivé určenie → nastav "status": "blurry", "confidence": "low", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [] a hravú 1–2 vetnú hlášku v "retryHint".
-   - Ak na fotke NIE JE pracovný stroj ani jeho hračka (napr. bežné osobné auto, SUV, dodávka bez pracovnej nadstavby, zviera, nábytok, jedlo, plyšák, bábika) → nastav "status": "not_a_machine", "confidence": "low", "isMachine": false, "isToyOrModel": false, "isExactReplica": false, "group": null, "category": null, "stats": [] a hravú 1–2 vetnú hlášku v "retryHint".
-   - OCHRANA SÚKROMIA: ak je na fotke človek alebo tvár (a nejde o pracovný stroj), VŽDY vráť "status": "not_a_machine", "confidence": "low", "isMachine": false, "group": null, "category": null, "stats": [], prázdny "detectedObjectLabel": "" a neutrálny hravý "retryHint" BEZ opisovania osoby či tváre!
+4. PRAVOPIS A NÁZOV:
+   - "exactName": čistá značka + model (napr. "Yanmar ViO57-6", "JCB 4CX") alebo iba značka ("Wacker Neuson"), bez všeobecného typu stroja, ak je značka známa.
+   - "confidence": "high" (čitateľný OEM štítok alebo jednoznačný model), "medium" (spoľahlivá značka, model orientačný), "low" (prelakovaný stroj bez OEM štítku alebo neistý výrobca/model).
+   - Nikdy nepoužívaj nesprávny tvar „traktorbagor“ – vždy „traktor bager“.
 
-POROVNÁVACIE ATRIBÚTY ("stats") — IBA PRE SKUTOČNÉ STROJE ("isToyOrModel": false a "status": "ok"):
-- Vráť pole "stats" s PRESNE 3 objektmi v tomto poradí:
-  1. {"label": "Výkon motora", "value": "<odhad v HP, napr. 110 HP>", "stars": <1..5>}
-  2. {"label": "Hmotnosť", "value": "<odhad v tonách so slovenskou desatinnou čiarkou, napr. 8,5 t>", "stars": <1..5>}
-  3. Špecifický atribút práce presne podľa zvolenej podkategórie "category" s reálnou odhadnutou hodnotou a jednotkou:
-     - Bagre → "Objem lyžice" (v m³, napr. "0,3 m³")
-     - Nakladače → "Nosnosť nakladača" (v t, napr. "4,5 t")
-     - Buldozéry → "Šírka radlice" (v m, napr. "3,6 m")
-     - Žeriavy a plošiny → "Nosnosť / Dosah" (v m alebo t, napr. "35 m" alebo "40 t")
-     - Miešačky a betón → "Objem bubna" (v m³, napr. "8 m³")
-     - Valce a cestári → "Šírka valca" (v m, napr. "2,1 m")
-     - Špeciálne stroje → "Pracovný dosah" (v m alebo t, napr. "15 m")
-     - Sklápače → "Nosnosť korby" (v t, napr. "15 t")
-     - Kamióny a valníky → "Nosnosť nákladu" (v t, napr. "24 t")
-     - Cisterny → "Objem nádrže" (v tis. l, napr. "18 tis. l")
-     - Odťahovky a prepravníky → "Nosnosť plošiny" (v t, napr. "12 t")
-     - Vysokozdvižné vozíky → "Nosnosť vidiel" (v t, napr. "3 t")
-     - Traktory → "Ťažná sila" (v t, napr. "12 t")
-     - Kombajny a zberače → "Šírka lišty" (v m, napr. "7,5 m")
-     - Lesné stroje → "Dosah ramena" (v m, napr. "10 m")
-     - Kosačky a záhrada → "Šírka záberu" (v m, napr. "1,2 m")
-     - Smetiari → "Objem nadstavby" (v m³, napr. "20 m³")
-     - Zametacie a čistiace autá → "Objem zásobníka" (v m³, napr. "5 m³")
-     - Snežné pluhy a sypače → "Šírka radlice" (v m, napr. "3,2 m")
-     - Ratraky a horské stroje → "Šírka radlice" (v m, napr. "4,5 m")
-- STUPNICA HVIEZDIČIEK ("stars", celé číslo 1 až 5 v rámci danej podkategórie):
-  * 1 = mini (najmenšie / kompaktné stroje v podkategórii, napr. minibager 1–3 t)
-  * 2 = malý (menšie stroje, napr. menší kolesový bager / malotraktor)
-  * 3 = stredný (bežná stredná trieda, napr. JCB 3CX/4CX, štandardný 20 t bager alebo bežný sklápač)
-  * 4 = veľký (výkonné veľké stroje, napr. 30–40 t pásové rýpadlo, veľký ťahač alebo silný traktor 250+ HP)
-  * 5 = gigant (ťažké / najväčšie stroje v podkategórii, napr. lomový gigant, ťažký buldozér či najväčší kombajn)
-- Pre hračky ("isToyOrModel": true) alebo ne-stroje ("status" !== "ok") vráť VŽDY prázdne pole "stats": [].
+Vráť ČISTÝ JSON podľa schémy.`;
+}
 
-Vráť ČISTÝ JSON objekt v slovenčine s týmito poľami PRESNE v uvedenom poradí:
-- "visualClues": PRVÉ POLE — objekt { "markingsAndLogos", "colorSchemeAndDesign", "chassisAndWorkPart", "environmentAndScale" } (technický popis tvaru kabíny, protizávažia, podvozku, ramena a všetkých čitateľných nápisov/štítkov).
-- "brand": skutočný výrobca stroja (napr. "JCB", "Caterpillar", "Komatsu", "Kubota", "Takeuchi", "Wacker Neuson", "Zetor", "Tatra" — NIE názov požičovne ako Loxam/Boels/Ramirent, ak sa dá určiť skutočný výrobca); ak značka nie je rozpoznateľná, "".
-- "model": presné modelové označenie stroja (napr. "4CX", "PC138US", "320", "7745", "815"); ak model nie je čitateľný alebo istý, "".
-- "name": PRÍSNE PRAVIDLO — výhradne značka a model stroja ("brand" + "model", napr. "JCB 4CX", "Komatsu PC138US", "Caterpillar 320", "Zetor 7745", "Tatra 815"), alebo iba skutočná značka ak model nie je známy (napr. "Wacker Neuson", "Takeuchi"). ZAKÁZANÉ uvádzať typ stroja (žiadne "Traktor bager", "Pásové rýpadlo", "minibager", "Nákladné auto"), iba ak nie je rozpoznateľná ani značka. Nikdy nepoužívaj slovo „traktorbagor“.
-- "exactName": rovnaká hodnota ako "name" (čistá značka a model stroja).
-- "status": presne jedna z hodnôt "ok", "blurry", "not_a_machine", "screen_or_picture".
-- "confidence": presne jedna z hodnôt "high", "medium", "low" (nastav "low", ak si nie si istý skutočným výrobcom — napr. prelakovaný stroj z požičovne — alebo presným modelom).
-- "retryHint": krátka, veselá 1–2 vetná hláška v slovenčine pre 3-ročné dieťa (povinná pri "blurry", "not_a_machine", "screen_or_picture"; pri jasnom stroji "").
-- "isMachine": boolean (true iba keď "status" === "ok"; inak false).
-- "group": pri "status" === "ok" presne jedna z hodnôt "stavba", "nakladiaky", "pole-les", "mesto-zima"; inak null.
-- "category": pri "status" === "ok" presne jedna z 20 podkategórií uvedených vyššie; inak null.
-- "isToyOrModel": boolean (true ak ide o fyzickú 3D hračku alebo maketu pracovného stroja, false pre skutočný stroj).
-- "isExactReplica": boolean (true iba ak ide o hračku/maketu, ktorá je presnou replikou skutočnej značky a modelu stroja; inak false).
-- "originalMachineName": značka a model skutočného stroja pri presnej replike (napr. "JCB 3CX"), inak "".
-- "toyManufacturer": výrobca hračky/makety, ak je rozpoznateľný; inak "".
-- "toyDimensions": mierka a/alebo rozmery hračky, iba ak ich spoľahlivo poznáš; inak "".
-- "detectedObjectLabel": krátky slovenský názov objektu na fotke (pri ľuďoch/tvárach nechaj "").
-- "categoryEmoji": pri hračkách "🧸", pri skutočných strojoch jedno výstižné emoji (napr. "🚜", "🏗️", "🚛", "❄️").
-- "colorName": skutočná farba stroja/hračky z fotky po slovensky.
-- "colorHex": platný 6-miestny HEX kód hlavnej farby na fotke (napr. "#FFB800", "#DC2626", "#16A34A").
-- "shortDescription": 1 výstižná slovenská veta, ktorá obsahuje presný typ stroja a jeho určenie (napr. "Traktor bager s prednou lyžicou a zadným kopacím ramenom." alebo "Pásové rýpadlo pripravené kopať základy na stavbe.").
-- "detailedDescription": pri skutočnom stroji 2–3 vety o type stroja, jeho častiach a práci; pri presnej replike 1–2 vety o skutočnej predlohe; pri bežných hračkách "".
-- "chassis": typ podvozku pri skutočnom stroji (pri hračkách "").
-- "weight": odhadovaná hmotnosť pri skutočnom stroji (pri hračkách "").
-- "capacityOrReach": hlavný technický údaj pri skutočnom stroji (pri hračkách "").
-- "stats": pole 3 objektov { "label", "value", "stars" } pre skutočný stroj (pre hračky a ne-stroje []).`;
+const STEP1_VISION_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    visualNotes: {
+      type: 'STRING',
+      description:
+        'Stručný technický popis čitateľných nápisov/štítkov, hlavnej viditeľnej farby, tvaru kabíny, kapoty, vetracích mriežok, protizávažia, ramena, podvozku, pracovného náradia a mierky/prostredia.',
+    },
+    isMachine: {
+      type: 'BOOLEAN',
+      description:
+        'true iba ak je na fotke skutočný pracovný stroj alebo jeho fyzická 3D hračka/model; false ak nejde o stroj, ide o obrazovku/2D obrázok alebo nečitateľnú fotku.',
+    },
+    isToyOrModel: {
+      type: 'BOOLEAN',
+      description:
+        'true ak ide o fyzickú 3D hračku alebo zberateľský model (napr. Bruder, SIKU, LEGO Technic, interiér/koberec/plastové spoje), false pre skutočný stroj.',
+    },
+    brand: {
+      type: 'STRING',
+      description:
+        'Pôvodný výrobca stroja podľa konštrukcie a štítkov (napr. "Yanmar", "Wacker Neuson", "Kubota", "Takeuchi", "JCB", "Caterpillar", "Komatsu", "Volvo", "Zetor", "Tatra"). NIKDY nie požičovňa (LOXAM, RAMIRENT, BOELS). Ak nerozpoznateľný, "".',
+    },
+    model: {
+      type: 'STRING',
+      description:
+        'Presné modelové označenie stroja (napr. "ViO57-6", "EZ50", "4CX", "PC138US", "TB216"), ak je spoľahlivo rozpoznateľné; inak "".',
+    },
+    exactName: {
+      type: 'STRING',
+      description:
+        'Čistá značka a model stroja (napr. "Yanmar ViO57-6", "JCB 4CX"), alebo iba značka ak model nie je istý. Bez všeobecného typu stroja, pokiaľ je značka známa.',
+    },
+    machineType: {
+      type: 'STRING',
+      description:
+        'Presný slovenský typ stroja (napr. "pásové rýpadlo", "traktor bager", "čelný nakladač", "autodomiešavač", "cestný valec", "smetiarske auto", "poľnohospodársky traktor"). Nikdy nepoužívaj slovo "traktorbagor".',
+    },
+    confidence: {
+      type: 'STRING',
+      enum: ['high', 'medium', 'low'],
+      description:
+        'Úroveň istoty určenia pôvodnej značky a modelu: "high", "medium" alebo "low".',
+    },
+  },
+  required: [
+    'visualNotes',
+    'isMachine',
+    'isToyOrModel',
+    'brand',
+    'model',
+    'exactName',
+    'machineType',
+    'confidence',
+  ],
+};
+
+function buildTaxonomyLinesFromCategories() {
+  if (!Array.isArray(CATEGORY_GROUPS) || CATEGORY_GROUPS.length === 0) {
+    return `- "stavba": ${FALLBACK_SUBCATEGORY_NAMES.slice(0, 7).join(', ')}`;
+  }
+  return CATEGORY_GROUPS.map((g, idx) => {
+    const subs = (g.subcategories || []).map((s) => `"${s.name}"`).join(', ');
+    return `${idx + 1}. "group": "${g.id}" (${g.label}) → povolené "category": ${subs}`;
+  }).join('\n');
+}
+
+function buildStep2EnrichmentPrompt(step1) {
+  const taxonomyLines = buildTaxonomyLinesFromCategories();
+  return `Si milý a presný sprievodca pracovnými strojmi pre 3-ročné dieťa a odborník na taxonómiu aplikácie Garáž strojov.
+Na základe výsledku vizuálnej identifikácie z Kroku 1 zaraď stroj do presnej 2-úrovňovej kategórie a priprav slovenské texty, zaujímavosť a 3 porovnávacie štatistiky.
+
+VÝSLEDOK KROKU 1 (VIZUÁLNA IDENTIFIKÁCIA — ZÁVÄZNÝ PODKLAD):
+${JSON.stringify(step1, null, 2)}
+
+ZÁVÄZNÁ 2-ÚROVŇOVÁ TAXONÓMIA (src/categories.js — 4 skupiny → 20 podkategórií):
+${taxonomyLines}
+
+PRÍSNE PRAVIDLÁ KATEGORIZÁCIE A TEXTOV:
+1. ZACHOVAJ IDENTIFIKÁCIU Z KROKU 1:
+   - Ponechaj "status": "ok", "isMachine": true, "isToyOrModel": ${Boolean(step1.isToyOrModel)}, "confidence": "${step1.confidence || 'low'}".
+   - Ponechaj "brand", "model", "name" a "exactName" z Kroku 1 (čistá značka + model, bez typu stroja; NIKDY názov požičovne Loxam/Boels/Ramirent ako značku, ak Krok 1 určil pôvodného výrobcu).
+   - "visualClues": rozdeľ technický popis z "visualNotes" prehľadne do 4 polí ("markingsAndLogos", "colorSchemeAndDesign", "chassisAndWorkPart", "environmentAndScale").
+2. HRANIČNÉ PRAVIDLÁ TAXONÓMIE:
+   - TRAKTOR BAGER (predná nakladacia lopata + zadné podkopové rameno, napr. JCB 3CX/4CX, CAT 428) → VŽDY "group": "stavba", "category": "Bagre" (NIKDY "Traktory" ani "Nakladače"). Nikdy nepíš „traktorbagor“, vždy „traktor bager“.
+   - NÁKLADNÉ AUTÁ SA RADIA PODĽA PRACOVNEJ NADSTAVBY:
+     * miešací bubon / betónpumpa → "stavba" / "Miešačky a betón"
+     * valcová cisterna → "nakladiaky" / "Cisterny"
+     * lisovacia nadstavba na odpad → "mesto-zima" / "Smetiari"
+     * snežná radlica / sypač → "mesto-zima" / "Snežné pluhy a sypače"
+     * zametacie kefy / kropenie → "mesto-zima" / "Zametacie a čistiace autá"
+3. DETSKÉ TEXTY A ZAUJÍMAVOSŤ (SLOVENČINA):
+   - "shortDescription": 1 veselá, výstižná slovenská veta pre 3-ročné dieťa s presným typom stroja a jeho prácou.
+   - "detailedDescription": pri skutočnom stroji 2–3 pútavé vety o častiach stroja, jeho práci a 1 milú zaujímavosť pre malého fanúšika strojov; pri presnej replike hračky 1–2 vety o skutočnej predlohe; pri bežnej hračke "".
+   - "colorName" a "colorHex": hlavná viditeľná farba stroja z "visualNotes" (platný 6-miestny HEX s #, napr. "#DC2626", "#FFB800").
+   - "detectedObjectLabel": krátky slovenský názov typu stroja z "machineType".
+   - "retryHint": "".
+4. HRAČKY ("isToyOrModel": true):
+   - Nastav "categoryEmoji": "🧸", prípadne "toyManufacturer" / "isExactReplica" / "originalMachineName" / "toyDimensions" z "visualNotes", a VŽDY prázdne "chassis": "", "weight": "", "capacityOrReach": "", "stats": [].
+5. SKUTOČNÝ STROJ ("isToyOrModel": false) — PRESNE 3 POROVNÁVACIE ŠTATISTIKY ("stats"):
+   - Prázdne hračkárske polia ("isExactReplica": false, "originalMachineName": "", "toyManufacturer": "", "toyDimensions": "").
+   - "chassis", "weight", "capacityOrReach": reálne odhadnuté údaje podľa typu a veľkosti stroja.
+   - "stats": pole PRESNE 3 objektov v poradí:
+     1. {"label": "Výkon motora", "value": "<napr. 55 HP>", "stars": <1..5>}
+     2. {"label": "Hmotnosť", "value": "<napr. 5,5 t>", "stars": <1..5>}
+     3. Špecifický atribút pre podkategóriu:
+        Bagre→"Objem lyžice" (m³), Nakladače→"Nosnosť nakladača" (t), Buldozéry→"Šírka radlice" (m), Žeriavy a plošiny→"Nosnosť / Dosah" (m/t), Miešačky a betón→"Objem bubna" (m³), Valce a cestári→"Šírka valca" (m), Špeciálne stroje→"Pracovný dosah" (m/t), Sklápače→"Nosnosť korby" (t), Kamióny a valníky→"Nosnosť nákladu" (t), Cisterny→"Objem nádrže" (tis. l), Odťahovky a prepravníky→"Nosnosť plošiny" (t), Vysokozdvižné vozíky→"Nosnosť vidiel" (t), Traktory→"Ťažná sila" (t), Kombajny a zberače→"Šírka lišty" (m), Lesné stroje→"Dosah ramena" (m), Kosačky a záhrada→"Šírka záberu" (m), Smetiari→"Objem nadstavby" (m³), Zametacie a čistiace autá→"Objem zásobníka" (m³), Snežné pluhy a sypače→"Šírka radlice" (m), Ratraky a horské stroje→"Šírka radlice" (m).
+   - "stars" (1..5 v rámci podkategórie): 1=mini, 2=malý, 3=stredný, 4=veľký, 5=gigant.
+
+Vráť ČISTÝ JSON objekt v slovenčine podľa schémy.`;
 }
 
 const RESPONSE_SCHEMA = {
@@ -832,33 +839,26 @@ export default async function handler(req, res) {
 
   const imageBase64 = (body?.imageBase64 || '').trim();
   const mimeType = (body?.mimeType || 'image/jpeg').trim();
-  // Always enforce the authoritative server-side 2-level taxonomy prompt unless custom prompt already specifies "group"
-  const clientPrompt = (body?.prompt || '').trim();
-  const promptText =
-    clientPrompt &&
-    clientPrompt.includes('"group"') &&
-    clientPrompt.includes('mesto-zima') &&
-    clientPrompt.includes('screen_or_picture') &&
-    clientPrompt.includes('"stats"') &&
-    clientPrompt.includes('"visualClues"') &&
-    clientPrompt.includes('"brand"') &&
-    clientPrompt.includes('Boels') &&
-    clientPrompt.includes('"high", "medium", "low"')
-      ? clientPrompt
-      : buildDefaultMachinePrompt();
 
   if (!imageBase64) {
     return res.status(400).json({ error: 'Chýba obrázok stroja (imageBase64).' });
   }
 
-  // 5. Call Google Gemini Vision REST API with short retry, parameter fallback & model fallback chain
+  // 5. Two-step Gemini REST API pipeline (Step 1: focused vision with image -> Step 2: text-only taxonomy & copy)
   let parsedResult = null;
   let usedModel = SERVER_MODEL_CHAIN[0];
   let lastApiErr = null;
   let lastStatus = 500;
+  let escalated = false;
+  let step1Ms = 0;
+  let step2Ms = 0;
+  let step1Normalized = null;
   const diagnosticNotes = [];
 
   const buildGeminiRequestBody = ({
+    promptText,
+    responseSchema,
+    includeImage = true,
     includeTemperature = true,
     includeResponseSchema = true,
     thinkingLevel = null,
@@ -867,21 +867,22 @@ export default async function handler(req, res) {
       ...(includeTemperature ? { temperature: 0.1 } : {}),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
-      ...(includeResponseSchema ? { responseSchema: RESPONSE_SCHEMA } : {}),
+      ...(includeResponseSchema && responseSchema ? { responseSchema } : {}),
     };
+    const parts = [{ text: promptText }];
+    if (includeImage) {
+      parts.push({
+        inlineData: {
+          mimeType,
+          data: imageBase64,
+        },
+      });
+    }
     return JSON.stringify({
       contents: [
         {
           role: 'user',
-          parts: [
-            { text: promptText },
-            {
-              inlineData: {
-                mimeType,
-                data: imageBase64,
-              },
-            },
-          ],
+          parts,
         },
       ],
       generationConfig,
@@ -891,6 +892,9 @@ export default async function handler(req, res) {
   const invokeGeminiModelOnce = async (
     modelId,
     {
+      promptText,
+      responseSchema,
+      includeImage = true,
       includeTemperature = true,
       includeResponseSchema = true,
       thinkingLevel = null,
@@ -907,7 +911,12 @@ export default async function handler(req, res) {
           'Content-Type': 'application/json',
           'x-goog-api-key': geminiApiKey,
         },
-        body: buildGeminiRequestBody(opts),
+        body: buildGeminiRequestBody({
+          promptText,
+          responseSchema,
+          includeImage,
+          ...opts,
+        }),
       };
       if (typeof AbortSignal?.timeout === 'function') {
         fetchOptions.signal = AbortSignal.timeout(timeoutMs);
@@ -996,104 +1005,148 @@ export default async function handler(req, res) {
     process.env.GEMINI_RETRY_DELAY_MS ?? PRIMARY_RETRY_DELAY_MS
   );
 
-  outerModelLoop: for (let i = 0; i < SERVER_MODEL_CHAIN.length; i++) {
-    const modelId = SERVER_MODEL_CHAIN[i];
-    const maxAttempts = i === 0 ? 2 : 1;
-    const modelThinkingLevel = modelId === 'gemini-4-neon' ? 'medium' : null;
+  const runGeminiStep = async ({
+    stepLabel,
+    promptText,
+    responseSchema,
+    includeImage,
+    thinkingLevel,
+    timeoutMs,
+  }) => {
+    const t0 = performance.now();
+    let stepParsed = null;
+    let stepModel = SERVER_MODEL_CHAIN[0];
+    let fatalErrorResponse = null;
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const { res: geminiRes, preReadError } = await invokeGeminiModelOnce(
-          modelId,
-          {
-            includeTemperature: true,
-            thinkingLevel: modelThinkingLevel,
-            timeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
-          }
-        );
+    outerStepLoop: for (let i = 0; i < SERVER_MODEL_CHAIN.length; i++) {
+      const modelId = SERVER_MODEL_CHAIN[i];
+      const maxAttempts = i === 0 ? 2 : 1;
+      const resolvedThinkingLevel =
+        modelId === 'gemini-4-neon' ? thinkingLevel : null;
 
-        if (!geminiRes.ok) {
-          const errPayload =
-            preReadError?.errPayload || (await geminiRes.json().catch(() => ({})));
-          const errMsg =
-            preReadError?.errMsg ||
-            errPayload?.error?.message ||
-            `HTTP ${geminiRes.status}`;
-          lastStatus = geminiRes.status;
-          lastApiErr = new Error(
-            `Model ${modelId} (HTTP ${geminiRes.status}): ${errMsg}`
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const { res: geminiRes, preReadError } = await invokeGeminiModelOnce(
+            modelId,
+            {
+              promptText,
+              responseSchema,
+              includeImage,
+              includeTemperature: true,
+              thinkingLevel: resolvedThinkingLevel,
+              timeoutMs,
+            }
           );
 
-          console.error(
-            `[identify] Model ${modelId} failed (attempt ${attempt}/${maxAttempts}, HTTP ${geminiRes.status}): ${errMsg}`
-          );
-
-          const isFatalKeyError =
-            geminiRes.status === 401 ||
-            geminiRes.status === 403 ||
-            (errPayload?.error?.details || []).some(
-              (d) => d?.reason === 'API_KEY_INVALID'
+          if (!geminiRes.ok) {
+            const errPayload =
+              preReadError?.errPayload || (await geminiRes.json().catch(() => ({})));
+            const errMsg =
+              preReadError?.errMsg ||
+              errPayload?.error?.message ||
+              `HTTP ${geminiRes.status}`;
+            lastStatus = geminiRes.status;
+            lastApiErr = new Error(
+              `${stepLabel} – Model ${modelId} (HTTP ${geminiRes.status}): ${errMsg}`
             );
 
-          if (isFatalKeyError) {
-            return res.status(502).json({
+            console.error(
+              `[identify] ${stepLabel} model ${modelId} failed (attempt ${attempt}/${maxAttempts}, HTTP ${geminiRes.status}): ${errMsg}`
+            );
+
+            const isFatalKeyError =
+              geminiRes.status === 401 ||
+              geminiRes.status === 403 ||
+              (errPayload?.error?.details || []).some(
+                (d) => d?.reason === 'API_KEY_INVALID'
+              );
+
+            if (isFatalKeyError) {
+              fatalErrorResponse = {
+                status: 502,
+                error: `Chyba volania Gemini API (HTTP ${geminiRes.status}): ${errMsg}`,
+              };
+              break outerStepLoop;
+            }
+
+            const isServerOverload =
+              geminiRes.status === 503 ||
+              geminiRes.status === 500 ||
+              geminiRes.status === 502 ||
+              geminiRes.status === 504;
+
+            if (isServerOverload && attempt < maxAttempts) {
+              if (retryDelayMs > 0) {
+                await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+              }
+              continue;
+            }
+
+            if (
+              isServerOverload ||
+              geminiRes.status === 429 ||
+              geminiRes.status === 404 ||
+              geminiRes.status === 400
+            ) {
+              diagnosticNotes.push(
+                `${stepLabel} (${modelId}): HTTP ${geminiRes.status} (${errMsg})`
+              );
+              continue outerStepLoop;
+            }
+
+            fatalErrorResponse = {
+              status: 502,
               error: `Chyba volania Gemini API (HTTP ${geminiRes.status}): ${errMsg}`,
-            });
+            };
+            break outerStepLoop;
           }
 
-          const isServerOverload =
-            geminiRes.status === 503 ||
-            geminiRes.status === 500 ||
-            geminiRes.status === 502 ||
-            geminiRes.status === 504;
-
-          if (isServerOverload && attempt < maxAttempts) {
+          const geminiJson = await geminiRes.json().catch(() => null);
+          stepParsed = extractParsedResult(geminiJson, modelId);
+          stepModel = modelId;
+          break outerStepLoop;
+        } catch (err) {
+          lastApiErr = err;
+          console.error(
+            `[identify] ${stepLabel} model ${modelId} threw error (attempt ${attempt}/${maxAttempts}): ${
+              err?.message || err
+            }`
+          );
+          if (attempt < maxAttempts) {
             if (retryDelayMs > 0) {
               await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
             }
             continue;
           }
-
-          if (
-            isServerOverload ||
-            geminiRes.status === 429 ||
-            geminiRes.status === 404 ||
-            geminiRes.status === 400
-          ) {
-            diagnosticNotes.push(`${modelId}: HTTP ${geminiRes.status} (${errMsg})`);
-            continue outerModelLoop;
-          }
-
-          return res.status(502).json({
-            error: `Chyba volania Gemini API (HTTP ${geminiRes.status}): ${errMsg}`,
-          });
+          diagnosticNotes.push(
+            `${stepLabel} (${modelId}): ${err?.message || 'sieťová chyba / timeout'}`
+          );
         }
-
-        const geminiJson = await geminiRes.json().catch(() => null);
-        parsedResult = extractParsedResult(geminiJson, modelId);
-        usedModel = modelId;
-        break outerModelLoop;
-      } catch (err) {
-        lastApiErr = err;
-        console.error(
-          `[identify] Model ${modelId} threw error (attempt ${attempt}/${maxAttempts}): ${
-            err?.message || err
-          }`
-        );
-        if (attempt < maxAttempts) {
-          if (retryDelayMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
-          }
-          continue;
-        }
-        diagnosticNotes.push(
-          `${modelId}: ${err?.message || 'sieťová chyba / timeout'}`
-        );
       }
     }
+
+    const durationMs = Math.max(0, Math.round(performance.now() - t0));
+    return { parsed: stepParsed, modelUsed: stepModel, durationMs, fatalErrorResponse };
+  };
+
+  // STEP 1: Focused visual identification WITH image (gemini-4-neon, thinkingLevel: 'low', temperature: 0.1)
+  const step1Run = await runGeminiStep({
+    stepLabel: 'Krok 1 (vízia)',
+    promptText: buildStep1VisionPrompt(),
+    responseSchema: STEP1_VISION_SCHEMA,
+    includeImage: true,
+    thinkingLevel: 'low',
+    timeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
+  });
+  step1Ms = step1Run.durationMs;
+
+  if (step1Run.fatalErrorResponse) {
+    return res
+      .status(step1Run.fatalErrorResponse.status)
+      .json({ error: step1Run.fatalErrorResponse.error });
   }
 
-  if (!parsedResult) {
+  if (!step1Run.parsed || typeof step1Run.parsed !== 'object') {
     if (lastStatus === 503 || lastStatus === 429) {
       return res.status(503).json({
         error: `Modely Gemini AI sú momentálne dočasne preťažené (${
@@ -1106,64 +1159,165 @@ export default async function handler(req, res) {
     });
   }
 
-  // 5b. Optional escalation cascade (inactive when using unified gemini-4-neon pipeline)
-  let escalated = false;
-  const escalationReason =
-    ESCALATION_MODEL_CHAIN.length > 0 ? getEscalationReason(parsedResult) : null;
-  if (escalationReason) {
-    for (const escalationModel of ESCALATION_MODEL_CHAIN) {
-      console.info(
-        `[identify] Escalating from ${usedModel} to ${escalationModel} (reason: ${escalationReason})`
-      );
-      try {
-        const { res: proRes, preReadError } = await invokeGeminiModelOnce(
-          escalationModel,
-          {
-            includeTemperature: true,
-            thinkingLevel: null,
-            timeoutMs: PRO_ESCALATION_TIMEOUT_MS,
-          }
-        );
-        if (proRes.ok) {
-          const proJson = await proRes.json().catch(() => null);
-          const proParsed = extractParsedResult(proJson, escalationModel);
-          if (proParsed && typeof proParsed === 'object') {
-            parsedResult = proParsed;
-            usedModel = escalationModel;
-            escalated = true;
-            break;
-          }
-        } else {
-          const proErrPayload =
-            preReadError?.errPayload || (await proRes.json().catch(() => ({})));
-          const proErrMsg =
-            preReadError?.errMsg ||
-            proErrPayload?.error?.message ||
-            `HTTP ${proRes.status}`;
-          console.error(
-            `[identify] Escalation to ${escalationModel} failed (HTTP ${proRes.status}): ${proErrMsg}`
-          );
-          diagnosticNotes.push(
-            `Eskalácia ${escalationModel}: HTTP ${proRes.status} (${proErrMsg})`
-          );
-        }
-      } catch (proErr) {
-        console.error(
-          `[identify] Escalation to ${escalationModel} threw error: ${
-            proErr?.message || proErr
-          }`
-        );
-        diagnosticNotes.push(
-          `Eskalácia ${escalationModel}: ${
-            proErr?.message || 'sieťová chyba / timeout'
-          }`
-        );
-        // Safe fallback: try next escalation model or keep original primary result
-      }
+  usedModel = step1Run.modelUsed;
+  const s1Raw = step1Run.parsed;
+  const s1IsMachine = Boolean(s1Raw.isMachine);
+  const s1Brand = fixTraktorBagerSpelling(String(s1Raw.brand || '').trim());
+  const s1Model = fixTraktorBagerSpelling(String(s1Raw.model || '').trim());
+  const s1Combined =
+    s1Brand && s1Model
+      ? s1Model.toLowerCase().startsWith(s1Brand.toLowerCase())
+        ? s1Model
+        : `${s1Brand} ${s1Model}`
+      : s1Brand || s1Model;
+  const s1ExactName = fixTraktorBagerSpelling(
+    String(s1Raw.exactName || s1Combined || '').trim()
+  );
+  const s1MachineType = fixTraktorBagerSpelling(
+    String(s1Raw.machineType || '').trim()
+  );
+  const s1VisualNotes = fixTraktorBagerSpelling(
+    String(s1Raw.visualNotes || '').trim()
+  );
+  const s1Confidence = normalizeConfidenceLevel(
+    s1Raw.confidence,
+    s1IsMachine ? 'ok' : 'not_a_machine'
+  );
+
+  step1Normalized = {
+    isMachine: s1IsMachine,
+    isToyOrModel: s1IsMachine ? Boolean(s1Raw.isToyOrModel) : false,
+    brand: s1IsMachine ? s1Brand : '',
+    model: s1IsMachine ? s1Model : '',
+    exactName: s1IsMachine ? s1ExactName : '',
+    machineType: s1IsMachine ? s1MachineType : '',
+    confidence: s1Confidence,
+    visualNotes: s1VisualNotes,
+  };
+
+  if (!step1Normalized.isMachine) {
+    // Early exit: Step 2 is skipped completely when Step 1 determines this is not a working machine.
+    step2Ms = 0;
+    parsedResult = {
+      visualClues: {
+        markingsAndLogos: '',
+        colorSchemeAndDesign: '',
+        chassisAndWorkPart: '',
+        environmentAndScale:
+          step1Normalized.visualNotes || 'Na fotke nebol rozpoznaný pracovný stroj.',
+      },
+      brand: '',
+      model: '',
+      name: '',
+      exactName: '',
+      status: 'not_a_machine',
+      confidence: 'low',
+      retryHint:
+        'Na fotke nevidím pracovný stroj. Skús odfotiť bager, traktor alebo nákladiak zblízka!',
+      isMachine: false,
+      group: '',
+      category: '',
+      isToyOrModel: false,
+      isExactReplica: false,
+      originalMachineName: '',
+      toyManufacturer: '',
+      toyDimensions: '',
+      detectedObjectLabel: '',
+      categoryEmoji: '🚜',
+      colorName: '',
+      colorHex: '#FFB800',
+      shortDescription: '',
+      detailedDescription: '',
+      chassis: '',
+      weight: '',
+      capacityOrReach: '',
+      stats: [],
+    };
+    diagnosticNotes.push(
+      `Pipeline (Krok 1): ${step1Ms} ms (Krok 2 preskočený – na fotke nie je pracovný stroj)`
+    );
+  } else {
+    // STEP 2: Pure text-only categorization, kid-friendly copy & 3 normalized stats (NO image)
+    const step2Run = await runGeminiStep({
+      stepLabel: 'Krok 2 (kategorizácia a texty)',
+      promptText: buildStep2EnrichmentPrompt(step1Normalized),
+      responseSchema: RESPONSE_SCHEMA,
+      includeImage: false,
+      thinkingLevel: 'low',
+      timeoutMs: STEP2_REQUEST_TIMEOUT_MS,
+    });
+    step2Ms = step2Run.durationMs;
+
+    if (step2Run.fatalErrorResponse) {
+      return res
+        .status(step2Run.fatalErrorResponse.status)
+        .json({ error: step2Run.fatalErrorResponse.error });
     }
+
+    if (!step2Run.parsed || typeof step2Run.parsed !== 'object') {
+      if (lastStatus === 503 || lastStatus === 429) {
+        return res.status(503).json({
+          error: `Modely Gemini AI sú momentálne dočasne preťažené (${
+            lastApiErr?.message || 'HTTP 503'
+          }). Skús to prosím o chvíľu znova.`,
+        });
+      }
+      return res.status(502).json({
+        error:
+          lastApiErr?.message ||
+          'Nepodarilo sa dokončiť kategorizáciu stroja (Krok 2) v Gemini API.',
+      });
+    }
+
+    const s2 = step2Run.parsed;
+    const anchoredBrand = step1Normalized.brand || String(s2.brand || '').trim();
+    const anchoredModel = step1Normalized.model || String(s2.model || '').trim();
+    const anchoredName =
+      step1Normalized.exactName ||
+      String(s2.exactName || s2.name || '').trim() ||
+      [anchoredBrand, anchoredModel].filter(Boolean).join(' ');
+
+    const s2Clues =
+      s2.visualClues && typeof s2.visualClues === 'object'
+        ? s2.visualClues
+        : {
+            markingsAndLogos: '',
+            colorSchemeAndDesign: step1Normalized.visualNotes,
+            chassisAndWorkPart: step1Normalized.machineType,
+            environmentAndScale: step1Normalized.isToyOrModel
+              ? 'Hračka / model'
+              : 'Reálny exteriér',
+          };
+
+    parsedResult = {
+      ...s2,
+      visualClues: s2Clues,
+      brand: anchoredBrand,
+      model: anchoredModel,
+      name: anchoredName,
+      exactName: anchoredName,
+      status: 'ok',
+      isMachine: true,
+      isToyOrModel: step1Normalized.isToyOrModel,
+      confidence: step1Normalized.confidence,
+      detectedObjectLabel:
+        String(s2.detectedObjectLabel || step1Normalized.machineType || '').trim(),
+    };
+
+    diagnosticNotes.push(
+      `Pipeline (2 kroky): Krok 1 (vízia) ${step1Ms} ms + Krok 2 (kategorizácia a texty) ${step2Ms} ms = ${
+        step1Ms + step2Ms
+      } ms`
+    );
   }
 
-  // 6. Increment daily counter in Firestore REST API by +1 ONCE per user request (even after Pro escalation)
+  console.info(
+    `[identify] Completed two-step pipeline (${usedModel}): step1=${step1Ms}ms, step2=${step2Ms}ms, total=${
+      step1Ms + step2Ms
+    }ms, isMachine=${Boolean(step1Normalized?.isMachine)}`
+  );
+
+  // 6. Increment daily counter in Firestore REST API by +1 ONCE per user request (both steps = 1 credit)
   let remaining = null;
   if (!isUnlimited && firestoreAuth) {
     const nextCount = currentCount + 1;
@@ -1217,6 +1371,13 @@ export default async function handler(req, res) {
       }
     }
 
+    if (typeof parsedResult.colorHex === 'string') {
+      const trimmedHex = parsedResult.colorHex.trim();
+      parsedResult.colorHex = /^[0-9A-Fa-f]{6}$/.test(trimmedHex)
+        ? `#${trimmedHex.toUpperCase()}`
+        : trimmedHex;
+    }
+
     parsedResult.confidence = normalizeConfidenceLevel(
       parsedResult.confidence,
       parsedResult.status
@@ -1240,6 +1401,8 @@ export default async function handler(req, res) {
     const hintText = [
       rawPreferredName,
       combinedBrandModel,
+      step1Normalized?.machineType,
+      step1Normalized?.visualNotes,
       parsedResult.originalMachineName,
       parsedResult.shortDescription,
       parsedResult.detectedObjectLabel,
@@ -1325,6 +1488,13 @@ export default async function handler(req, res) {
     confidence: finalConfidence,
     visualClues: visualCluesText,
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
+    pipeline: {
+      twoStep: true,
+      step1Ms,
+      step2Ms,
+      totalMs: step1Ms + step2Ms,
+      step1: step1Normalized,
+    },
     unlimited: isUnlimited,
     remaining,
     limit: DAILY_LIMIT,

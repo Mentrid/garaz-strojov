@@ -764,6 +764,29 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
   });
 
+  const step1HighJson = {
+    visualNotes:
+      'Takeuchi TB216 čitateľne na ramene, fabrická sivo-červená kabína, gumové pásy a podkopové rameno, vonku na stavbe.',
+    isMachine: true,
+    isToyOrModel: false,
+    brand: 'Takeuchi',
+    model: 'TB216',
+    exactName: 'Takeuchi TB216',
+    machineType: 'pásový minibager',
+    confidence: 'high',
+  };
+
+  const step1NotMachineJson = {
+    visualNotes: 'Osobné auto na parkovisku, nie je pracovný stroj.',
+    isMachine: false,
+    isToyOrModel: false,
+    brand: '',
+    model: '',
+    exactName: '',
+    machineType: '',
+    confidence: 'low',
+  };
+
   const cleanHighJson = {
     visualClues: {
       markingsAndLogos: 'Takeuchi TB216 čitateľne na ramene',
@@ -802,16 +825,19 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     ],
   };
 
+  const hasImagePart = (reqBody) =>
+    (reqBody?.contents?.[0]?.parts || []).some((p) => Boolean(p?.inlineData));
+
   try {
     // Source verification: gemini-3.5-flash-lite is completely removed from api/identify.js
     const apiSrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
     assert.match(apiSrc, /gemini-4-neon/);
     assert.doesNotMatch(apiSrc, /gemini-3\.5-flash-lite/);
 
-    // Case A: standard identification calls gemini-4-neon with temperature 0.1, thinkingLevel 'medium', and returns full JSON schema
-    const calledModelsA = [];
-    const seenTempsA = [];
-    const seenThinkingA = [];
+    // Case A: standard two-step identification calls gemini-4-neon twice:
+    // Step 1 WITH image (temperature 0.1, thinkingLevel 'low', compact STEP1_VISION_SCHEMA)
+    // Step 2 WITHOUT image (temperature 0.1, thinkingLevel 'low', full RESPONSE_SCHEMA)
+    const callsA = [];
     globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
@@ -823,13 +849,18 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
         );
       }
       if (u.includes('gemini-4-neon:generateContent')) {
-        calledModelsA.push('gemini-4-neon');
-        const genCfg = JSON.parse(init.body).generationConfig;
-        seenTempsA.push(genCfg.temperature);
-        seenThinkingA.push(genCfg.thinkingConfig);
+        const parsedBody = JSON.parse(init.body);
+        const withImg = hasImagePart(parsedBody);
+        callsA.push({
+          withImg,
+          temperature: parsedBody.generationConfig.temperature,
+          thinkingConfig: parsedBody.generationConfig.thinkingConfig,
+          schemaProps: Object.keys(parsedBody.generationConfig.responseSchema?.properties || {}),
+        });
+        const payload = withImg ? step1HighJson : cleanHighJson;
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
           }),
           { status: 200 }
         );
@@ -840,9 +871,17 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     const resA = makeRes();
     await identifyHandler(makeReq(), resA);
     assert.equal(resA.out.statusCode, 200);
-    assert.deepEqual(calledModelsA, ['gemini-4-neon']);
-    assert.deepEqual(seenTempsA, [0.1]);
-    assert.deepEqual(seenThinkingA, [{ thinkingLevel: 'medium' }]);
+    assert.equal(callsA.length, 2);
+    assert.equal(callsA[0].withImg, true);
+    assert.equal(callsA[1].withImg, false);
+    assert.equal(callsA[0].temperature, 0.1);
+    assert.equal(callsA[1].temperature, 0.1);
+    assert.deepEqual(callsA[0].thinkingConfig, { thinkingLevel: 'low' });
+    assert.deepEqual(callsA[1].thinkingConfig, { thinkingLevel: 'low' });
+    assert.ok(callsA[0].schemaProps.includes('visualNotes'));
+    assert.ok(callsA[0].schemaProps.includes('machineType'));
+    assert.ok(!callsA[0].schemaProps.includes('stats'));
+    assert.ok(callsA[1].schemaProps.includes('stats'));
     assert.equal(resA.out.body.modelUsed, 'gemini-4-neon');
     assert.equal(resA.out.body.usedModel, 'gemini-4-neon');
     assert.equal(resA.out.body.escalated, false);
@@ -850,10 +889,50 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     assert.equal(resA.out.body.confidence, 'high');
     assert.match(resA.out.body.visualClues, /Nápisy a logá: Takeuchi TB216/);
     assert.equal(resA.out.body.result.exactName, 'Takeuchi TB216');
+    assert.equal(resA.out.body.pipeline.twoStep, true);
+    assert.equal(typeof resA.out.body.pipeline.step1Ms, 'number');
+    assert.equal(typeof resA.out.body.pipeline.step2Ms, 'number');
+    assert.ok(
+      (resA.out.body.diagnosticNotes || []).some((n) => /Krok 1.*Krok 2/.test(n)),
+      'Expected diagnosticNotes to log Step 1 and Step 2 timings'
+    );
 
-    // Case B: transient HTTP 503 on gemini-4-neon retries on gemini-4-neon and succeeds without falling back
+    // Case A2: when Step 1 returns isMachine: false, return not_a_machine immediately and skip Step 2
+    let notMachineCalls = 0;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        notMachineCalls += 1;
+        assert.equal(hasImagePart(JSON.parse(init.body)), true);
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(step1NotMachineJson) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const resA2 = makeRes();
+    await identifyHandler(makeReq(), resA2);
+    assert.equal(resA2.out.statusCode, 200);
+    assert.equal(notMachineCalls, 1);
+    assert.equal(resA2.out.body.result.isMachine, false);
+    assert.equal(resA2.out.body.result.status, 'not_a_machine');
+    assert.equal(resA2.out.body.pipeline.step2Ms, 0);
+
+    // Case B: transient HTTP 503 on Step 1 retries on gemini-4-neon and succeeds into Step 2 without falling back
     let neonAttemptsB = 0;
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
         return new Response(
@@ -870,9 +949,11 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
             status: 503,
           });
         }
+        const withImg = hasImagePart(JSON.parse(init.body));
+        const payload = withImg ? step1HighJson : cleanHighJson;
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
           }),
           { status: 200 }
         );
@@ -883,7 +964,7 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     const resB = makeRes();
     await identifyHandler(makeReq(), resB);
     assert.equal(resB.out.statusCode, 200);
-    assert.equal(neonAttemptsB, 2);
+    assert.equal(neonAttemptsB, 3);
     assert.equal(resB.out.body.modelUsed, 'gemini-4-neon');
     assert.equal(resB.out.body.escalated, false);
 
@@ -929,16 +1010,18 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
       }
       if (u.includes('gemini-4-neon:generateContent')) {
         neon400Calls += 1;
-        const cfg = JSON.parse(init.body).generationConfig;
+        const parsedBody = JSON.parse(init.body);
+        const cfg = parsedBody.generationConfig;
         if (cfg.temperature !== undefined) {
           return new Response(
             JSON.stringify({ error: { message: 'Unsupported field temperature' } }),
             { status: 400 }
           );
         }
+        const payload = hasImagePart(parsedBody) ? step1HighJson : cleanHighJson;
         return new Response(
           JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
           }),
           { status: 200 }
         );
@@ -949,7 +1032,7 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     const resD = makeRes();
     await identifyHandler(makeReq(), resD);
     assert.equal(resD.out.statusCode, 200);
-    assert.equal(neon400Calls, 2);
+    assert.equal(neon400Calls, 4);
     assert.equal(resD.out.body.modelUsed, 'gemini-4-neon');
     assert.equal(resD.out.body.escalated, false);
 
@@ -968,13 +1051,15 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
       }
       if (u.includes('gemini-4-neon:generateContent')) {
         neonSchemaCalls += 1;
-        const cfg = JSON.parse(init.body).generationConfig;
+        const parsedBody = JSON.parse(init.body);
+        const cfg = parsedBody.generationConfig;
         if (cfg.responseSchema) {
           return new Response(
             JSON.stringify({ error: { message: 'Invalid response_schema: nullable not supported' } }),
             { status: 400 }
           );
         }
+        const payload = hasImagePart(parsedBody) ? step1HighJson : cleanHighJson;
         return new Response(
           JSON.stringify({
             candidates: [
@@ -983,7 +1068,7 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
                   parts: [
                     { thought: true, text: 'Analyzing tracked excavator...' },
                     {
-                      text: `Tu je výsledok:\n\`\`\`json\n${JSON.stringify(cleanHighJson)}\n\`\`\``,
+                      text: `Tu je výsledok:\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``,
                     },
                   ],
                 },
@@ -999,7 +1084,7 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     const resE = makeRes();
     await identifyHandler(makeReq(), resE);
     assert.equal(resE.out.statusCode, 200);
-    assert.equal(neonSchemaCalls, 2);
+    assert.equal(neonSchemaCalls, 4);
     assert.equal(resE.out.body.result.exactName, 'Takeuchi TB216');
     assert.equal(resE.out.body.modelUsed, 'gemini-4-neon');
 

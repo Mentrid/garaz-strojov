@@ -338,7 +338,7 @@ function validateTaxonomy(result) {
     valid: groupValid && categoryValid && pairMatches,
     skipped: false,
     group: result.group,
-    groupTitle: groupObj?.title || '(neznáma skupina)',
+    groupTitle: groupObj?.label || groupObj?.title || '(neznáma skupina)',
     category: result.category,
     subcategoryIcon: subMeta?.icon || '',
     groupValid,
@@ -474,9 +474,9 @@ async function main() {
   }
 
   // -------------------------------------------------------------------------
-  // KROK 3: AI identifikácia (reálny api/identify.js bez Firebase auth / Firestore)
+  // KROK 3: AI identifikácia (reálny api/identify.js – dvojkrokový pipeline)
   // -------------------------------------------------------------------------
-  printDivider(`3. AI IDENTIFIKÁCIA (api/identify.js -> ${PRIMARY_MODEL})`);
+  printDivider(`3. AI IDENTIFIKÁCIA (api/identify.js -> ${PRIMARY_MODEL}, 2-step)`);
 
   if (!(process.env.GEMINI_API_KEY || '').trim()) {
     console.log('✗ Chýba GEMINI_API_KEY – AI volanie sa nemohlo spustiť.');
@@ -488,10 +488,7 @@ async function main() {
   }
 
   const origFetch = globalThis.fetch;
-  let geminiLatencyMs = 0;
-  let rawGeminiHttpStatus = null;
-  let rawGeminiBodyText = '';
-  let rawGeminiCandidateText = '';
+  const geminiCalls = [];
 
   globalThis.fetch = async (url, init) => {
     const u = String(url);
@@ -507,23 +504,38 @@ async function main() {
     }
 
     if (u.includes('generativelanguage.googleapis.com')) {
+      let hasImage = false;
+      try {
+        const reqJson = JSON.parse(init?.body || '{}');
+        hasImage = (reqJson?.contents?.[0]?.parts || []).some((p) => Boolean(p?.inlineData));
+      } catch {
+        hasImage = false;
+      }
       const t0 = performance.now();
       const res = await origFetch(url, init);
       const bodyText = await res.text();
-      geminiLatencyMs = Math.round(performance.now() - t0);
-      rawGeminiHttpStatus = res.status;
-      rawGeminiBodyText = bodyText;
+      const latencyMs = Math.round(performance.now() - t0);
 
+      let candidateText = '';
       try {
         const parsedRaw = JSON.parse(bodyText);
         const parts = parsedRaw?.candidates?.[0]?.content?.parts || [];
-        rawGeminiCandidateText = parts
+        candidateText = parts
           .filter((p) => typeof p?.text === 'string' && !p.thought)
           .map((p) => p.text)
           .join('\n');
       } catch {
-        rawGeminiCandidateText = '';
+        candidateText = '';
       }
+
+      geminiCalls.push({
+        index: geminiCalls.length + 1,
+        hasImage,
+        status: res.status,
+        latencyMs,
+        candidateText,
+        bodyText,
+      });
 
       return new Response(bodyText, {
         status: res.status,
@@ -570,11 +582,22 @@ async function main() {
 
   const apiPayload = mockResState.body;
   const usedModel = apiPayload?.modelUsed || apiPayload?.usedModel || PRIMARY_MODEL;
+  const pipe = apiPayload?.pipeline || null;
 
   console.log(`Použitý model:       ${usedModel}`);
-  console.log(
-    `Čas odozvy:          ${geminiLatencyMs || totalElapsedMs} ms (celkom ${totalElapsedMs} ms, Gemini HTTP ${rawGeminiHttpStatus ?? 'N/A'}, /api/identify HTTP ${mockResState.statusCode})`
-  );
+  console.log(`Počet Gemini volaní: ${geminiCalls.length}`);
+  for (const call of geminiCalls) {
+    console.log(
+      `  • Volanie #${call.index} (${call.hasImage ? 'Krok 1 – s obrázkom' : 'Krok 2 – iba text'}): ${call.latencyMs} ms, HTTP ${call.status}`
+    );
+  }
+  if (pipe) {
+    console.log(
+      `Pipeline časy:       Krok 1 = ${pipe.step1Ms} ms, Krok 2 = ${pipe.step2Ms} ms, Celkom = ${pipe.totalMs} ms (/api/identify HTTP ${mockResState.statusCode})`
+    );
+  } else {
+    console.log(`Celkový čas:         ${totalElapsedMs} ms (/api/identify HTTP ${mockResState.statusCode})`);
+  }
 
   // -------------------------------------------------------------------------
   // KROK 4: Kategorizácia (src/categories.js)
@@ -601,10 +624,19 @@ async function main() {
   }
 
   // -------------------------------------------------------------------------
-  // KROK 5: Surová a naparsovaná odpoveď + Finálny verdikt
+  // KROK 5: Surové odpovede z Gemini (Krok 1 & Krok 2)
   // -------------------------------------------------------------------------
-  printDivider('5. SUROVÁ ODPOVEĎ Z GEMINI');
-  console.log(rawGeminiCandidateText || rawGeminiBodyText || '(prázdna odpoveď)');
+  printDivider('5. SUROVÉ ODPOVEDE Z GEMINI (KROK 1 & KROK 2)');
+  if (geminiCalls.length === 0) {
+    console.log('(žiadne volanie)');
+  } else {
+    for (const call of geminiCalls) {
+      console.log(
+        `--- Volanie #${call.index}: ${call.hasImage ? 'KROK 1 (Vízia s obrázkom)' : 'KROK 2 (Kategorizácia a texty bez obrázka)'} [${call.latencyMs} ms, HTTP ${call.status}] ---`
+      );
+      console.log(call.candidateText || call.bodyText || '(prázdna odpoveď)');
+    }
+  }
 
   printDivider('6. NAPARSOVANÁ JSON ODPOVEĎ (/api/identify)');
   console.log(JSON.stringify(apiPayload, null, 2));
@@ -621,7 +653,9 @@ async function main() {
     console.log(`✓ ROZPOZNANÝ STROJ: ${r.exactName || r.name || '(bez názvu)'}${toyTag}`);
     console.log(`  Kategória:        ${r.group} -> ${r.category}`);
     console.log(`  Istota:           ${apiPayload.confidence || r.confidence}`);
-    console.log(`  Model / čas:      ${usedModel} (${geminiLatencyMs || totalElapsedMs} ms)`);
+    console.log(
+      `  Model / čas:      ${usedModel} (Krok 1: ${pipe?.step1Ms ?? '-'} ms, Krok 2: ${pipe?.step2Ms ?? '-'} ms, celkom: ${totalElapsedMs} ms)`
+    );
     if (r.shortDescription) {
       console.log(`  Popis:            ${r.shortDescription}`);
     }
@@ -629,7 +663,9 @@ async function main() {
     console.log(
       `✗ ZAMIETNUTÉ (${r.status || 'not_a_machine'}): ${r.retryHint || 'Na fotke nebol rozpoznaný pracovný stroj.'}`
     );
-    console.log(`  Model / čas:      ${usedModel} (${geminiLatencyMs || totalElapsedMs} ms)`);
+    console.log(
+      `  Model / čas:      ${usedModel} (Krok 1: ${pipe?.step1Ms ?? '-'} ms, Krok 2: ${pipe?.step2Ms ?? 0} ms, celkom: ${totalElapsedMs} ms)`
+    );
   }
 }
 
