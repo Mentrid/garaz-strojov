@@ -22,12 +22,8 @@ export const MIN_API_KEY_LENGTH = 20;
 export const DEFAULT_DAILY_LIMIT = 100;
 export const UNLIMITED_ACCOUNT_EMAIL = 'ipistej@gmail.com';
 
-// 1. Primary model: gemini-3.8-flash
-// 2. Fallback model on failure / 503 / 429 / 404: gemini-3.5-flash-lite
-const FALLBACK_VISION_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-];
+// Primary model: gemini-4-neon
+const FALLBACK_VISION_MODELS = ['gemini-4-neon'];
 
 const SCHEMA_GROUP_ENUM = GROUP_IDS.map((v) => String(v || '').trim()).filter(Boolean);
 const SCHEMA_CATEGORY_ENUM = ALL_SUBCATEGORY_NAMES.map((v) => String(v || '').trim()).filter(Boolean);
@@ -425,7 +421,8 @@ function isRetiredLegacyModelId(id) {
   return (
     clean.startsWith('gemini-1.') ||
     clean.startsWith('gemini-2.0') ||
-    clean.startsWith('gemini-2.5')
+    clean.startsWith('gemini-2.5') ||
+    clean === 'gemini-3.5-flash-lite'
   );
 }
 
@@ -484,13 +481,12 @@ function isVisionCapableGenerateModel(m) {
 
 function scoreModelPreference(id) {
   let score = 0;
-  if (id === 'gemini-3.8-flash') score += 1200;
-  else if (id === 'gemini-3.5-flash-lite') score += 1150;
+  if (id === 'gemini-4-neon') score += 1300;
+  else if (id.includes('4-neon')) score += 1220;
   else if (id === 'gemini-4-hydrogen') score += 1120;
   else if (id === 'gemini-4-argon') score += 1100;
   else if (id === 'gemini-4-carbon') score += 1080;
-  else if (id.includes('3.8-flash')) score += 1050;
-  else if (id.includes('3.5-flash-lite')) score += 1000;
+  else if (id === 'gemini-3.8-flash') score += 1050;
   else if (id.includes('4-hydrogen')) score += 970;
   else if (id.includes('4-argon')) score += 950;
   else if (id.includes('4-carbon')) score += 940;
@@ -914,7 +910,7 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
     setDailyQuotaSnapshot(user, quotaInfo);
 
     const resolvedModelUsed =
-      payload?.modelUsed || payload?.usedModel || 'gemini-3.8-flash';
+      payload?.modelUsed || payload?.usedModel || 'gemini-4-neon';
 
     return normalizeParsedMachine(
       payload?.result || {},

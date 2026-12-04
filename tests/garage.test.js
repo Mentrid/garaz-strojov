@@ -789,7 +789,7 @@ test('shouldEscalateToProModel triggers on low confidence or missing/rental bran
   );
 });
 
-test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydrogen -> gemini-4-argon cascade, falls back safely, and enforces Tier 1 limit 100', async () => {
+test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-lite fallback, retries transient errors, and preserves JSON structure & Tier 1 limit 100', async () => {
   const prevFetch = globalThis.fetch;
   const prevApiKey = process.env.GEMINI_API_KEY;
   const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
@@ -826,19 +826,19 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydr
     body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
   });
 
-  const flashLowJson = {
+  const cleanHighJson = {
     visualClues: {
-      markingsAndLogos: 'Loxam logo na červenom stroji',
-      colorSchemeAndDesign: 'Červený prelakovaný minibager',
+      markingsAndLogos: 'Takeuchi TB216 čitateľne na ramene',
+      colorSchemeAndDesign: 'Fabrická sivo-červená kabína Takeuchi',
       chassisAndWorkPart: 'Gumové pásy a podkopové rameno',
       environmentAndScale: 'Vonku na stavbe',
     },
-    brand: '',
-    model: '',
-    name: 'Pásový minibager',
-    exactName: 'Pásový minibager',
+    brand: 'Takeuchi',
+    model: 'TB216',
+    name: 'Takeuchi TB216',
+    exactName: 'Takeuchi TB216',
     status: 'ok',
-    confidence: 'low',
+    confidence: 'high',
     retryHint: '',
     isMachine: true,
     group: 'stavba',
@@ -864,23 +864,13 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydr
     ],
   };
 
-  const cleanHighJson = {
-    ...flashLowJson,
-    visualClues: {
-      markingsAndLogos: 'Takeuchi TB216 čitateľne na ramene',
-      colorSchemeAndDesign: 'Fabrická sivo-červená kabína Takeuchi',
-      chassisAndWorkPart: 'Gumové pásy a podkopové rameno',
-      environmentAndScale: 'Vonku na stavbe',
-    },
-    brand: 'Takeuchi',
-    model: 'TB216',
-    name: 'Takeuchi TB216',
-    exactName: 'Takeuchi TB216',
-    confidence: 'high',
-  };
-
   try {
-    // Case A: gemini-3.8-flash returns confidence="low" -> escalates to gemini-4-hydrogen with temperature 0.15
+    // Source verification: gemini-3.5-flash-lite is completely removed from api/identify.js
+    const apiSrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
+    assert.match(apiSrc, /gemini-4-neon/);
+    assert.doesNotMatch(apiSrc, /gemini-3\.5-flash-lite/);
+
+    // Case A: standard identification calls gemini-4-neon with temperature 0.15 and returns full JSON schema
     const calledModelsA = [];
     const seenTempsA = [];
     globalThis.fetch = async (url, init) => {
@@ -893,18 +883,8 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydr
           { status: 200 }
         );
       }
-      if (u.includes('gemini-3.8-flash:generateContent')) {
-        calledModelsA.push('gemini-3.8-flash');
-        seenTempsA.push(JSON.parse(init.body).generationConfig.temperature);
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(flashLowJson) }] } }],
-          }),
-          { status: 200 }
-        );
-      }
-      if (u.includes('gemini-4-hydrogen:generateContent')) {
-        calledModelsA.push('gemini-4-hydrogen');
+      if (u.includes('gemini-4-neon:generateContent')) {
+        calledModelsA.push('gemini-4-neon');
         seenTempsA.push(JSON.parse(init.body).generationConfig.temperature);
         return new Response(
           JSON.stringify({
@@ -919,18 +899,18 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydr
     const resA = makeRes();
     await identifyHandler(makeReq(), resA);
     assert.equal(resA.out.statusCode, 200);
-    assert.deepEqual(calledModelsA, ['gemini-3.8-flash', 'gemini-4-hydrogen']);
-    assert.deepEqual(seenTempsA, [0.15, 0.15]);
-    assert.equal(resA.out.body.modelUsed, 'gemini-4-hydrogen');
-    assert.equal(resA.out.body.usedModel, 'gemini-4-hydrogen');
-    assert.equal(resA.out.body.escalated, true);
+    assert.deepEqual(calledModelsA, ['gemini-4-neon']);
+    assert.deepEqual(seenTempsA, [0.15]);
+    assert.equal(resA.out.body.modelUsed, 'gemini-4-neon');
+    assert.equal(resA.out.body.usedModel, 'gemini-4-neon');
+    assert.equal(resA.out.body.escalated, false);
     assert.equal(resA.out.body.limit, 100);
     assert.equal(resA.out.body.confidence, 'high');
     assert.match(resA.out.body.visualClues, /Nápisy a logá: Takeuchi TB216/);
     assert.equal(resA.out.body.result.exactName, 'Takeuchi TB216');
 
-    // Case B: gemini-4-hydrogen fails (HTTP 503) -> automatically cascades to backup gemini-4-argon and succeeds!
-    const calledModelsB = [];
+    // Case B: transient HTTP 503 on gemini-4-neon retries on gemini-4-neon and succeeds without falling back
+    let neonAttemptsB = 0;
     globalThis.fetch = async (url) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
@@ -941,23 +921,13 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydr
           { status: 200 }
         );
       }
-      if (u.includes('gemini-3.8-flash:generateContent')) {
-        calledModelsB.push('gemini-3.8-flash');
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(flashLowJson) }] } }],
-          }),
-          { status: 200 }
-        );
-      }
-      if (u.includes('gemini-4-hydrogen:generateContent')) {
-        calledModelsB.push('gemini-4-hydrogen');
-        return new Response(JSON.stringify({ error: { message: 'Overloaded' } }), {
-          status: 503,
-        });
-      }
-      if (u.includes('gemini-4-argon:generateContent')) {
-        calledModelsB.push('gemini-4-argon');
+      if (u.includes('gemini-4-neon:generateContent')) {
+        neonAttemptsB += 1;
+        if (neonAttemptsB === 1) {
+          return new Response(JSON.stringify({ error: { message: 'Temporary overload' } }), {
+            status: 503,
+          });
+        }
         return new Response(
           JSON.stringify({
             candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
@@ -965,23 +935,18 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydr
           { status: 200 }
         );
       }
-      throw new Error(`Unexpected URL: ${u}`);
+      throw new Error(`Unexpected fallback URL: ${u}`);
     };
 
     const resB = makeRes();
     await identifyHandler(makeReq(), resB);
     assert.equal(resB.out.statusCode, 200);
-    assert.deepEqual(calledModelsB, [
-      'gemini-3.8-flash',
-      'gemini-4-hydrogen',
-      'gemini-4-argon',
-    ]);
-    assert.equal(resB.out.body.modelUsed, 'gemini-4-argon');
-    assert.equal(resB.out.body.escalated, true);
-    assert.equal(resB.out.body.result.exactName, 'Takeuchi TB216');
+    assert.equal(neonAttemptsB, 2);
+    assert.equal(resB.out.body.modelUsed, 'gemini-4-neon');
+    assert.equal(resB.out.body.escalated, false);
 
-    // Case B2: BOTH gemini-4-hydrogen and gemini-4-argon fail (HTTP 503) -> safely falls back to original gemini-3.8-flash result
-    const calledModelsB2 = [];
+    // Case C: HTTP 429 on gemini-4-neon returns HTTP 503 cleanly without calling gemini-3.5-flash-lite
+    const calledUrlsC = [];
     globalThis.fetch = async (url) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
@@ -992,189 +957,24 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydr
           { status: 200 }
         );
       }
-      if (u.includes('gemini-3.8-flash:generateContent')) {
-        calledModelsB2.push('gemini-3.8-flash');
+      calledUrlsC.push(u);
+      if (u.includes('gemini-4-neon:generateContent')) {
         return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(flashLowJson) }] } }],
-          }),
-          { status: 200 }
+          JSON.stringify({ error: { message: 'Quota exceeded for gemini-4-neon' } }),
+          { status: 429 }
         );
       }
-      if (u.includes('gemini-4-hydrogen:generateContent')) {
-        calledModelsB2.push('gemini-4-hydrogen');
-        return new Response(JSON.stringify({ error: { message: 'Overloaded' } }), {
-          status: 503,
-        });
-      }
-      if (u.includes('gemini-4-argon:generateContent')) {
-        calledModelsB2.push('gemini-4-argon');
-        return new Response(JSON.stringify({ error: { message: 'Overloaded' } }), {
-          status: 503,
-        });
-      }
-      throw new Error(`Unexpected URL: ${u}`);
-    };
-
-    const resB2 = makeRes();
-    await identifyHandler(makeReq(), resB2);
-    assert.equal(resB2.out.statusCode, 200);
-    assert.deepEqual(calledModelsB2, [
-      'gemini-3.8-flash',
-      'gemini-4-hydrogen',
-      'gemini-4-argon',
-    ]);
-    assert.equal(resB2.out.body.modelUsed, 'gemini-3.8-flash');
-    assert.equal(resB2.out.body.escalated, false);
-    assert.equal(resB2.out.body.result.exactName, 'Pásový minibager');
-    assert.equal(resB2.out.body.result.confidence, 'low');
-
-    // Case C: gemini-3.8-flash returns high confidence + clean factory clues + concrete brand & model -> NO escalation
-    const calledModelsC = [];
-    globalThis.fetch = async (url) => {
-      const u = String(url);
-      if (u.includes('accounts:lookup')) {
-        return new Response(
-          JSON.stringify({
-            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
-          }),
-          { status: 200 }
-        );
-      }
-      if (u.includes('gemini-3.8-flash:generateContent')) {
-        calledModelsC.push('gemini-3.8-flash');
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
-          }),
-          { status: 200 }
-        );
-      }
-      throw new Error(`Should not escalate when gemini-3.8-flash is confident and unambiguous: ${u}`);
+      throw new Error(`Must not call fallback model: ${u}`);
     };
 
     const resC = makeRes();
     await identifyHandler(makeReq(), resC);
-    assert.equal(resC.out.statusCode, 200);
-    assert.deepEqual(calledModelsC, ['gemini-3.8-flash']);
-    assert.equal(resC.out.body.modelUsed, 'gemini-3.8-flash');
-    assert.equal(resC.out.body.usedModel, 'gemini-3.8-flash');
-    assert.equal(resC.out.body.escalated, false);
-    assert.equal(resC.out.body.confidence, 'high');
+    assert.equal(resC.out.statusCode, 503);
+    assert.equal(calledUrlsC.length, 1);
+    assert.ok(calledUrlsC[0].includes('gemini-4-neon:generateContent'));
 
-    // Case D: gemini-3.8-flash fails with network outage -> falls back to gemini-3.5-flash-lite
-    const calledModelsD = [];
-    globalThis.fetch = async (url) => {
-      const u = String(url);
-      if (u.includes('accounts:lookup')) {
-        return new Response(
-          JSON.stringify({
-            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
-          }),
-          { status: 200 }
-        );
-      }
-      if (u.includes('gemini-3.8-flash:generateContent')) {
-        calledModelsD.push('gemini-3.8-flash');
-        throw new Error('ECONNRESET temporary outage');
-      }
-      if (u.includes('gemini-3.5-flash-lite:generateContent')) {
-        calledModelsD.push('gemini-3.5-flash-lite');
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(cleanHighJson) }] } }],
-          }),
-          { status: 200 }
-        );
-      }
-      throw new Error(`Unexpected URL: ${u}`);
-    };
-
-    const resD = makeRes();
-    await identifyHandler(makeReq(), resD);
-    assert.equal(resD.out.statusCode, 200);
-    assert.equal(calledModelsD.includes('gemini-3.8-flash'), true);
-    assert.equal(calledModelsD.at(-1), 'gemini-3.5-flash-lite');
-    assert.equal(resD.out.body.modelUsed, 'gemini-3.5-flash-lite');
-    assert.equal(resD.out.body.usedModel, 'gemini-3.5-flash-lite');
-    assert.equal(resD.out.body.escalated, false);
-    assert.ok(Array.isArray(resD.out.body.diagnosticNotes));
-    assert.equal(resD.out.body.diagnosticNotes.length > 0, true);
-
-    // Case E: gemini-3.8-flash fails -> falls back to gemini-3.5-flash-lite returning generic "Pásové rýpadlo"
-    // -> MUST still escalate to gemini-4-hydrogen and return modelUsed="gemini-4-hydrogen", escalated=true
-    const genericExcavatorJson = {
-      ...flashLowJson,
-      brand: '',
-      model: '',
-      name: 'Pásové rýpadlo',
-      exactName: 'Pásové rýpadlo',
-      confidence: 'medium',
-    };
-    const yanmarHighJson = {
-      ...cleanHighJson,
-      brand: 'Yanmar',
-      model: 'ViO80',
-      name: 'Yanmar ViO80',
-      exactName: 'Yanmar ViO80',
-      confidence: 'high',
-    };
-    const calledModelsE = [];
-    globalThis.fetch = async (url) => {
-      const u = String(url);
-      if (u.includes('accounts:lookup')) {
-        return new Response(
-          JSON.stringify({
-            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
-          }),
-          { status: 200 }
-        );
-      }
-      if (u.includes('gemini-3.8-flash:generateContent')) {
-        calledModelsE.push('gemini-3.8-flash');
-        return new Response(
-          JSON.stringify({ error: { message: 'Quota exceeded for gemini-3.8-flash' } }),
-          { status: 429 }
-        );
-      }
-      if (u.includes('gemini-3.5-flash-lite:generateContent')) {
-        calledModelsE.push('gemini-3.5-flash-lite');
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(genericExcavatorJson) }] } }],
-          }),
-          { status: 200 }
-        );
-      }
-      if (u.includes('gemini-4-hydrogen:generateContent')) {
-        calledModelsE.push('gemini-4-hydrogen');
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(yanmarHighJson) }] } }],
-          }),
-          { status: 200 }
-        );
-      }
-      throw new Error(`Unexpected URL: ${u}`);
-    };
-
-    const resE = makeRes();
-    await identifyHandler(makeReq(), resE);
-    assert.equal(resE.out.statusCode, 200);
-    assert.deepEqual(calledModelsE, [
-      'gemini-3.8-flash',
-      'gemini-3.5-flash-lite',
-      'gemini-4-hydrogen',
-    ]);
-    assert.equal(resE.out.body.modelUsed, 'gemini-4-hydrogen');
-    assert.equal(resE.out.body.escalated, true);
-    assert.equal(resE.out.body.result.exactName, 'Yanmar ViO80');
-    assert.ok(
-      resE.out.body.diagnosticNotes.some((n) => n.includes('gemini-3.8-flash'))
-    );
-
-    // Case F: gemini-3.8-flash rejects thinkingConfig with HTTP 400 -> retries cleanly on gemini-3.8-flash without falling back
-    let flash400Calls = 0;
+    // Case D: gemini-4-neon rejects temperature with HTTP 400 -> retries cleanly on gemini-4-neon without temperature
+    let neon400Calls = 0;
     globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
@@ -1185,12 +985,12 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydr
           { status: 200 }
         );
       }
-      if (u.includes('gemini-3.8-flash:generateContent')) {
-        flash400Calls += 1;
+      if (u.includes('gemini-4-neon:generateContent')) {
+        neon400Calls += 1;
         const cfg = JSON.parse(init.body).generationConfig;
-        if (cfg.thinkingConfig) {
+        if (cfg.temperature !== undefined) {
           return new Response(
-            JSON.stringify({ error: { message: 'Unsupported field thinkingConfig' } }),
+            JSON.stringify({ error: { message: 'Unsupported field temperature' } }),
             { status: 400 }
           );
         }
@@ -1204,12 +1004,12 @@ test('api/identify.js uses gemini-3.8-flash primary, escalates via gemini-4-hydr
       throw new Error(`Should not fall back when HTTP 400 retry succeeds: ${u}`);
     };
 
-    const resF = makeRes();
-    await identifyHandler(makeReq(), resF);
-    assert.equal(resF.out.statusCode, 200);
-    assert.equal(flash400Calls, 2);
-    assert.equal(resF.out.body.modelUsed, 'gemini-3.8-flash');
-    assert.equal(resF.out.body.escalated, false);
+    const resD = makeRes();
+    await identifyHandler(makeReq(), resD);
+    assert.equal(resD.out.statusCode, 200);
+    assert.equal(neon400Calls, 2);
+    assert.equal(resD.out.body.modelUsed, 'gemini-4-neon');
+    assert.equal(resD.out.body.escalated, false);
   } finally {
     globalThis.fetch = prevFetch;
     if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;

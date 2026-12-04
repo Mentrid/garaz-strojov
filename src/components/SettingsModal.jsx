@@ -65,13 +65,7 @@ export default function SettingsModal({
   const defaultModelOptions =
     cachedModels.length > 0
       ? cachedModels
-      : [
-          { id: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash (Hlavný)' },
-          {
-            id: 'gemini-3.5-flash-lite',
-            displayName: 'Gemini 3.5 Flash Lite (Záložný)',
-          },
-        ];
+      : [{ id: 'gemini-4-neon', displayName: 'Gemini 4 Neon (Hlavný)' }];
 
   const handleTestKey = async () => {
     const check = validateGeminiApiKey(apiKeyDraft);

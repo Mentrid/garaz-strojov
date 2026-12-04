@@ -22,18 +22,10 @@ const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const FIRESTORE_OAUTH_SCOPE = 'https://www.googleapis.com/auth/datastore';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
-// 1. Primary model: gemini-3.8-flash
-// 2. Fallback model on outage / network error / 503 / 429 / 404: gemini-3.5-flash-lite
-// 3. Escalation cascade on confidence < 0.85 or ambiguity clues:
-//    gemini-4-hydrogen -> fallback gemini-4-argon (Tier 1 unlimited daily quota)
-const SERVER_MODEL_CHAIN = [
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-];
-const ESCALATION_MODEL_CHAIN = [
-  'gemini-4-hydrogen',
-  'gemini-4-argon',
-];
+// Primary & sole vision model for machine identification: gemini-4-neon
+export const PRIMARY_MODEL = 'gemini-4-neon';
+const SERVER_MODEL_CHAIN = [PRIMARY_MODEL];
+const ESCALATION_MODEL_CHAIN = [];
 export const ESCALATION_CONFIDENCE_THRESHOLD = 0.85;
 const PRIMARY_RETRY_DELAY_MS = 600;
 const GEMINI_REQUEST_TIMEOUT_MS = 35000;
@@ -658,13 +650,13 @@ function findAmbiguityClueMatch(parsed) {
 }
 
 /**
- * Vráti dôvod eskalácie na výkonnejšiu kaskádu (`gemini-4-hydrogen` -> `gemini-4-argon`),
+ * Vráti dôvod prípadnej eskalácie (ak je nakonfigurovaná eskalačná kaskáda),
  * alebo prázdny reťazec ak eskalácia nie je potrebná.
- * Eskaluje sa agresívne pri:
+ * Vyhodnocuje:
  *  - `confidence < 0.85` (vrátane textových úrovní `"medium"` a `"low"`),
- *  - hračkách/maketách (`isToyOrModel === true`),
- *  - indíciách nejednoznačnosti vo `visualClues` alebo popise (`rental`, `repainted`, `weathered`, `toy`, `uncertain`, `generic`, ...),
- *  - chýbajúcej alebo generickej značke / modeli.
+ *  - hračky/makety (`isToyOrModel === true`),
+ *  - indície nejednoznačnosti vo `visualClues` alebo popise (`rental`, `repainted`, `weathered`, `toy`, `uncertain`, `generic`, ...),
+ *  - chýbajúcu alebo generickú značku / model.
  */
 export function getEscalationReason(parsed) {
   if (!parsed || typeof parsed !== 'object') return '';
@@ -705,8 +697,7 @@ export function getEscalationReason(parsed) {
 }
 
 /**
- * Rozhodne, či sa má výsledok zo základného modelu (`gemini-3.8-flash` alebo fallback `gemini-3.5-flash-lite`)
- * automaticky eskalovať na eskalačnú kaskádu (`gemini-4-hydrogen` -> `gemini-4-argon`).
+ * Rozhodne, či výsledok obsahuje neistotu alebo chýbajúcu značku/model pre prípadnú eskaláciu.
  */
 export function shouldEscalateToProModel(parsed) {
   return Boolean(getEscalationReason(parsed));
@@ -963,9 +954,7 @@ export default async function handler(req, res) {
   outerModelLoop: for (let i = 0; i < SERVER_MODEL_CHAIN.length; i++) {
     const modelId = SERVER_MODEL_CHAIN[i];
     const maxAttempts = i === 0 ? 2 : 1;
-    // Gemini 3.8 Flash defaults to medium thinking which can spike latency with responseSchema;
-    // using low thinking keeps primary vision identification fast and reliable.
-    const modelThinkingLevel = modelId === 'gemini-3.8-flash' ? 'low' : null;
+    const modelThinkingLevel = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -991,7 +980,7 @@ export default async function handler(req, res) {
           );
 
           console.error(
-            `[identify] Primary/fallback model ${modelId} failed (attempt ${attempt}/${maxAttempts}, HTTP ${geminiRes.status}): ${errMsg}`
+            `[identify] Model ${modelId} failed (attempt ${attempt}/${maxAttempts}, HTTP ${geminiRes.status}): ${errMsg}`
           );
 
           const isFatalKeyError =
@@ -1072,13 +1061,10 @@ export default async function handler(req, res) {
     });
   }
 
-  // 5b. Automatic escalation cascade (`gemini-4-hydrogen` -> fallback `gemini-4-argon`)
-  // triggered aggressively when `confidence < 0.85`, when `visualClues`/descriptions indicate
-  // ambiguity (`rental`, `repainted`, `weathered`, `toy`, `uncertain`, `generic`, ...),
-  // or when concrete brand/model is missing (after either `gemini-3.8-flash` or `gemini-3.5-flash-lite`).
-  // Falls back safely to the original result if all escalation models fail.
+  // 5b. Optional escalation cascade (inactive when using unified gemini-4-neon pipeline)
   let escalated = false;
-  const escalationReason = getEscalationReason(parsedResult);
+  const escalationReason =
+    ESCALATION_MODEL_CHAIN.length > 0 ? getEscalationReason(parsedResult) : null;
   if (escalationReason) {
     for (const escalationModel of ESCALATION_MODEL_CHAIN) {
       console.info(
