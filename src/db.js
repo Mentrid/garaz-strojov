@@ -463,6 +463,10 @@ export function prepareMachineForFirestore(machine, uid = null) {
 
   return sanitizeForFirestore({
     ...normalized,
+    legoSeries: normalized.legoSeries ?? null,
+    legoSetNumber: normalized.legoSetNumber ?? null,
+    legoReleaseYear: normalized.legoReleaseYear ?? null,
+    legoInfo: normalized.legoInfo ?? null,
     imageUrl: coverImageUrl,
     // Keep `photo` synced for backwards compatibility; omit duplicate inline Base64 if already in `imageUrl`
     photo: coverIsInlineDataUrl ? undefined : coverImageUrl,

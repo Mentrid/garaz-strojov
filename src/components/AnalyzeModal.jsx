@@ -5,6 +5,7 @@ import {
   normalizeTaxonomyPair,
   getMachineEntries,
   normalizeMachineStats,
+  normalizeLegoMetadata,
 } from '../categories.js';
 import { getCategoryVisual } from '../icons.js';
 import {
@@ -38,6 +39,10 @@ function KidConfirmScreen({
   const machineName = (draft.exactName || 'pracovný stroj').trim();
   const catVisual = getCategoryVisual(draft.category || 'Špeciálne stroje');
   const existingCount = existingMatch ? getMachineEntries(existingMatch).length : 0;
+  const isToyDraft = isToyRecord(draft);
+  const legoMeta = isToyDraft
+    ? normalizeLegoMetadata(draft, { isToyOrModel: true })
+    : { legoInfo: null };
 
   return (
     <main
@@ -106,33 +111,44 @@ function KidConfirmScreen({
             </div>
           </div>
         ) : (
-          <div className="w-full mt-1 flex items-center justify-center gap-2">
-            <h2 className="m-0 text-[1.42rem] font-black tracking-[-0.02em] leading-[1.2] text-ink break-words">
-              Je toto {machineName}?
-            </h2>
-            <button
-              id="btn-kid-edit-name"
-              type="button"
-              onClick={() => setIsEditingName(true)}
-              aria-label="Upraviť názov stroja"
-              title="Upraviť názov stroja"
-              className="w-8 h-8 shrink-0 rounded-full bg-elevated border border-highest text-muted hover:text-ink hover:border-brand-yellow inline-flex items-center justify-center cursor-pointer transition-colors"
-            >
-              <svg
-                viewBox="0 0 20 20"
-                fill="none"
-                className="w-4 h-4"
-                aria-hidden="true"
+          <div className="w-full mt-1 flex flex-col items-center gap-1.5">
+            <div className="w-full flex items-center justify-center gap-2">
+              <h2 className="m-0 text-[1.42rem] font-black tracking-[-0.02em] leading-[1.2] text-ink break-words">
+                Je toto {machineName}?
+              </h2>
+              <button
+                id="btn-kid-edit-name"
+                type="button"
+                onClick={() => setIsEditingName(true)}
+                aria-label="Upraviť názov stroja"
+                title="Upraviť názov stroja"
+                className="w-8 h-8 shrink-0 rounded-full bg-elevated border border-highest text-muted hover:text-ink hover:border-brand-yellow inline-flex items-center justify-center cursor-pointer transition-colors"
               >
-                <path
-                  d="M13.6 3.4a2.1 2.1 0 0 1 3 3L7.1 15.9l-4.1 1.1 1.1-4.1L13.6 3.4Z"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
+                <svg
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  className="w-4 h-4"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M13.6 3.4a2.1 2.1 0 0 1 3 3L7.1 15.9l-4.1 1.1 1.1-4.1L13.6 3.4Z"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            {isToyDraft && legoMeta.legoInfo && (
+              <span
+                data-confirm-lego-badge="true"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400/20 text-heading border border-amber-500/50 text-[0.8rem] font-black"
+              >
+                <span>LEGO • {legoMeta.legoInfo}</span>
+              </span>
+            )}
           </div>
         )}
 
@@ -970,70 +986,157 @@ export default function AnalyzeModal({
         </div>
 
         {/* Polia pre hračky */}
-        {isToyDraft && (
-          <>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="flex flex-col gap-[5px] min-w-0">
-                <label
-                  htmlFor="input-draft-toy-manufacturer"
-                  className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
-                >
-                  Výrobca hračky
-                </label>
-                <input
-                  id="input-draft-toy-manufacturer"
-                  type="text"
-                  value={draft.toyManufacturer || ''}
-                  onChange={(e) =>
-                    onUpdateDraft({ toyManufacturer: e.target.value })
-                  }
-                  placeholder="napr. Bruder, SIKU, LEGO"
-                  className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
-                />
-              </div>
-              <div className="flex flex-col gap-[5px] min-w-0">
-                <label
-                  htmlFor="input-draft-toy-dimensions"
-                  className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
-                >
-                  Rozmery hračky
-                </label>
-                <input
-                  id="input-draft-toy-dimensions"
-                  type="text"
-                  value={draft.toyDimensions || ''}
-                  onChange={(e) =>
-                    onUpdateDraft({ toyDimensions: e.target.value })
-                  }
-                  placeholder="napr. 1:16 • 41 × 17 × 25 cm"
-                  className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
-                />
-              </div>
-            </div>
+        {isToyDraft && (() => {
+          const draftLego = normalizeLegoMetadata(draft, { isToyOrModel: true });
+          const isLegoToyDraft = /\blego\b/i.test(
+            `${draft.toyManufacturer || ''} ${draft.exactName || ''} ${draft.name || ''}`
+          );
+          const updateLegoDraft = (patch) => {
+            const nextRaw = { ...draft, ...patch };
+            const recomputed = normalizeLegoMetadata(nextRaw, { isToyOrModel: true });
+            onUpdateDraft({
+              ...patch,
+              legoInfo: recomputed.legoInfo,
+            });
+          };
 
-            <div className="flex flex-col gap-[5px] min-w-0">
-              <label
-                htmlFor="input-draft-original-name"
-                className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
-              >
-                Názov originálu (pri presnej replike)
-              </label>
-              <input
-                id="input-draft-original-name"
-                type="text"
-                value={draft.originalMachineName || ''}
-                onChange={(e) =>
-                  onUpdateDraft({
-                    originalMachineName: e.target.value,
-                    isExactReplica: Boolean(e.target.value.trim()),
-                  })
-                }
-                placeholder="napr. JCB 3CX Eco (nechaj prázdne pri bežnej hračke)"
-                className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
-              />
-            </div>
-          </>
-        )}
+          return (
+            <>
+              {isLegoToyDraft && draftLego.legoInfo && (
+                <div className="flex items-center gap-2">
+                  <span
+                    data-form-lego-badge="true"
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400/20 text-heading border border-amber-500/50 text-[0.78rem] font-black"
+                  >
+                    <span>LEGO • {draftLego.legoInfo}</span>
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="flex flex-col gap-[5px] min-w-0">
+                  <label
+                    htmlFor="input-draft-toy-manufacturer"
+                    className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                  >
+                    Výrobca hračky
+                  </label>
+                  <input
+                    id="input-draft-toy-manufacturer"
+                    type="text"
+                    value={draft.toyManufacturer || ''}
+                    onChange={(e) =>
+                      updateLegoDraft({ toyManufacturer: e.target.value })
+                    }
+                    placeholder="napr. Bruder, SIKU, LEGO"
+                    className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+                  />
+                </div>
+                <div className="flex flex-col gap-[5px] min-w-0">
+                  <label
+                    htmlFor="input-draft-toy-dimensions"
+                    className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                  >
+                    Rozmery hračky
+                  </label>
+                  <input
+                    id="input-draft-toy-dimensions"
+                    type="text"
+                    value={draft.toyDimensions || ''}
+                    onChange={(e) =>
+                      onUpdateDraft({ toyDimensions: e.target.value })
+                    }
+                    placeholder="napr. 1:16 • 41 × 17 × 25 cm"
+                    className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+                  />
+                </div>
+              </div>
+
+              {isLegoToyDraft && (
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="flex flex-col gap-[5px] min-w-0">
+                    <label
+                      htmlFor="input-draft-lego-series"
+                      className="text-[0.7rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                    >
+                      LEGO séria
+                    </label>
+                    <input
+                      id="input-draft-lego-series"
+                      type="text"
+                      value={draft.legoSeries || ''}
+                      onChange={(e) =>
+                        updateLegoDraft({ legoSeries: e.target.value || null })
+                      }
+                      placeholder="City, Technic"
+                      className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-2.5 py-2 text-[0.84rem] font-bold outline-none focus:border-brand-yellow select-text"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-[5px] min-w-0">
+                    <label
+                      htmlFor="input-draft-lego-set"
+                      className="text-[0.7rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                    >
+                      Číslo setu
+                    </label>
+                    <input
+                      id="input-draft-lego-set"
+                      type="text"
+                      inputMode="numeric"
+                      value={draft.legoSetNumber || ''}
+                      onChange={(e) =>
+                        updateLegoDraft({ legoSetNumber: e.target.value || null })
+                      }
+                      placeholder="60420"
+                      className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-2.5 py-2 text-[0.84rem] font-bold outline-none focus:border-brand-yellow select-text"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-[5px] min-w-0">
+                    <label
+                      htmlFor="input-draft-lego-year"
+                      className="text-[0.7rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                    >
+                      Rok
+                    </label>
+                    <input
+                      id="input-draft-lego-year"
+                      type="text"
+                      inputMode="numeric"
+                      value={draft.legoReleaseYear ?? ''}
+                      onChange={(e) =>
+                        updateLegoDraft({ legoReleaseYear: e.target.value || null })
+                      }
+                      placeholder="2026"
+                      className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-2.5 py-2 text-[0.84rem] font-bold outline-none focus:border-brand-yellow select-text"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-[5px] min-w-0">
+                <label
+                  htmlFor="input-draft-original-name"
+                  className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                >
+                  Názov originálu (pri presnej replike)
+                </label>
+                <input
+                  id="input-draft-original-name"
+                  type="text"
+                  value={draft.originalMachineName || ''}
+                  onChange={(e) =>
+                    onUpdateDraft({
+                      originalMachineName: e.target.value,
+                      isExactReplica: Boolean(e.target.value.trim()),
+                    })
+                  }
+                  placeholder="napr. JCB 3CX Eco (nechaj prázdne pri bežnej hračke)"
+                  className="w-full border-2 border-elevated rounded-[14px] bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+                />
+              </div>
+            </>
+          );
+        })()}
 
         {/* Farba */}
         <div className="flex flex-col gap-[5px] min-w-0">

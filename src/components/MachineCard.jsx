@@ -3,6 +3,7 @@ import {
   getMachineEntries,
   normalizeMachineStats,
   getShortStatLabel,
+  normalizeLegoMetadata,
 } from '../categories.js';
 import { getCategoryVisual } from '../icons.js';
 import { isToyRecord } from '../utils/garageHelpers.js';
@@ -61,6 +62,9 @@ export default function MachineCard({ machine, onOpen }) {
     machine.exactName ||
     machine.name ||
     (isToy ? 'Hračkársky stroj' : 'Pracovný stroj');
+  const legoInfo = isToy
+    ? normalizeLegoMetadata(machine, { isToyOrModel: true }).legoInfo
+    : null;
   const stats = normalizeMachineStats(machine.stats, {
     isToy,
     category: machine.category,
@@ -71,9 +75,9 @@ export default function MachineCard({ machine, onOpen }) {
       id={`tile-${machine.id}`}
       type="button"
       onClick={() => onOpen(machine)}
-      aria-label={`Otvoriť kartu ${isToy ? 'hračky' : 'stroja'} ${exactName} (${subVis.label}${
-        photoCount > 1 ? `, ${photoCount} fotiek` : ''
-      })`}
+      aria-label={`Otvoriť kartu ${isToy ? 'hračky' : 'stroja'} ${exactName}${
+        legoInfo ? ` (LEGO ${legoInfo})` : ''
+      } (${subVis.label}${photoCount > 1 ? `, ${photoCount} fotiek` : ''})`}
       className="w-full min-w-0 bg-surface text-ink border-0 rounded-[22px] p-2.5 pb-3 flex flex-col gap-2 text-left cursor-pointer surface-card-shadow transition-transform duration-150 active:translate-y-0.5 overflow-hidden"
     >
       <div className="relative w-full aspect-[4/3] shrink-0 rounded-[16px] overflow-hidden bg-[#0e1116]">
@@ -138,6 +142,16 @@ export default function MachineCard({ machine, onOpen }) {
       >
         {exactName}
       </h2>
+
+      {isToy && legoInfo && (
+        <span
+          data-lego-badge="true"
+          title={`LEGO • ${legoInfo}`}
+          className="inline-flex items-center gap-1 self-start max-w-full px-2 py-0.5 rounded-full bg-amber-400/20 text-heading border border-amber-500/45 text-[0.68rem] font-black leading-tight truncate"
+        >
+          <span className="truncate">{legoInfo}</span>
+        </span>
+      )}
 
       {!isToy && stats.length > 0 && (
         <div

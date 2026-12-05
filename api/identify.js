@@ -11,6 +11,7 @@ import {
   normalizeMachineStats,
   applyEdgeCaseMachineGuards,
   formatVisualCluesText,
+  normalizeLegoMetadata,
 } from '../src/categories.js';
 
 export const DAILY_LIMIT = 100;
@@ -97,6 +98,13 @@ PRÍSNE PRAVIDLÁ:
    - "confidence": "high" (čitateľný OEM štítok alebo jednoznačný model), "medium" (spoľahlivá značka, model orientačný), "low" (prelakovaný stroj bez OEM štítku alebo neistý výrobca/model).
    - Nikdy nepoužívaj nesprávny tvar „traktorbagor“ – vždy „traktor bager“.
 
+5. HRAČKY ZNAČKY LEGO ("isToyOrModel": true a značka je LEGO):
+   - Ak rozpoznáš stavebnicu LEGO (napr. LEGO City, LEGO Technic, LEGO Duplo, LEGO Creator), doplň:
+     * "legoSeries": názov série/sady bez slova „LEGO“ (napr. "City", "Technic", "Duplo", "Creator"),
+     * "legoSetNumber": presné číslo setu (napr. "60420"), IBA ak je spoľahlivo rozpoznateľné; ak si nie si istý, vráť null (NEHÁDAJ!),
+     * "legoReleaseYear": rok uvedenia sady na trh ako celé číslo (napr. 2026), IBA ak je spoľahlivo určiteľný (napr. séria a dizajn jasne zodpovedajú sade ako City 2026); ak si rokom nie si istý, vráť null (NEHÁDAJ!).
+   - Ak stroj NIE JE hračka značky LEGO, nastav "legoSeries": null, "legoSetNumber": null, "legoReleaseYear": null.
+
 Vráť ČISTÝ JSON podľa schémy.`;
 }
 
@@ -121,7 +129,7 @@ const STEP1_VISION_SCHEMA = {
     brand: {
       type: 'STRING',
       description:
-        'Pôvodný výrobca stroja podľa konštrukcie a štítkov (napr. "Yanmar", "Wacker Neuson", "Kubota", "Takeuchi", "JCB", "Caterpillar", "Komatsu", "Volvo", "Zetor", "Tatra"). NIKDY nie požičovňa (LOXAM, RAMIRENT, BOELS). Ak nerozpoznateľný, "".',
+        'Pôvodný výrobca stroja podľa konštrukcie a štítkov (napr. "Yanmar", "Wacker Neuson", "Kubota", "Takeuchi", "JCB", "Caterpillar", "Komatsu", "Volvo", "Zetor", "Tatra", pri LEGO hračke "LEGO"). NIKDY nie požičovňa (LOXAM, RAMIRENT, BOELS). Ak nerozpoznateľný, "".',
     },
     model: {
       type: 'STRING',
@@ -143,6 +151,24 @@ const STEP1_VISION_SCHEMA = {
       enum: ['high', 'medium', 'low'],
       description:
         'Úroveň istoty určenia pôvodnej značky a modelu: "high", "medium" alebo "low".',
+    },
+    legoSeries: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO (isToyOrModel === true a značka LEGO): názov série/sady (napr. "City", "Technic", "Duplo", "Creator"). Pre ne-LEGO alebo pri neistote null.',
+    },
+    legoSetNumber: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: presné číslo setu (napr. "60420"), iba ak je spoľahlivo rozpoznateľné; inak null (nehádaj).',
+    },
+    legoReleaseYear: {
+      type: 'INTEGER',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: rok uvedenia na trh ako číslo (napr. 2026), iba ak je spoľahlivo určiteľný; inak null (nehádaj).',
     },
   },
   required: [
@@ -197,10 +223,11 @@ PRÍSNE PRAVIDLÁ KATEGORIZÁCIE A TEXTOV:
    - "colorName" a "colorHex": hlavná viditeľná farba stroja z "visualNotes" (platný 6-miestny HEX s #, napr. "#DC2626", "#FFB800").
    - "detectedObjectLabel": krátky slovenský názov typu stroja z "machineType".
    - "retryHint": "".
-4. HRAČKY ("isToyOrModel": true):
+4. HRAČKY ("isToyOrModel": true) A LEGO SADY:
    - Nastav "categoryEmoji": "🧸", prípadne "toyManufacturer" / "isExactReplica" / "originalMachineName" / "toyDimensions" z "visualNotes", a VŽDY prázdne "chassis": "", "weight": "", "capacityOrReach": "", "stats": [].
+   - Pri LEGO hračke prenes z Kroku 1 polia "legoSeries", "legoSetNumber", "legoReleaseYear" bez vymýšľania chýbajúcich hodnôt a doplň formátovaný reťazec "legoInfo" (napr. "City 2026", "City 60420 (2026)" alebo "City"). Pre stroje a hračky, ktoré NIE sú LEGO, nastav všetky 4 polia ("legoSeries", "legoSetNumber", "legoReleaseYear", "legoInfo") na null.
 5. SKUTOČNÝ STROJ ("isToyOrModel": false) — PRESNE 3 POROVNÁVACIE ŠTATISTIKY ("stats"):
-   - Prázdne hračkárske polia ("isExactReplica": false, "originalMachineName": "", "toyManufacturer": "", "toyDimensions": "").
+   - Prázdne hračkárske polia ("isExactReplica": false, "originalMachineName": "", "toyManufacturer": "", "toyDimensions": "") a LEGO polia na null ("legoSeries": null, "legoSetNumber": null, "legoReleaseYear": null, "legoInfo": null).
    - "chassis", "weight", "capacityOrReach": reálne odhadnuté údaje podľa typu a veľkosti stroja.
    - "stats": pole PRESNE 3 objektov v poradí:
      1. {"label": "Výkon motora", "value": "<napr. 55 HP>", "stars": <1..5>}
@@ -295,6 +322,30 @@ const RESPONSE_SCHEMA = {
     originalMachineName: { type: 'STRING' },
     toyManufacturer: { type: 'STRING' },
     toyDimensions: { type: 'STRING' },
+    legoSeries: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: názov série/sady (napr. "City", "Technic", "Duplo", "Creator"); pre ne-LEGO null.',
+    },
+    legoSetNumber: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: číslo setu (napr. "60420"), ak je známe; inak null.',
+    },
+    legoReleaseYear: {
+      type: 'INTEGER',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: rok uvedenia na trh (napr. 2026), ak je známy; inak null.',
+    },
+    legoInfo: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: formátovaný popis série/setu/roku (napr. "City 2026", "City 60420 (2026)" alebo "City"); pre ne-LEGO null.',
+    },
     detectedObjectLabel: { type: 'STRING' },
     categoryEmoji: { type: 'STRING' },
     colorName: { type: 'STRING' },
@@ -1184,15 +1235,31 @@ export default async function handler(req, res) {
     s1IsMachine ? 'ok' : 'not_a_machine'
   );
 
+  const s1IsToy = s1IsMachine ? Boolean(s1Raw.isToyOrModel) : false;
+  const s1Lego = normalizeLegoMetadata(
+    {
+      brand: s1Brand,
+      exactName: s1ExactName,
+      name: s1ExactName,
+      legoSeries: s1Raw.legoSeries,
+      legoSetNumber: s1Raw.legoSetNumber,
+      legoReleaseYear: s1Raw.legoReleaseYear,
+    },
+    { isToyOrModel: s1IsToy }
+  );
+
   step1Normalized = {
     isMachine: s1IsMachine,
-    isToyOrModel: s1IsMachine ? Boolean(s1Raw.isToyOrModel) : false,
+    isToyOrModel: s1IsToy,
     brand: s1IsMachine ? s1Brand : '',
     model: s1IsMachine ? s1Model : '',
     exactName: s1IsMachine ? s1ExactName : '',
     machineType: s1IsMachine ? s1MachineType : '',
     confidence: s1Confidence,
     visualNotes: s1VisualNotes,
+    legoSeries: s1Lego.legoSeries,
+    legoSetNumber: s1Lego.legoSetNumber,
+    legoReleaseYear: s1Lego.legoReleaseYear,
   };
 
   if (!step1Normalized.isMachine) {
@@ -1222,6 +1289,10 @@ export default async function handler(req, res) {
       originalMachineName: '',
       toyManufacturer: '',
       toyDimensions: '',
+      legoSeries: null,
+      legoSetNumber: null,
+      legoReleaseYear: null,
+      legoInfo: null,
       detectedObjectLabel: '',
       categoryEmoji: '🚜',
       colorName: '',
@@ -1289,6 +1360,20 @@ export default async function handler(req, res) {
               : 'Reálny exteriér',
           };
 
+    // Anchor Step 1's visual LEGO fields so Step 2 never hallucinates a release year or set number
+    const anchoredLego = normalizeLegoMetadata(
+      {
+        brand: anchoredBrand,
+        toyManufacturer: s2.toyManufacturer,
+        exactName: anchoredName,
+        name: anchoredName,
+        legoSeries: step1Normalized.legoSeries ?? s2.legoSeries,
+        legoSetNumber: step1Normalized.legoSetNumber,
+        legoReleaseYear: step1Normalized.legoReleaseYear,
+      },
+      { isToyOrModel: step1Normalized.isToyOrModel }
+    );
+
     parsedResult = {
       ...s2,
       visualClues: s2Clues,
@@ -1300,6 +1385,10 @@ export default async function handler(req, res) {
       isMachine: true,
       isToyOrModel: step1Normalized.isToyOrModel,
       confidence: step1Normalized.confidence,
+      legoSeries: anchoredLego.legoSeries,
+      legoSetNumber: anchoredLego.legoSetNumber,
+      legoReleaseYear: anchoredLego.legoReleaseYear,
+      legoInfo: anchoredLego.legoInfo,
       detectedObjectLabel:
         String(s2.detectedObjectLabel || step1Normalized.machineType || '').trim(),
     };
@@ -1437,6 +1526,12 @@ export default async function handler(req, res) {
     parsedResult.category = guarded.category;
 
     const isToy = Boolean(guarded.isToyOrModel);
+    const finalLego = normalizeLegoMetadata(parsedResult, { isToyOrModel: isToy });
+    parsedResult.legoSeries = finalLego.legoSeries;
+    parsedResult.legoSetNumber = finalLego.legoSetNumber;
+    parsedResult.legoReleaseYear = finalLego.legoReleaseYear;
+    parsedResult.legoInfo = finalLego.legoInfo;
+
     if (isToy) {
       const originalName = String(parsedResult.originalMachineName || '').trim();
       const isReplica = Boolean(parsedResult.isExactReplica && originalName);
@@ -1444,7 +1539,9 @@ export default async function handler(req, res) {
       parsedResult.isExactReplica = isReplica;
       parsedResult.categoryEmoji = '🧸';
       parsedResult.originalMachineName = isReplica ? originalName : '';
-      parsedResult.toyManufacturer = String(parsedResult.toyManufacturer || '').trim();
+      parsedResult.toyManufacturer =
+        String(parsedResult.toyManufacturer || '').trim() ||
+        (finalLego.legoInfo ? 'LEGO' : '');
       parsedResult.toyDimensions = String(parsedResult.toyDimensions || '').trim();
       if (!isReplica) {
         parsedResult.detailedDescription = '';
@@ -1472,6 +1569,10 @@ export default async function handler(req, res) {
     parsedResult.isMachine = false;
     parsedResult.confidence = 'low';
     parsedResult.stats = [];
+    parsedResult.legoSeries = null;
+    parsedResult.legoSetNumber = null;
+    parsedResult.legoReleaseYear = null;
+    parsedResult.legoInfo = null;
   }
 
   const finalConfidence = normalizeConfidenceLevel(

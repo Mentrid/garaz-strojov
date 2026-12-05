@@ -11,6 +11,7 @@ import {
   applyEdgeCaseMachineGuards,
   formatVisualCluesText,
   normalizeAiDiagnostics,
+  normalizeLegoMetadata,
 } from './categories.js';
 
 const API_KEY_STORAGE = 'garaz_gemini_api_key';
@@ -249,6 +250,30 @@ const VISION_RESPONSE_SCHEMA = {
     originalMachineName: { type: 'STRING' },
     toyManufacturer: { type: 'STRING' },
     toyDimensions: { type: 'STRING' },
+    legoSeries: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: názov série/sady (napr. "City", "Technic", "Duplo", "Creator"); inak null.',
+    },
+    legoSetNumber: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: číslo setu (napr. "60420"), iba ak je spoľahlivo rozpoznateľné; inak null (nehádaj).',
+    },
+    legoReleaseYear: {
+      type: 'INTEGER',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: rok uvedenia na trh (napr. 2026), iba ak je spoľahlivo určiteľný; inak null (nehádaj).',
+    },
+    legoInfo: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: formátovaný text (napr. "City 2026", "City 60420 (2026)" alebo "City"); pre ne-LEGO null.',
+    },
     detectedObjectLabel: { type: 'STRING' },
     categoryEmoji: { type: 'STRING' },
     colorName: { type: 'STRING' },
@@ -727,7 +752,22 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
   const isToyOrModel = Boolean(isMachine && guarded.isToyOrModel);
   const isExactReplica = Boolean(isToyOrModel && parsed?.isExactReplica && rawOriginalName);
   const originalMachineName = isExactReplica ? rawOriginalName : '';
-  const toyManufacturer = isToyOrModel ? String(parsed?.toyManufacturer || '').trim() : '';
+  const legoMeta = normalizeLegoMetadata(
+    {
+      brand: parsedBrand,
+      toyManufacturer: parsed?.toyManufacturer,
+      exactName: rawName,
+      name: rawName,
+      originalMachineName,
+      legoSeries: parsed?.legoSeries,
+      legoSetNumber: parsed?.legoSetNumber,
+      legoReleaseYear: parsed?.legoReleaseYear,
+    },
+    { isToyOrModel }
+  );
+  const toyManufacturer = isToyOrModel
+    ? String(parsed?.toyManufacturer || '').trim() || (legoMeta.legoInfo ? 'LEGO' : '')
+    : '';
   const toyDimensions = isToyOrModel ? String(parsed?.toyDimensions || '').trim() : '';
   const subMeta = isMachine ? getSubcategoryMeta(resolvedTaxonomy.category) : null;
 
@@ -805,6 +845,10 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     originalMachineName: cleanedOriginalBrandModel,
     toyManufacturer,
     toyDimensions,
+    legoSeries: legoMeta.legoSeries,
+    legoSetNumber: legoMeta.legoSetNumber,
+    legoReleaseYear: legoMeta.legoReleaseYear,
+    legoInfo: legoMeta.legoInfo,
     detectedObjectLabel: cleanDetectedLabel,
     categoryEmoji: isMachine ? cleanEmoji : '🚜',
     exactName: isMachine
@@ -852,6 +896,10 @@ function buildEmptyErrorResult(mode, errorMessage, extra = {}) {
     originalMachineName: '',
     toyManufacturer: '',
     toyDimensions: '',
+    legoSeries: null,
+    legoSetNumber: null,
+    legoReleaseYear: null,
+    legoInfo: null,
     categoryEmoji: '🚜',
     exactName: '',
     colorName: '',

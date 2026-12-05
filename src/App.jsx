@@ -21,6 +21,7 @@ import {
   removeEntryFromMachine,
   normalizeMachineStats,
   normalizeAiDiagnostics,
+  normalizeLegoMetadata,
 } from './categories.js';
 import { getCategoryVisual } from './icons.js';
 import {
@@ -449,6 +450,14 @@ export default function App() {
           });
       const cleanAiDiagnostics = normalizeAiDiagnostics(targetDraft);
 
+      const cleanLego = normalizeLegoMetadata(
+        {
+          ...targetDraft,
+          toyManufacturer: cleanToyManufacturer,
+        },
+        { isToyOrModel: isToy }
+      );
+
       let finalRecord = normalizeMachineRecord({
         id: recordId,
         exactName: (
@@ -467,6 +476,10 @@ export default function App() {
         originalMachineName: cleanOriginalName,
         toyManufacturer: cleanToyManufacturer,
         toyDimensions: cleanToyDimensions,
+        legoSeries: cleanLego.legoSeries,
+        legoSetNumber: cleanLego.legoSetNumber,
+        legoReleaseYear: cleanLego.legoReleaseYear,
+        legoInfo: cleanLego.legoInfo,
         colorName: (targetDraft.colorName || 'Stavebná žltá').trim(),
         colorHex: targetDraft.colorHex || '#FFB800',
         shortDescription: cleanShortDesc,
@@ -869,6 +882,10 @@ export default function App() {
         originalMachineName: '',
         toyManufacturer: '',
         toyDimensions: '',
+        legoSeries: null,
+        legoSetNumber: null,
+        legoReleaseYear: null,
+        legoInfo: null,
         detectedObjectLabel: '',
         categoryEmoji: '🚜',
         exactName: '',
@@ -1929,6 +1946,10 @@ export default function App() {
       originalMachineName: m.originalMachineName || '',
       toyManufacturer: m.toyManufacturer || '',
       toyDimensions: m.toyDimensions || '',
+      legoSeries: m.legoSeries ?? null,
+      legoSetNumber: m.legoSetNumber ?? null,
+      legoReleaseYear: m.legoReleaseYear ?? null,
+      legoInfo: m.legoInfo ?? null,
       photoDataUrl: activeEntry.imageUrl || activeEntry.photo || m.imageUrl || m.photo,
       thumbDataUrl: activeEntry.thumbUrl || m.thumbUrl || '',
       imageHash: activeEntry.imageHash || m.imageHash || '',

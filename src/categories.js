@@ -1119,6 +1119,136 @@ export function normalizeMachineStats(
 }
 
 /**
+ * Naformátuje kompaktný popis LEGO sady/série a roku uvedenia na trh:
+ * - séria + číslo + rok → "City 60420 (2026)"
+ * - séria + rok → "City 2026"
+ * - séria + číslo → "City 60420"
+ * - iba séria → "City"
+ * - ak chýbajú všetky údaje → null
+ */
+export function formatLegoInfo(legoSeries, legoSetNumber, legoReleaseYear) {
+  const series = typeof legoSeries === 'string' ? legoSeries.trim() : '';
+  const setNum = typeof legoSetNumber === 'string' ? legoSetNumber.trim() : '';
+  const year =
+    typeof legoReleaseYear === 'number' && Number.isFinite(legoReleaseYear)
+      ? String(Math.trunc(legoReleaseYear))
+      : typeof legoReleaseYear === 'string' && /^\d{4}$/.test(legoReleaseYear.trim())
+      ? legoReleaseYear.trim()
+      : '';
+
+  if (series && setNum && year) return `${series} ${setNum} (${year})`;
+  if (series && setNum) return `${series} ${setNum}`;
+  if (series && year) return `${series} ${year}`;
+  if (series) return series;
+  if (setNum && year) return `${setNum} (${year})`;
+  if (setNum) return setNum;
+  if (year) return year;
+  return null;
+}
+
+const LEGO_EMPTY_TOKENS = new Set([
+  '',
+  'null',
+  'none',
+  'n/a',
+  'na',
+  'unknown',
+  'neznama',
+  'neznamy',
+  'nezname',
+  'neuvedene',
+  '-',
+  '—',
+]);
+
+/**
+ * Normalizuje voliteľné LEGO polia (`legoSeries`, `legoSetNumber`, `legoReleaseYear`, `legoInfo`).
+ * Pre skutočné stroje alebo ne-LEGO hračky vždy vracia všetky polia ako `null`.
+ */
+export function normalizeLegoMetadata(source, { isToyOrModel } = {}) {
+  const empty = {
+    legoSeries: null,
+    legoSetNumber: null,
+    legoReleaseYear: null,
+    legoInfo: null,
+  };
+  if (!source || typeof source !== 'object') return empty;
+
+  const isToy =
+    typeof isToyOrModel === 'boolean'
+      ? isToyOrModel
+      : Boolean(
+          source.isToyOrModel ||
+            normalizeSlovakKey(source.category) === 'moje hracky' ||
+            normalizeSlovakKey(source.category) === 'hracky'
+        );
+  if (!isToy) return empty;
+
+  const brandHint = [
+    source.brand,
+    source.toyManufacturer,
+    source.exactName,
+    source.name,
+    source.originalMachineName,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const isLegoBrand = /\blego\b/i.test(brandHint);
+  if (!isLegoBrand) return empty;
+
+  let legoSeries = null;
+  if (typeof source.legoSeries === 'string') {
+    const cleanedSeries = source.legoSeries
+      .trim()
+      .replace(/^lego\s+/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleanedSeries && !LEGO_EMPTY_TOKENS.has(normalizeSlovakKey(cleanedSeries))) {
+      legoSeries = cleanedSeries;
+    }
+  }
+
+  let legoSetNumber = null;
+  if (source.legoSetNumber !== null && source.legoSetNumber !== undefined) {
+    const rawSet = String(source.legoSetNumber)
+      .trim()
+      .replace(/^#/, '')
+      .replace(/^set\s*/i, '')
+      .trim();
+    if (
+      rawSet &&
+      !LEGO_EMPTY_TOKENS.has(normalizeSlovakKey(rawSet)) &&
+      /^\d{3,7}(?:-\d+)?$/.test(rawSet)
+    ) {
+      legoSetNumber = rawSet;
+    }
+  }
+
+  let legoReleaseYear = null;
+  if (source.legoReleaseYear !== null && source.legoReleaseYear !== undefined) {
+    const rawYearStr = String(source.legoReleaseYear).trim();
+    if (rawYearStr && !LEGO_EMPTY_TOKENS.has(normalizeSlovakKey(rawYearStr))) {
+      const yearMatch = rawYearStr.match(/\b(19[5-9]\d|20[0-4]\d)\b/);
+      if (yearMatch) {
+        const parsedYear = Number(yearMatch[1]);
+        const maxYear = new Date().getFullYear() + 3;
+        if (parsedYear >= 1958 && parsedYear <= maxYear) {
+          legoReleaseYear = parsedYear;
+        }
+      }
+    }
+  }
+
+  const legoInfo = formatLegoInfo(legoSeries, legoSetNumber, legoReleaseYear);
+  return {
+    legoSeries,
+    legoSetNumber,
+    legoReleaseYear,
+    legoInfo,
+  };
+}
+
+/**
  * Zlúči nový nález stroja do existujúceho záznamu rovnakého modelu.
  * Najnovšia fotka sa zaradí na 1. miesto (`entries[0]`) ako titulka karty.
  */
@@ -1172,6 +1302,18 @@ export function buildMergedMachineRecord(existing, incoming) {
   const coverImageUrl = cover.imageUrl || cover.photo || existing.imageUrl || existing.photo;
   const coverThumbUrl = cover.thumbUrl || '';
   const coverImageHash = cover.imageHash || '';
+  const existingLego = normalizeLegoMetadata(existing, { isToyOrModel: isToy });
+  const incomingLego = normalizeLegoMetadata(incoming, { isToyOrModel: isToy });
+  const mergedLego = normalizeLegoMetadata(
+    {
+      ...existing,
+      toyManufacturer: existing.toyManufacturer || incoming.toyManufacturer || '',
+      legoSeries: existingLego.legoSeries || incomingLego.legoSeries,
+      legoSetNumber: existingLego.legoSetNumber || incomingLego.legoSetNumber,
+      legoReleaseYear: existingLego.legoReleaseYear ?? incomingLego.legoReleaseYear,
+    },
+    { isToyOrModel: isToy }
+  );
 
   return normalizeMachineRecord({
     ...existing,
@@ -1194,6 +1336,10 @@ export function buildMergedMachineRecord(existing, incoming) {
     capacityOrReach: isToy
       ? ''
       : existing.capacityOrReach || incoming.capacityOrReach || '',
+    toyManufacturer: isToy
+      ? existing.toyManufacturer || incoming.toyManufacturer || ''
+      : '',
+    ...mergedLego,
     ...(mergedStats.length > 0 ? { stats: mergedStats } : {}),
     ...(coverDiag ? { aiDiagnostics: coverDiag } : {}),
     entries: mergedEntries,
@@ -1295,6 +1441,15 @@ export function normalizeMachineRecord(record) {
   const normalizedDiag =
     normalizeAiDiagnostics(record.aiDiagnostics) ||
     normalizeAiDiagnostics(cover?.aiDiagnostics);
+  const normalizedLego = normalizeLegoMetadata(
+    {
+      ...record,
+      exactName: cleanedExactName,
+      name: cleanedName,
+      originalMachineName: cleanedOriginalName,
+    },
+    { isToyOrModel: inferredToy }
+  );
   const coverImageUrl = cover?.imageUrl || cover?.photo || record.imageUrl || record.photo || '';
   const coverThumbUrl = cover?.thumbUrl || record.thumbUrl || '';
   const coverImageHash =
@@ -1322,6 +1477,10 @@ export function normalizeMachineRecord(record) {
     subcategoryIcon: resolved.subcategoryIcon,
     isToyOrModel: inferredToy,
     categoryEmoji: inferredToy ? '🧸' : record.categoryEmoji || subMeta.emoji || '🚜',
+    legoSeries: normalizedLego.legoSeries,
+    legoSetNumber: normalizedLego.legoSetNumber,
+    legoReleaseYear: normalizedLego.legoReleaseYear,
+    legoInfo: normalizedLego.legoInfo,
   };
 
   if (coverThumbUrl) {

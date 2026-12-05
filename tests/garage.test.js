@@ -25,6 +25,8 @@ import {
   applyEdgeCaseMachineGuards,
   formatVisualCluesText,
   normalizeAiDiagnostics,
+  formatLegoInfo,
+  normalizeLegoMetadata,
 } from '../src/categories.js';
 import {
   AI_IMAGE_MAX_DIM,
@@ -1539,6 +1541,406 @@ test('Instant inline #boot-splash in index.html paints on frame 1 with matching 
 
   const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
   assert.match(appSrc, /<SplashScreen\s+onFinish=/);
+});
+
+test('normalizeLegoMetadata and formatLegoInfo handle City 2026, set number, unknown year, non-LEGO machines, and Firestore persistence', () => {
+  // 1. LEGO toy with series + release year ("City 2026")
+  const city2026 = normalizeLegoMetadata({
+    isToyOrModel: true,
+    brand: 'LEGO',
+    exactName: 'LEGO Žltý stavebný bager',
+    legoSeries: 'LEGO City',
+    legoSetNumber: null,
+    legoReleaseYear: 2026,
+  });
+  assert.deepEqual(city2026, {
+    legoSeries: 'City',
+    legoSetNumber: null,
+    legoReleaseYear: 2026,
+    legoInfo: 'City 2026',
+  });
+
+  // 2. LEGO toy with series + set number + release year ("City 60420 (2026)")
+  const citySet2026 = normalizeLegoMetadata({
+    isToyOrModel: true,
+    toyManufacturer: 'LEGO',
+    exactName: 'LEGO City Bager',
+    legoSeries: 'City',
+    legoSetNumber: '#60420',
+    legoReleaseYear: '2026',
+  });
+  assert.deepEqual(citySet2026, {
+    legoSeries: 'City',
+    legoSetNumber: '60420',
+    legoReleaseYear: 2026,
+    legoInfo: 'City 60420 (2026)',
+  });
+  assert.equal(formatLegoInfo('City', '60420', 2026), 'City 60420 (2026)');
+
+  // 3. LEGO toy with unknown release year and unknown set number -> only series ("Technic")
+  const unknownYear = normalizeLegoMetadata({
+    isToyOrModel: true,
+    toyManufacturer: 'LEGO',
+    exactName: 'LEGO Technic Volvo L350F',
+    legoSeries: 'Technic',
+    legoSetNumber: 'unknown',
+    legoReleaseYear: null,
+  });
+  assert.deepEqual(unknownYear, {
+    legoSeries: 'Technic',
+    legoSetNumber: null,
+    legoReleaseYear: null,
+    legoInfo: 'Technic',
+  });
+
+  // 4. Regular non-LEGO real machine -> all LEGO fields strictly null
+  const realMachine = normalizeLegoMetadata({
+    isToyOrModel: false,
+    brand: 'Caterpillar',
+    exactName: 'Caterpillar 320',
+    legoSeries: 'City',
+    legoSetNumber: '60420',
+    legoReleaseYear: 2026,
+  });
+  assert.deepEqual(realMachine, {
+    legoSeries: null,
+    legoSetNumber: null,
+    legoReleaseYear: null,
+    legoInfo: null,
+  });
+
+  // 5. Non-LEGO toy (Bruder) -> all LEGO fields strictly null
+  const bruderToy = normalizeLegoMetadata({
+    isToyOrModel: true,
+    toyManufacturer: 'Bruder',
+    exactName: 'Bruder JCB 4CX',
+    legoSeries: 'City',
+    legoReleaseYear: 2026,
+  });
+  assert.deepEqual(bruderToy, {
+    legoSeries: null,
+    legoSetNumber: null,
+    legoReleaseYear: null,
+    legoInfo: null,
+  });
+
+  // 6. Firestore persistence preserves LEGO fields & stays backwards-compatible with legacy records
+  const fsLegoDoc = prepareMachineForFirestore(
+    {
+      id: 'm-lego-1',
+      exactName: 'LEGO City Bager',
+      group: 'stavba',
+      category: 'Bagre',
+      isToyOrModel: true,
+      toyManufacturer: 'LEGO',
+      legoSeries: 'City',
+      legoSetNumber: null,
+      legoReleaseYear: 2026,
+      imageUrl: 'https://example.com/lego.jpg',
+      createdAt: 5000,
+    },
+    'uid-lego'
+  );
+  assert.equal(fsLegoDoc.legoSeries, 'City');
+  assert.equal(fsLegoDoc.legoSetNumber, null);
+  assert.equal(fsLegoDoc.legoReleaseYear, 2026);
+  assert.equal(fsLegoDoc.legoInfo, 'City 2026');
+
+  const restoredLegacy = normalizeMachineRecord({
+    id: 'm-legacy-non-lego',
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'data:image/jpeg;base64,ABC',
+    createdAt: 1000,
+  });
+  assert.equal(restoredLegacy.legoSeries, null);
+  assert.equal(restoredLegacy.legoSetNumber, null);
+  assert.equal(restoredLegacy.legoReleaseYear, null);
+  assert.equal(restoredLegacy.legoInfo, null);
+
+  // 7. UI components wire LEGO display badges
+  const analyzeSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AnalyzeModal.jsx'),
+    'utf8'
+  );
+  const detailSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/MachineDetailModal.jsx'),
+    'utf8'
+  );
+  const cardSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/MachineCard.jsx'),
+    'utf8'
+  );
+  assert.match(analyzeSrc, /LEGO • \{legoMeta\.legoInfo\}/);
+  assert.match(detailSrc, /LEGO • \{legoMeta\.legoInfo\}/);
+  assert.match(cardSrc, /data-lego-badge="true"/);
+});
+
+test('api/identify.js two-step pipeline propagates LEGO series/year without hallucinating missing years and sets null for non-LEGO machines', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-key-1234567890';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader(k, v) {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  const makeReq = () => ({
+    method: 'POST',
+    headers: { authorization: 'Bearer fake-firebase-id-token' },
+    body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+  });
+
+  const hasImagePart = (reqBody) =>
+    (reqBody?.contents?.[0]?.parts || []).some((p) => Boolean(p?.inlineData));
+
+  const mockTwoStep = (step1Payload, step2Payload) => {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        const parsedBody = JSON.parse(init.body);
+        const payload = hasImagePart(parsedBody) ? step1Payload : step2Payload;
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+  };
+
+  try {
+    // Case 1: LEGO City 2026 toy with known series & release year
+    mockTwoStep(
+      {
+        visualNotes: 'Žltý LEGO City bager na stole, plastové dieliky LEGO.',
+        isMachine: true,
+        isToyOrModel: true,
+        brand: 'LEGO',
+        model: '60420',
+        exactName: 'LEGO City Bager',
+        machineType: 'pásové rýpadlo',
+        confidence: 'high',
+        legoSeries: 'City',
+        legoSetNumber: '60420',
+        legoReleaseYear: 2026,
+      },
+      {
+        visualClues: {
+          markingsAndLogos: 'Logo LEGO na kockách',
+          colorSchemeAndDesign: 'Žltá stavebnica LEGO City',
+          chassisAndWorkPart: 'Pásový podvozok a rýpadlové rameno z kociek',
+          environmentAndScale: 'Hračka na stole v interiéri',
+        },
+        brand: 'LEGO',
+        model: '60420',
+        name: 'LEGO City Bager',
+        exactName: 'LEGO City Bager',
+        status: 'ok',
+        confidence: 'high',
+        retryHint: '',
+        isMachine: true,
+        group: 'stavba',
+        category: 'Bagre',
+        isToyOrModel: true,
+        isExactReplica: false,
+        originalMachineName: '',
+        toyManufacturer: 'LEGO',
+        toyDimensions: '',
+        legoSeries: 'City',
+        legoSetNumber: '60420',
+        legoReleaseYear: 2026,
+        legoInfo: 'City 60420 (2026)',
+        detectedObjectLabel: 'pásové rýpadlo',
+        categoryEmoji: '🧸',
+        colorName: 'Žltá',
+        colorHex: '#FFB800',
+        shortDescription: 'Žltý LEGO bager pripravený na stavbu v detskej izbe.',
+        detailedDescription: '',
+        chassis: '',
+        weight: '',
+        capacityOrReach: '',
+        stats: [],
+      }
+    );
+
+    const resLegoFull = makeRes();
+    await identifyHandler(makeReq(), resLegoFull);
+    assert.equal(resLegoFull.out.statusCode, 200);
+    assert.equal(resLegoFull.out.body.result.legoSeries, 'City');
+    assert.equal(resLegoFull.out.body.result.legoSetNumber, '60420');
+    assert.equal(resLegoFull.out.body.result.legoReleaseYear, 2026);
+    assert.equal(resLegoFull.out.body.result.legoInfo, 'City 60420 (2026)');
+
+    // Case 2: LEGO toy where Step 1 leaves releaseYear & setNumber null -> Step 2 must not hallucinate them
+    mockTwoStep(
+      {
+        visualNotes: 'Stavebnica LEGO City nákladiak na koberci, rok neuvedený.',
+        isMachine: true,
+        isToyOrModel: true,
+        brand: 'LEGO',
+        model: '',
+        exactName: 'LEGO City Sklápač',
+        machineType: 'sklápač',
+        confidence: 'medium',
+        legoSeries: 'City',
+        legoSetNumber: null,
+        legoReleaseYear: null,
+      },
+      {
+        visualClues: {
+          markingsAndLogos: 'LEGO kocky',
+          colorSchemeAndDesign: 'Žlto-čierny LEGO City sklápač',
+          chassisAndWorkPart: 'Sklápacia korba z kociek',
+          environmentAndScale: 'Koberec v detskej izbe',
+        },
+        brand: 'LEGO',
+        model: '',
+        name: 'LEGO City Sklápač',
+        exactName: 'LEGO City Sklápač',
+        status: 'ok',
+        confidence: 'medium',
+        retryHint: '',
+        isMachine: true,
+        group: 'nakladiaky',
+        category: 'Sklápače',
+        isToyOrModel: true,
+        isExactReplica: false,
+        originalMachineName: '',
+        toyManufacturer: 'LEGO',
+        toyDimensions: '',
+        legoSeries: 'City',
+        legoSetNumber: '99999',
+        legoReleaseYear: 2025,
+        legoInfo: 'City 2025',
+        detectedObjectLabel: 'sklápač',
+        categoryEmoji: '🧸',
+        colorName: 'Žltá',
+        colorHex: '#FFB800',
+        shortDescription: 'Malý LEGO sklápač na prevoz kociek.',
+        detailedDescription: '',
+        chassis: '',
+        weight: '',
+        capacityOrReach: '',
+        stats: [],
+      }
+    );
+
+    const resLegoNoYear = makeRes();
+    await identifyHandler(makeReq(), resLegoNoYear);
+    assert.equal(resLegoNoYear.out.statusCode, 200);
+    assert.equal(resLegoNoYear.out.body.result.legoSeries, 'City');
+    assert.equal(resLegoNoYear.out.body.result.legoSetNumber, null);
+    assert.equal(resLegoNoYear.out.body.result.legoReleaseYear, null);
+    assert.equal(resLegoNoYear.out.body.result.legoInfo, 'City');
+
+    // Case 3: Regular non-LEGO real machine -> all LEGO fields are null
+    mockTwoStep(
+      {
+        visualNotes: 'Skutočný pásový bager Caterpillar 320 na stavbe.',
+        isMachine: true,
+        isToyOrModel: false,
+        brand: 'Caterpillar',
+        model: '320',
+        exactName: 'Caterpillar 320',
+        machineType: 'pásové rýpadlo',
+        confidence: 'high',
+        legoSeries: null,
+        legoSetNumber: null,
+        legoReleaseYear: null,
+      },
+      {
+        visualClues: {
+          markingsAndLogos: 'CAT 320 na ramene',
+          colorSchemeAndDesign: 'Žltá kabína Caterpillar',
+          chassisAndWorkPart: 'Oceľové pásy a rýpadlové rameno',
+          environmentAndScale: 'Vonku na stavbe',
+        },
+        brand: 'Caterpillar',
+        model: '320',
+        name: 'Caterpillar 320',
+        exactName: 'Caterpillar 320',
+        status: 'ok',
+        confidence: 'high',
+        retryHint: '',
+        isMachine: true,
+        group: 'stavba',
+        category: 'Bagre',
+        isToyOrModel: false,
+        isExactReplica: false,
+        originalMachineName: '',
+        toyManufacturer: '',
+        toyDimensions: '',
+        legoSeries: null,
+        legoSetNumber: null,
+        legoReleaseYear: null,
+        legoInfo: null,
+        detectedObjectLabel: 'pásové rýpadlo',
+        categoryEmoji: '🚜',
+        colorName: 'Žltá',
+        colorHex: '#FFB800',
+        shortDescription: 'Silné pásové rýpadlo CAT na stavbe.',
+        detailedDescription: 'Veľký stavebný bager na oceľových pásoch.',
+        chassis: 'Oceľové pásy',
+        weight: '22 t',
+        capacityOrReach: '1,2 m³',
+        stats: [
+          { label: 'Výkon motora', value: '162 HP', stars: 3 },
+          { label: 'Hmotnosť', value: '22 t', stars: 3 },
+          { label: 'Objem lyžice', value: '1,2 m³', stars: 3 },
+        ],
+      }
+    );
+
+    const resReal = makeRes();
+    await identifyHandler(makeReq(), resReal);
+    assert.equal(resReal.out.statusCode, 200);
+    assert.equal(resReal.out.body.result.legoSeries, null);
+    assert.equal(resReal.out.body.result.legoSetNumber, null);
+    assert.equal(resReal.out.body.result.legoReleaseYear, null);
+    assert.equal(resReal.out.body.result.legoInfo, null);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+  }
 });
 
 

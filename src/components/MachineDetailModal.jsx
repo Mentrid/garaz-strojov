@@ -3,6 +3,7 @@ import {
   TOYS_GROUP,
   getMachineEntries,
   normalizeMachineStats,
+  normalizeLegoMetadata,
 } from '../categories.js';
 import { getCategoryVisual, getGroupVisual } from '../icons.js';
 import {
@@ -233,6 +234,9 @@ export default function MachineDetailModal({
   const originalMachineName = String(machine.originalMachineName || '').trim();
   const toyManufacturer = String(machine.toyManufacturer || '').trim();
   const toyDimensions = String(machine.toyDimensions || '').trim();
+  const legoMeta = isToy
+    ? normalizeLegoMetadata(machine, { isToyOrModel: true })
+    : { legoSeries: null, legoSetNumber: null, legoReleaseYear: null, legoInfo: null };
   const machineStats = normalizeMachineStats(machine.stats, {
     isToy,
     category: machine.category,
@@ -240,6 +244,9 @@ export default function MachineDetailModal({
 
   const toyCells = [];
   if (isToy) {
+    if (legoMeta.legoInfo) {
+      toyCells.push({ label: 'LEGO sada', value: legoMeta.legoInfo });
+    }
     if (isReplica && originalMachineName) {
       toyCells.push({ label: 'Názov originálu', value: originalMachineName });
     }
@@ -448,6 +455,15 @@ export default function MachineDetailModal({
               {isToy && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-500/18 text-badge-toy border border-violet-500/40 text-[0.76rem] font-extrabold">
                   {isReplica ? '🧸 Presná replika' : '🧸 Hračka'}
+                </span>
+              )}
+
+              {isToy && legoMeta.legoInfo && (
+                <span
+                  data-detail-lego-badge="true"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/20 text-heading border border-amber-500/50 text-[0.76rem] font-black"
+                >
+                  <span>LEGO • {legoMeta.legoInfo}</span>
                 </span>
               )}
 
