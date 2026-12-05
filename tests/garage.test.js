@@ -78,6 +78,7 @@ import identifyHandler, {
   getEscalationReason,
   shouldEscalateToProModel,
   parseJsonSafely,
+  resetRebrickableThemeCacheForTests,
 } from '../api/identify.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1940,6 +1941,524 @@ test('api/identify.js two-step pipeline propagates LEGO series/year without hall
     else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
     if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+  }
+});
+
+test('api/identify.js Step 1b Rebrickable catalog lookup resolves direct set + parent_id root theme, keyword search, graceful fallbacks, and skips non-LEGO machines', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+  const prevRebrickableKey = process.env.REBRICKABLE_API_KEY;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-key-1234567890';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader(k, v) {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  const makeReq = () => ({
+    method: 'POST',
+    headers: { authorization: 'Bearer fake-firebase-id-token' },
+    body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+  });
+
+  const hasImagePart = (reqBody) =>
+    (reqBody?.contents?.[0]?.parts || []).some((p) => Boolean(p?.inlineData));
+
+  const baseStep2Lego = {
+    visualClues: {
+      markingsAndLogos: 'Logo LEGO na kockách',
+      colorSchemeAndDesign: 'Žltý LEGO bager',
+      chassisAndWorkPart: 'Pásový podvozok a rýpadlové rameno z kociek',
+      environmentAndScale: 'Hračka na stole v interiéri',
+    },
+    brand: 'LEGO',
+    model: '',
+    name: 'LEGO Žltý bager',
+    exactName: 'LEGO Žltý bager',
+    status: 'ok',
+    confidence: 'high',
+    retryHint: '',
+    isMachine: true,
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: true,
+    isExactReplica: false,
+    originalMachineName: '',
+    toyManufacturer: 'LEGO',
+    toyDimensions: '',
+    legoSeries: 'City',
+    legoSetNumber: '60420',
+    legoReleaseYear: 2024,
+    legoInfo: 'City 60420 (2024)',
+    detectedObjectLabel: 'pásové rýpadlo',
+    categoryEmoji: '🧸',
+    colorName: 'Žltá',
+    colorHex: '#FFB800',
+    shortDescription: 'Žltý LEGO bager z kociek.',
+    detailedDescription: '',
+    chassis: '',
+    weight: '',
+    capacityOrReach: '',
+    stats: [],
+  };
+
+  try {
+    // 1. Direct lookup by legoSetNumber + parent_id root theme resolution (Construction -> City) + warm cache
+    resetRebrickableThemeCacheForTests();
+    process.env.REBRICKABLE_API_KEY = 'test-rebrickable-key';
+    const rebrickableCalls1 = [];
+    let step2Prompt1 = '';
+
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('rebrickable.com/api/v3/lego/sets/60420-1/')) {
+        assert.equal(init.headers.Authorization, 'key test-rebrickable-key');
+        rebrickableCalls1.push(u);
+        return new Response(
+          JSON.stringify({
+            set_num: '60420-1',
+            name: 'Yellow Construction Excavator',
+            year: 2024,
+            theme_id: 56,
+            num_parts: 633,
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('rebrickable.com/api/v3/lego/themes/56/')) {
+        rebrickableCalls1.push(u);
+        return new Response(
+          JSON.stringify({ id: 56, name: 'Construction', parent_id: 52 }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('rebrickable.com/api/v3/lego/themes/52/')) {
+        rebrickableCalls1.push(u);
+        return new Response(
+          JSON.stringify({ id: 52, name: 'City', parent_id: null }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        const parsedBody = JSON.parse(init.body);
+        if (hasImagePart(parsedBody)) {
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          visualNotes: 'Žltý LEGO pásový bager 60420 na stole.',
+                          isMachine: true,
+                          isToyOrModel: true,
+                          brand: 'LEGO',
+                          model: '60420',
+                          exactName: 'LEGO 60420',
+                          machineType: 'pásové rýpadlo',
+                          confidence: 'high',
+                          legoSeries: null,
+                          legoSetNumber: '60420',
+                          legoReleaseYear: null,
+                          legoSearchQuery: 'yellow construction excavator',
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        step2Prompt1 = parsedBody.contents[0].parts[0].text;
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(baseStep2Lego) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const res1 = makeRes();
+    await identifyHandler(makeReq(), res1);
+    assert.equal(res1.out.statusCode, 200);
+    assert.equal(rebrickableCalls1.length, 3);
+    assert.match(step2Prompt1, /Yellow Construction Excavator/);
+    assert.equal(res1.out.body.result.legoSeries, 'City');
+    assert.equal(res1.out.body.result.legoSetNumber, '60420');
+    assert.equal(res1.out.body.result.legoReleaseYear, 2024);
+    assert.equal(res1.out.body.result.legoInfo, 'City 60420 (2024)');
+    assert.equal(res1.out.body.pipeline.rebrickable.status, 'matched');
+    assert.equal(res1.out.body.pipeline.rebrickable.method, 'direct_set');
+    assert.ok(
+      (res1.out.body.diagnosticNotes || []).some((n) =>
+        /Rebrickable katalóg: zhoda 60420-1/.test(n)
+      )
+    );
+
+    // Second call with same theme_id should reuse warm in-memory theme cache (1 call instead of 3)
+    rebrickableCalls1.length = 0;
+    const res1Cached = makeRes();
+    await identifyHandler(makeReq(), res1Cached);
+    assert.equal(res1Cached.out.statusCode, 200);
+    assert.equal(rebrickableCalls1.length, 1);
+    assert.equal(res1Cached.out.body.result.legoSeries, 'City');
+
+    // 2. Keyword search via legoSearchQuery when Step 1 has legoSetNumber: null
+    resetRebrickableThemeCacheForTests();
+    const searchUrls2 = [];
+    let step2Prompt2 = '';
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('rebrickable.com/api/v3/lego/sets/?')) {
+        searchUrls2.push(u);
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                set_num: '60420-1',
+                name: 'Yellow Construction Excavator',
+                year: 2024,
+                theme_id: 56,
+                num_parts: 633,
+              },
+              {
+                set_num: '60385-1',
+                name: 'Construction Digger',
+                year: 2023,
+                theme_id: 56,
+                num_parts: 148,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('rebrickable.com/api/v3/lego/themes/56/')) {
+        return new Response(
+          JSON.stringify({ id: 56, name: 'Construction', parent_id: 52 }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('rebrickable.com/api/v3/lego/themes/52/')) {
+        return new Response(
+          JSON.stringify({ id: 52, name: 'City', parent_id: null }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        const parsedBody = JSON.parse(init.body);
+        if (hasImagePart(parsedBody)) {
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          visualNotes: 'Žltý LEGO City pásový bager s čiernymi pásmi na stole.',
+                          isMachine: true,
+                          isToyOrModel: true,
+                          brand: 'LEGO',
+                          model: '',
+                          exactName: 'LEGO City Bager',
+                          machineType: 'pásové rýpadlo',
+                          confidence: 'medium',
+                          legoSeries: 'City',
+                          legoSetNumber: null,
+                          legoReleaseYear: null,
+                          legoSearchQuery: 'yellow construction excavator',
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        step2Prompt2 = parsedBody.contents[0].parts[0].text;
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        ...baseStep2Lego,
+                        legoSeries: 'City',
+                        legoSetNumber: '60420',
+                        legoReleaseYear: 2024,
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const res2 = makeRes();
+    await identifyHandler(makeReq(), res2);
+    assert.equal(res2.out.statusCode, 200);
+    assert.equal(searchUrls2.length, 1);
+    assert.match(searchUrls2[0], /search=yellow\+construction\+excavator/);
+    assert.match(searchUrls2[0], /theme_id=52/);
+    assert.match(step2Prompt2, /60420-1/);
+    assert.equal(res2.out.body.result.legoSeries, 'City');
+    assert.equal(res2.out.body.result.legoSetNumber, '60420');
+    assert.equal(res2.out.body.result.legoReleaseYear, 2024);
+    assert.equal(res2.out.body.result.legoInfo, 'City 60420 (2024)');
+    assert.equal(res2.out.body.pipeline.rebrickable.method, 'search');
+
+    // 3. Graceful fallback when REBRICKABLE_API_KEY is missing (no Rebrickable fetch, keeps Step 1 data)
+    delete process.env.REBRICKABLE_API_KEY;
+    let calledRebrickable3 = false;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('rebrickable.com')) {
+        calledRebrickable3 = true;
+        throw new Error('Must not call Rebrickable when API key is missing');
+      }
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        const parsedBody = JSON.parse(init.body);
+        const payload = hasImagePart(parsedBody)
+          ? {
+              visualNotes: 'LEGO City bager 2026 na koberci.',
+              isMachine: true,
+              isToyOrModel: true,
+              brand: 'LEGO',
+              model: '',
+              exactName: 'LEGO City Bager',
+              machineType: 'pásové rýpadlo',
+              confidence: 'medium',
+              legoSeries: 'City',
+              legoSetNumber: null,
+              legoReleaseYear: 2026,
+              legoSearchQuery: 'construction excavator',
+            }
+          : {
+              ...baseStep2Lego,
+              legoSeries: 'City',
+              legoSetNumber: null,
+              legoReleaseYear: 2026,
+              legoInfo: 'City 2026',
+            };
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const res3 = makeRes();
+    await identifyHandler(makeReq(), res3);
+    assert.equal(res3.out.statusCode, 200);
+    assert.equal(calledRebrickable3, false);
+    assert.equal(res3.out.body.result.legoInfo, 'City 2026');
+    assert.equal(res3.out.body.pipeline.rebrickable.status, 'skipped_no_key');
+
+    // 4. Graceful fallback when Rebrickable returns HTTP 500 or throws timeout error
+    process.env.REBRICKABLE_API_KEY = 'test-rebrickable-key';
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('rebrickable.com')) {
+        return new Response(JSON.stringify({ detail: 'Server error' }), { status: 500 });
+      }
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        const parsedBody = JSON.parse(init.body);
+        const payload = hasImagePart(parsedBody)
+          ? {
+              visualNotes: 'LEGO Technic bager na stole.',
+              isMachine: true,
+              isToyOrModel: true,
+              brand: 'LEGO',
+              model: '',
+              exactName: 'LEGO Technic Bager',
+              machineType: 'pásové rýpadlo',
+              confidence: 'medium',
+              legoSeries: 'Technic',
+              legoSetNumber: null,
+              legoReleaseYear: null,
+              legoSearchQuery: 'excavator',
+            }
+          : {
+              ...baseStep2Lego,
+              legoSeries: 'Technic',
+              legoSetNumber: null,
+              legoReleaseYear: null,
+              legoInfo: 'Technic',
+            };
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const res4 = makeRes();
+    await identifyHandler(makeReq(), res4);
+    assert.equal(res4.out.statusCode, 200);
+    assert.equal(res4.out.body.result.legoSeries, 'Technic');
+    assert.equal(res4.out.body.result.legoInfo, 'Technic');
+    assert.equal(res4.out.body.pipeline.rebrickable.status, 'error');
+    assert.match(res4.out.body.pipeline.rebrickable.error, /HTTP 500/);
+
+    // 5. Non-LEGO real machine NEVER calls Rebrickable
+    let calledRebrickable5 = false;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('rebrickable.com')) {
+        calledRebrickable5 = true;
+        throw new Error('Rebrickable must NEVER be called for non-LEGO machines');
+      }
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        const parsedBody = JSON.parse(init.body);
+        const payload = hasImagePart(parsedBody)
+          ? {
+              visualNotes: 'Skutočný žltý pásový bager Caterpillar 320 na stavbe.',
+              isMachine: true,
+              isToyOrModel: false,
+              brand: 'Caterpillar',
+              model: '320',
+              exactName: 'Caterpillar 320',
+              machineType: 'pásové rýpadlo',
+              confidence: 'high',
+              legoSeries: null,
+              legoSetNumber: null,
+              legoReleaseYear: null,
+              legoSearchQuery: null,
+            }
+          : {
+              ...baseStep2Lego,
+              brand: 'Caterpillar',
+              model: '320',
+              name: 'Caterpillar 320',
+              exactName: 'Caterpillar 320',
+              isToyOrModel: false,
+              toyManufacturer: '',
+              legoSeries: null,
+              legoSetNumber: null,
+              legoReleaseYear: null,
+              legoInfo: null,
+              categoryEmoji: '🚜',
+              chassis: 'Oceľové pásy',
+              weight: '22 t',
+              capacityOrReach: '1,2 m³',
+              stats: [
+                { label: 'Výkon motora', value: '162 HP', stars: 3 },
+                { label: 'Hmotnosť', value: '22 t', stars: 3 },
+                { label: 'Objem lyžice', value: '1,2 m³', stars: 3 },
+              ],
+            };
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const res5 = makeRes();
+    await identifyHandler(makeReq(), res5);
+    assert.equal(res5.out.statusCode, 200);
+    assert.equal(calledRebrickable5, false);
+    assert.equal(res5.out.body.pipeline.rebrickable, null);
+    assert.equal(res5.out.body.result.legoSeries, null);
+    assert.equal(res5.out.body.result.legoSetNumber, null);
+    assert.equal(res5.out.body.result.legoReleaseYear, null);
+    assert.equal(res5.out.body.result.legoInfo, null);
+  } finally {
+    resetRebrickableThemeCacheForTests();
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+    if (prevRebrickableKey === undefined) delete process.env.REBRICKABLE_API_KEY;
+    else process.env.REBRICKABLE_API_KEY = prevRebrickableKey;
   }
 });
 

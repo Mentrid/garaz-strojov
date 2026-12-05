@@ -1214,6 +1214,7 @@ export function normalizeLegoMetadata(source, { isToyOrModel } = {}) {
       .trim()
       .replace(/^#/, '')
       .replace(/^set\s*/i, '')
+      .replace(/-1$/, '')
       .trim();
     if (
       rawSet &&

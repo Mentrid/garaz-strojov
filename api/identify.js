@@ -34,6 +34,327 @@ const GEMINI_REQUEST_TIMEOUT_MS = 50000;
 const STEP2_REQUEST_TIMEOUT_MS = 25000;
 const PRO_ESCALATION_TIMEOUT_MS = 40000;
 
+const REBRICKABLE_API_BASE = 'https://rebrickable.com/api/v3/lego';
+export const REBRICKABLE_TIMEOUT_MS = 5000;
+
+// Official Rebrickable root theme IDs for common LEGO construction/machine series
+const KNOWN_REBRICKABLE_THEME_IDS = {
+  city: 52,
+  technic: 1,
+  duplo: 504,
+  creator: 22,
+};
+
+// Warm in-memory cache for Rebrickable theme metadata (theme_id -> { id, name, parent_id })
+const rebrickableThemeCache = new Map();
+
+export function resetRebrickableThemeCacheForTests() {
+  rebrickableThemeCache.clear();
+}
+
+function stripRebrickableSetSuffix(setNum) {
+  return String(setNum || '')
+    .trim()
+    .replace(/^#/, '')
+    .replace(/-1$/, '')
+    .trim();
+}
+
+function isStep1LegoToy(step1) {
+  if (!step1 || !step1.isMachine || !step1.isToyOrModel) return false;
+  const brandText = [step1.brand, step1.exactName, step1.visualNotes]
+    .filter(Boolean)
+    .join(' ');
+  return /\blego\b/i.test(brandText);
+}
+
+async function fetchRebrickableJson(url, apiKey, timeoutMs) {
+  const safeTimeout = Math.max(200, Math.round(timeoutMs));
+  const opts = {
+    method: 'GET',
+    headers: {
+      Authorization: `key ${apiKey}`,
+      Accept: 'application/json',
+    },
+  };
+  if (typeof AbortSignal?.timeout === 'function') {
+    opts.signal = AbortSignal.timeout(safeTimeout);
+  }
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data };
+}
+
+/**
+ * Resolves a Rebrickable `theme_id` up through `parent_id` to its root LEGO series name
+ * (e.g., Construction -> City) using an in-memory warm cache.
+ */
+async function resolveRebrickableRootTheme(themeId, apiKey, deadlineMs) {
+  const startId = Number(themeId);
+  if (!Number.isFinite(startId) || startId <= 0) return null;
+
+  const visited = new Set();
+  let currentId = startId;
+  let lastValidName = null;
+
+  for (let hop = 0; hop < 6; hop += 1) {
+    if (!Number.isFinite(currentId) || currentId <= 0 || visited.has(currentId)) {
+      break;
+    }
+    visited.add(currentId);
+
+    let themeObj = rebrickableThemeCache.get(currentId);
+    if (!themeObj) {
+      const remainingMs = deadlineMs - performance.now();
+      if (remainingMs <= 150) break;
+      try {
+        const res = await fetchRebrickableJson(
+          `${REBRICKABLE_API_BASE}/themes/${encodeURIComponent(currentId)}/`,
+          apiKey,
+          remainingMs
+        );
+        if (!res.ok || !res.data || typeof res.data !== 'object') {
+          break;
+        }
+        themeObj = {
+          id: Number(res.data.id) || currentId,
+          name: typeof res.data.name === 'string' ? res.data.name.trim() : '',
+          parent_id:
+            res.data.parent_id !== null && res.data.parent_id !== undefined
+              ? Number(res.data.parent_id)
+              : null,
+        };
+        rebrickableThemeCache.set(currentId, themeObj);
+      } catch {
+        break;
+      }
+    }
+
+    if (themeObj.name) {
+      lastValidName = themeObj.name;
+    }
+    if (
+      themeObj.parent_id === null ||
+      themeObj.parent_id === undefined ||
+      !Number.isFinite(themeObj.parent_id) ||
+      themeObj.parent_id <= 0
+    ) {
+      break;
+    }
+    currentId = themeObj.parent_id;
+  }
+
+  return lastValidName ? lastValidName.replace(/^lego\s+/i, '').trim() : null;
+}
+
+/**
+ * Step 1b: Verifies a LEGO toy detected in Step 1 against Rebrickable REST API v3.
+ * Never throws; on missing API key, HTTP error, or timeout, returns a safe fallback object.
+ */
+async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_TIMEOUT_MS) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    return {
+      called: false,
+      status: 'skipped_no_key',
+      method: null,
+      durationMs: 0,
+      exactMatch: null,
+      candidates: [],
+      error: null,
+    };
+  }
+
+  const t0 = performance.now();
+  const deadlineMs = t0 + Math.max(500, Number(timeoutMs) || REBRICKABLE_TIMEOUT_MS);
+
+  const normalizeSetEntry = async (rawSet) => {
+    const setNum = String(rawSet?.set_num || '').trim();
+    const setNumber = stripRebrickableSetSuffix(setNum);
+    const name = String(rawSet?.name || '').trim();
+    const year =
+      rawSet?.year !== null && rawSet?.year !== undefined && Number.isFinite(Number(rawSet.year))
+        ? Math.trunc(Number(rawSet.year))
+        : null;
+    const numParts =
+      rawSet?.num_parts !== null &&
+      rawSet?.num_parts !== undefined &&
+      Number.isFinite(Number(rawSet.num_parts))
+        ? Math.trunc(Number(rawSet.num_parts))
+        : null;
+    const themeId =
+      rawSet?.theme_id !== null && rawSet?.theme_id !== undefined
+        ? Number(rawSet.theme_id)
+        : null;
+    const rootTheme = themeId
+      ? await resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs)
+      : null;
+
+    return {
+      set_num: setNum,
+      setNumber,
+      name,
+      year,
+      theme_id: themeId,
+      theme_name: rootTheme || step1.legoSeries || null,
+      num_parts: numParts,
+    };
+  };
+
+  try {
+    // 1. Direct lookup if Step 1 provided a concrete set number
+    if (step1.legoSetNumber) {
+      const cleanedNum = stripRebrickableSetSuffix(step1.legoSetNumber);
+      const setParam = /-\d+$/.test(cleanedNum) ? cleanedNum : `${cleanedNum}-1`;
+      const remainingMs = deadlineMs - performance.now();
+      const directRes = await fetchRebrickableJson(
+        `${REBRICKABLE_API_BASE}/sets/${encodeURIComponent(setParam)}/`,
+        cleanKey,
+        remainingMs
+      );
+
+      if (directRes.ok && directRes.data?.set_num) {
+        const matched = await normalizeSetEntry(directRes.data);
+        return {
+          called: true,
+          status: 'exact_match',
+          method: 'direct_set',
+          durationMs: Math.max(0, Math.round(performance.now() - t0)),
+          exactMatch: matched,
+          candidates: [matched],
+          error: null,
+        };
+      }
+
+      // If non-404 error (e.g. 401/429/5xx), fall back gracefully without breaking analysis
+      if (directRes.status !== 404) {
+        return {
+          called: true,
+          status: 'error',
+          method: 'direct_set',
+          durationMs: Math.max(0, Math.round(performance.now() - t0)),
+          exactMatch: null,
+          candidates: [],
+          error: `HTTP ${directRes.status}`,
+        };
+      }
+    }
+
+    // 2. Keyword search fallback when set number is null or returned 404
+    const rawQuery = String(step1.legoSearchQuery || '').trim();
+    const fallbackQuery = String(step1.exactName || step1.model || '')
+      .replace(/\blego\b/gi, '')
+      .replace(/\b(city|technic|duplo|creator)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const searchQuery = rawQuery || fallbackQuery;
+
+    if (!searchQuery) {
+      return {
+        called: Boolean(step1.legoSetNumber),
+        status: 'no_query',
+        method: 'search',
+        durationMs: Math.max(0, Math.round(performance.now() - t0)),
+        exactMatch: null,
+        candidates: [],
+        error: null,
+      };
+    }
+
+    const seriesKey = String(step1.legoSeries || '')
+      .trim()
+      .toLowerCase();
+    const knownThemeId = KNOWN_REBRICKABLE_THEME_IDS[seriesKey] || null;
+
+    const runSearch = async (themeIdFilter) => {
+      const remainingMs = deadlineMs - performance.now();
+      if (remainingMs <= 150) {
+        throw new Error('Rebrickable search timeout');
+      }
+      const params = new URLSearchParams({
+        search: searchQuery,
+        ordering: '-year',
+        page_size: '5',
+      });
+      if (themeIdFilter) {
+        params.set('theme_id', String(themeIdFilter));
+      }
+      return fetchRebrickableJson(
+        `${REBRICKABLE_API_BASE}/sets/?${params.toString()}`,
+        cleanKey,
+        remainingMs
+      );
+    };
+
+    let searchRes = await runSearch(knownThemeId);
+    if (!searchRes.ok) {
+      return {
+        called: true,
+        status: 'error',
+        method: 'search',
+        query: searchQuery,
+        durationMs: Math.max(0, Math.round(performance.now() - t0)),
+        exactMatch: null,
+        candidates: [],
+        error: `HTTP ${searchRes.status}`,
+      };
+    }
+
+    let rawResults = Array.isArray(searchRes.data?.results)
+      ? searchRes.data.results
+      : [];
+
+    // Retry broad search without theme_id if filtered search returned 0 sets
+    if (rawResults.length === 0 && knownThemeId && deadlineMs - performance.now() > 250) {
+      const broadRes = await runSearch(null);
+      if (broadRes.ok && Array.isArray(broadRes.data?.results)) {
+        rawResults = broadRes.data.results;
+      }
+    }
+
+    const candidates = [];
+    for (const item of rawResults.slice(0, 5)) {
+      if (item && item.set_num) {
+        candidates.push(await normalizeSetEntry(item));
+      }
+    }
+
+    if (candidates.length === 0) {
+      return {
+        called: true,
+        status: 'no_match',
+        method: 'search',
+        query: searchQuery,
+        durationMs: Math.max(0, Math.round(performance.now() - t0)),
+        exactMatch: null,
+        candidates: [],
+        error: null,
+      };
+    }
+
+    return {
+      called: true,
+      status: 'candidates',
+      method: 'search',
+      query: searchQuery,
+      durationMs: Math.max(0, Math.round(performance.now() - t0)),
+      exactMatch: null,
+      candidates,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      called: true,
+      status: 'error',
+      method: step1.legoSetNumber ? 'direct_set' : 'search',
+      durationMs: Math.max(0, Math.round(performance.now() - t0)),
+      exactMatch: null,
+      candidates: [],
+      error: err?.message || 'sieťová chyba / timeout',
+    };
+  }
+}
+
 const FALLBACK_GROUP_IDS = ['stavba', 'nakladiaky', 'pole-les', 'mesto-zima'];
 const FALLBACK_SUBCATEGORY_NAMES = [
   'Bagre',
@@ -102,8 +423,9 @@ PRÍSNE PRAVIDLÁ:
    - Ak rozpoznáš stavebnicu LEGO (napr. LEGO City, LEGO Technic, LEGO Duplo, LEGO Creator), doplň:
      * "legoSeries": názov série/sady bez slova „LEGO“ (napr. "City", "Technic", "Duplo", "Creator"),
      * "legoSetNumber": presné číslo setu (napr. "60420"), IBA ak je spoľahlivo rozpoznateľné; ak si nie si istý, vráť null (NEHÁDAJ!),
-     * "legoReleaseYear": rok uvedenia sady na trh ako celé číslo (napr. 2026), IBA ak je spoľahlivo určiteľný (napr. séria a dizajn jasne zodpovedajú sade ako City 2026); ak si rokom nie si istý, vráť null (NEHÁDAJ!).
-   - Ak stroj NIE JE hračka značky LEGO, nastav "legoSeries": null, "legoSetNumber": null, "legoReleaseYear": null.
+     * "legoReleaseYear": rok uvedenia sady na trh ako celé číslo (napr. 2026), IBA ak je spoľahlivo určiteľný (napr. séria a dizajn jasne zodpovedajú sade ako City 2026); ak si rokom nie si istý, vráť null (NEHÁDAJ!),
+     * "legoSearchQuery": krátke anglické kľúčové slová pre vyhľadávanie v LEGO katalógu Rebrickable (napr. "yellow construction excavator", "dump truck", "cement mixer", "bulldozer"), BEZ slova "LEGO" a bez názvu série.
+   - Ak stroj NIE JE hračka značky LEGO, nastav "legoSeries": null, "legoSetNumber": null, "legoReleaseYear": null, "legoSearchQuery": null.
 
 Vráť ČISTÝ JSON podľa schémy.`;
 }
@@ -170,6 +492,12 @@ const STEP1_VISION_SCHEMA = {
       description:
         'Iba pre hračky LEGO: rok uvedenia na trh ako číslo (napr. 2026), iba ak je spoľahlivo určiteľný; inak null (nehádaj).',
     },
+    legoSearchQuery: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: krátke anglické kľúčové slová pre vyhľadávanie v LEGO katalógu Rebrickable (napr. "yellow construction excavator", "dump truck"), bez slova "LEGO". Pre ne-LEGO null.',
+    },
   },
   required: [
     'visualNotes',
@@ -193,14 +521,52 @@ function buildTaxonomyLinesFromCategories() {
   }).join('\n');
 }
 
-function buildStep2EnrichmentPrompt(step1) {
+function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
   const taxonomyLines = buildTaxonomyLinesFromCategories();
+  let rebrickableSection = '';
+  if (rebrickableInfo?.exactMatch) {
+    const m = rebrickableInfo.exactMatch;
+    rebrickableSection = `
+OVERENÝ ZÁZNAM Z OFICIÁLNEHO LEGO KATALÓGU REBRICKABLE (AUTORITATÍVNY ZDROJ — PRIAMY HIT):
+${JSON.stringify(
+  {
+    set_num: m.set_num,
+    name: m.name,
+    year: m.year,
+    theme_name: m.theme_name,
+    num_parts: m.num_parts,
+  },
+  null,
+  2
+)}
+- Použi PRESNE túto hlavnú sériu ("legoSeries": "${m.theme_name || ''}"), číslo setu bez prípony "-1" ("legoSetNumber": "${m.setNumber || ''}") a rok uvedenia ("legoReleaseYear": ${m.year ?? 'null'})!
+`;
+  } else if (
+    Array.isArray(rebrickableInfo?.candidates) &&
+    rebrickableInfo.candidates.length > 0
+  ) {
+    const compactCandidates = rebrickableInfo.candidates.slice(0, 5).map((c) => ({
+      set_num: c.set_num,
+      name: c.name,
+      year: c.year,
+      theme_name: c.theme_name,
+      num_parts: c.num_parts,
+    }));
+    rebrickableSection = `
+KANDIDÁTI Z OFICIÁLNEHO LEGO KATALÓGU REBRICKABLE (VYHĽADANÍ PODĽA "${rebrickableInfo.query || ''}"):
+${JSON.stringify(compactCandidates, null, 2)}
+- Porovnaj "visualNotes" z Kroku 1 s týmito kandidátmi z Rebrickable.
+- Ak niektorý kandidát JEDNOZNAČNE sedí na typ stroja, farbu a sériu z "visualNotes", použi PRESNE jeho "theme_name" ako "legoSeries", jeho "set_num" bez "-1" ako "legoSetNumber" a jeho "year" ako "legoReleaseYear".
+- Ak ŽIADNY z kandidátov jednoznačne nesedí, NEHÁDAJ — nastav "legoSetNumber": null a "legoReleaseYear": null (ponechaj iba "legoSeries", ak je istá).
+`;
+  }
+
   return `Si milý a presný sprievodca pracovnými strojmi pre 3-ročné dieťa a odborník na taxonómiu aplikácie Garáž strojov.
 Na základe výsledku vizuálnej identifikácie z Kroku 1 zaraď stroj do presnej 2-úrovňovej kategórie a priprav slovenské texty, zaujímavosť a 3 porovnávacie štatistiky.
 
 VÝSLEDOK KROKU 1 (VIZUÁLNA IDENTIFIKÁCIA — ZÁVÄZNÝ PODKLAD):
 ${JSON.stringify(step1, null, 2)}
-
+${rebrickableSection}
 ZÁVÄZNÁ 2-ÚROVŇOVÁ TAXONÓMIA (src/categories.js — 4 skupiny → 20 podkategórií):
 ${taxonomyLines}
 
@@ -225,7 +591,7 @@ PRÍSNE PRAVIDLÁ KATEGORIZÁCIE A TEXTOV:
    - "retryHint": "".
 4. HRAČKY ("isToyOrModel": true) A LEGO SADY:
    - Nastav "categoryEmoji": "🧸", prípadne "toyManufacturer" / "isExactReplica" / "originalMachineName" / "toyDimensions" z "visualNotes", a VŽDY prázdne "chassis": "", "weight": "", "capacityOrReach": "", "stats": [].
-   - Pri LEGO hračke prenes z Kroku 1 polia "legoSeries", "legoSetNumber", "legoReleaseYear" bez vymýšľania chýbajúcich hodnôt a doplň formátovaný reťazec "legoInfo" (napr. "City 2026", "City 60420 (2026)" alebo "City"). Pre stroje a hračky, ktoré NIE sú LEGO, nastav všetky 4 polia ("legoSeries", "legoSetNumber", "legoReleaseYear", "legoInfo") na null.
+   - Pri LEGO hračke použi overené údaje z Rebrickable katalógu (ak sa našla jednoznačná zhoda), inak prenes z Kroku 1 polia "legoSeries", "legoSetNumber", "legoReleaseYear" bez vymýšľania chýbajúcich hodnôt a doplň formátovaný reťazec "legoInfo" (napr. "City 60420 (2024)", "City 2026" alebo "City"). Pre stroje a hračky, ktoré NIE sú LEGO, nastav všetky 4 polia ("legoSeries", "legoSetNumber", "legoReleaseYear", "legoInfo") na null.
 5. SKUTOČNÝ STROJ ("isToyOrModel": false) — PRESNE 3 POROVNÁVACIE ŠTATISTIKY ("stats"):
    - Prázdne hračkárske polia ("isExactReplica": false, "originalMachineName": "", "toyManufacturer": "", "toyDimensions": "") a LEGO polia na null ("legoSeries": null, "legoSetNumber": null, "legoReleaseYear": null, "legoInfo": null).
    - "chassis", "weight", "capacityOrReach": reálne odhadnuté údaje podľa typu a veľkosti stroja.
@@ -902,8 +1268,10 @@ export default async function handler(req, res) {
   let lastStatus = 500;
   let escalated = false;
   let step1Ms = 0;
+  let rebrickableMs = 0;
   let step2Ms = 0;
   let step1Normalized = null;
+  let rebrickableSummary = null;
   const diagnosticNotes = [];
 
   const buildGeminiRequestBody = ({
@@ -1248,6 +1616,15 @@ export default async function handler(req, res) {
     { isToyOrModel: s1IsToy }
   );
 
+  const s1LegoSearchQuery =
+    s1IsToy && typeof s1Raw.legoSearchQuery === 'string' && s1Raw.legoSearchQuery.trim()
+      ? s1Raw.legoSearchQuery
+          .trim()
+          .replace(/\blego\b/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim() || null
+      : null;
+
   step1Normalized = {
     isMachine: s1IsMachine,
     isToyOrModel: s1IsToy,
@@ -1260,6 +1637,15 @@ export default async function handler(req, res) {
     legoSeries: s1Lego.legoSeries,
     legoSetNumber: s1Lego.legoSetNumber,
     legoReleaseYear: s1Lego.legoReleaseYear,
+    legoSearchQuery: isStep1LegoToy({
+      isMachine: s1IsMachine,
+      isToyOrModel: s1IsToy,
+      brand: s1Brand,
+      exactName: s1ExactName,
+      visualNotes: s1VisualNotes,
+    })
+      ? s1LegoSearchQuery
+      : null,
   };
 
   if (!step1Normalized.isMachine) {
@@ -1308,10 +1694,25 @@ export default async function handler(req, res) {
       `Pipeline (Krok 1): ${step1Ms} ms (Krok 2 preskočený – na fotke nie je pracovný stroj)`
     );
   } else {
+    // STEP 1b: Rebrickable REST API v3 catalog verification (ONLY for LEGO toys!)
+    let rebrickableResult = null;
+    if (isStep1LegoToy(step1Normalized)) {
+      const rebrickableApiKey = (process.env.REBRICKABLE_API_KEY || '').trim();
+      const rebrickableTimeout = Number(
+        process.env.REBRICKABLE_TIMEOUT_MS ?? REBRICKABLE_TIMEOUT_MS
+      );
+      rebrickableResult = await lookupRebrickableCatalog(
+        step1Normalized,
+        rebrickableApiKey,
+        rebrickableTimeout
+      );
+      rebrickableMs = rebrickableResult.durationMs || 0;
+    }
+
     // STEP 2: Pure text-only categorization, kid-friendly copy & 3 normalized stats (NO image)
     const step2Run = await runGeminiStep({
       stepLabel: 'Krok 2 (kategorizácia a texty)',
-      promptText: buildStep2EnrichmentPrompt(step1Normalized),
+      promptText: buildStep2EnrichmentPrompt(step1Normalized, rebrickableResult),
       responseSchema: RESPONSE_SCHEMA,
       includeImage: false,
       thinkingLevel: 'low',
@@ -1360,19 +1761,103 @@ export default async function handler(req, res) {
               : 'Reálny exteriér',
           };
 
-    // Anchor Step 1's visual LEGO fields so Step 2 never hallucinates a release year or set number
-    const anchoredLego = normalizeLegoMetadata(
-      {
-        brand: anchoredBrand,
-        toyManufacturer: s2.toyManufacturer,
-        exactName: anchoredName,
-        name: anchoredName,
-        legoSeries: step1Normalized.legoSeries ?? s2.legoSeries,
-        legoSetNumber: step1Normalized.legoSetNumber,
-        legoReleaseYear: step1Normalized.legoReleaseYear,
-      },
-      { isToyOrModel: step1Normalized.isToyOrModel }
-    );
+    // Determine authoritative LEGO catalog match (never allow Step 2 to hallucinate unverified set/year)
+    let verifiedCatalogMatch = null;
+    if (rebrickableResult?.exactMatch) {
+      verifiedCatalogMatch = rebrickableResult.exactMatch;
+    } else if (
+      Array.isArray(rebrickableResult?.candidates) &&
+      rebrickableResult.candidates.length > 0
+    ) {
+      const s2SetClean = stripRebrickableSetSuffix(s2.legoSetNumber);
+      if (s2SetClean) {
+        verifiedCatalogMatch =
+          rebrickableResult.candidates.find(
+            (c) =>
+              c.setNumber === s2SetClean ||
+              stripRebrickableSetSuffix(c.set_num) === s2SetClean
+          ) || null;
+      }
+    }
+
+    const anchoredLego = verifiedCatalogMatch
+      ? normalizeLegoMetadata(
+          {
+            brand: anchoredBrand || 'LEGO',
+            toyManufacturer: s2.toyManufacturer || 'LEGO',
+            exactName: anchoredName,
+            name: anchoredName,
+            legoSeries:
+              verifiedCatalogMatch.theme_name ||
+              step1Normalized.legoSeries ||
+              s2.legoSeries,
+            legoSetNumber: verifiedCatalogMatch.setNumber || verifiedCatalogMatch.set_num,
+            legoReleaseYear: verifiedCatalogMatch.year,
+          },
+          { isToyOrModel: step1Normalized.isToyOrModel }
+        )
+      : normalizeLegoMetadata(
+          {
+            brand: anchoredBrand,
+            toyManufacturer: s2.toyManufacturer,
+            exactName: anchoredName,
+            name: anchoredName,
+            legoSeries: step1Normalized.legoSeries ?? s2.legoSeries,
+            legoSetNumber: step1Normalized.legoSetNumber,
+            legoReleaseYear: step1Normalized.legoReleaseYear,
+          },
+          { isToyOrModel: step1Normalized.isToyOrModel }
+        );
+
+    if (rebrickableResult) {
+      rebrickableSummary = {
+        called: Boolean(rebrickableResult.called),
+        status: verifiedCatalogMatch
+          ? 'matched'
+          : rebrickableResult.status || 'no_match',
+        method: rebrickableResult.method || null,
+        query: rebrickableResult.query || null,
+        durationMs: rebrickableMs,
+        candidateCount: Array.isArray(rebrickableResult.candidates)
+          ? rebrickableResult.candidates.length
+          : 0,
+        matchedSet: verifiedCatalogMatch
+          ? {
+              set_num: verifiedCatalogMatch.set_num,
+              setNumber: verifiedCatalogMatch.setNumber,
+              name: verifiedCatalogMatch.name,
+              year: verifiedCatalogMatch.year,
+              theme_name: verifiedCatalogMatch.theme_name,
+              num_parts: verifiedCatalogMatch.num_parts,
+            }
+          : null,
+        ...(rebrickableResult.error ? { error: rebrickableResult.error } : {}),
+      };
+
+      if (verifiedCatalogMatch) {
+        diagnosticNotes.push(
+          `Rebrickable katalóg: zhoda ${verifiedCatalogMatch.set_num}${
+            verifiedCatalogMatch.theme_name
+              ? ` (${verifiedCatalogMatch.theme_name}${
+                  verifiedCatalogMatch.year ? ` ${verifiedCatalogMatch.year}` : ''
+                })`
+              : ''
+          } (${rebrickableMs} ms)`
+        );
+      } else if (rebrickableResult.status === 'skipped_no_key') {
+        diagnosticNotes.push(
+          'Rebrickable katalóg: preskočené (chýba REBRICKABLE_API_KEY)'
+        );
+      } else if (rebrickableResult.status === 'error') {
+        diagnosticNotes.push(
+          `Rebrickable katalóg: chyba (${rebrickableResult.error || 'timeout'}, ${rebrickableMs} ms) – použitý fallback z Kroku 1`
+        );
+      } else {
+        diagnosticNotes.push(
+          `Rebrickable katalóg: bez jednoznačnej zhody (${rebrickableMs} ms)`
+        );
+      }
+    }
 
     parsedResult = {
       ...s2,
@@ -1394,15 +1879,19 @@ export default async function handler(req, res) {
     };
 
     diagnosticNotes.push(
-      `Pipeline (2 kroky): Krok 1 (vízia) ${step1Ms} ms + Krok 2 (kategorizácia a texty) ${step2Ms} ms = ${
-        step1Ms + step2Ms
-      } ms`
+      rebrickableMs > 0
+        ? `Pipeline (2 kroky): Krok 1 (vízia) ${step1Ms} ms + Krok 1b (Rebrickable) ${rebrickableMs} ms + Krok 2 (kategorizácia a texty) ${step2Ms} ms = ${
+            step1Ms + rebrickableMs + step2Ms
+          } ms`
+        : `Pipeline (2 kroky): Krok 1 (vízia) ${step1Ms} ms + Krok 2 (kategorizácia a texty) ${step2Ms} ms = ${
+            step1Ms + step2Ms
+          } ms`
     );
   }
 
   console.info(
-    `[identify] Completed two-step pipeline (${usedModel}): step1=${step1Ms}ms, step2=${step2Ms}ms, total=${
-      step1Ms + step2Ms
+    `[identify] Completed two-step pipeline (${usedModel}): step1=${step1Ms}ms, rebrickable=${rebrickableMs}ms, step2=${step2Ms}ms, total=${
+      step1Ms + rebrickableMs + step2Ms
     }ms, isMachine=${Boolean(step1Normalized?.isMachine)}`
   );
 
@@ -1592,9 +2081,11 @@ export default async function handler(req, res) {
     pipeline: {
       twoStep: true,
       step1Ms,
+      rebrickableMs,
       step2Ms,
-      totalMs: step1Ms + step2Ms,
+      totalMs: step1Ms + rebrickableMs + step2Ms,
       step1: step1Normalized,
+      rebrickable: rebrickableSummary,
     },
     unlimited: isUnlimited,
     remaining,

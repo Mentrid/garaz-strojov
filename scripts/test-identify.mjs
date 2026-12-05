@@ -384,6 +384,9 @@ async function main() {
   console.log(
     `GEMINI_API_KEY:   ${process.env.GEMINI_API_KEY ? 'nastavený ✓' : 'CHÝBA ✗ (nastav v .env.local alebo ako env premennú)'}`
   );
+  console.log(
+    `REBRICKABLE_KEY:  ${process.env.REBRICKABLE_API_KEY ? 'nastavený ✓ (overovanie LEGO katalógu aktívne)' : 'nenastavený (voliteľný pre LEGO katalóg)'}`
+  );
   console.log(`AI model:         ${PRIMARY_MODEL} (z api/identify.js)`);
 
   // -------------------------------------------------------------------------
@@ -489,6 +492,7 @@ async function main() {
 
   const origFetch = globalThis.fetch;
   const geminiCalls = [];
+  const rebrickableCalls = [];
 
   globalThis.fetch = async (url, init) => {
     const u = String(url);
@@ -501,6 +505,23 @@ async function main() {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
+    }
+
+    if (u.includes('rebrickable.com/api/v3/lego')) {
+      const t0 = performance.now();
+      const res = await origFetch(url, init);
+      const bodyText = await res.text();
+      const latencyMs = Math.round(performance.now() - t0);
+      rebrickableCalls.push({
+        url: u,
+        status: res.status,
+        latencyMs,
+      });
+      return new Response(bodyText, {
+        status: res.status,
+        statusText: res.statusText,
+        headers: res.headers,
+      });
     }
 
     if (u.includes('generativelanguage.googleapis.com')) {
@@ -591,9 +612,24 @@ async function main() {
       `  • Volanie #${call.index} (${call.hasImage ? 'Krok 1 – s obrázkom' : 'Krok 2 – iba text'}): ${call.latencyMs} ms, HTTP ${call.status}`
     );
   }
+  if (pipe?.rebrickable) {
+    const rb = pipe.rebrickable;
+    console.log(
+      `Krok 1b (Rebrickable): status=${rb.status}, metóda=${rb.method || '-'}, čas=${rb.durationMs ?? 0} ms, HTTP volaní=${rebrickableCalls.length}`
+    );
+    if (rb.matchedSet) {
+      console.log(
+        `  • Katalógová zhoda: ${rb.matchedSet.set_num} – ${rb.matchedSet.name} (séria: ${rb.matchedSet.theme_name || '-'}, rok: ${rb.matchedSet.year ?? '-'}, dielikov: ${rb.matchedSet.num_parts ?? '-'})`
+      );
+    } else if (rb.error) {
+      console.log(`  • Chyba/fallback:  ${rb.error}`);
+    }
+  } else {
+    console.log('Krok 1b (Rebrickable): nevolané (nie je LEGO hračka)');
+  }
   if (pipe) {
     console.log(
-      `Pipeline časy:       Krok 1 = ${pipe.step1Ms} ms, Krok 2 = ${pipe.step2Ms} ms, Celkom = ${pipe.totalMs} ms (/api/identify HTTP ${mockResState.statusCode})`
+      `Pipeline časy:       Krok 1 = ${pipe.step1Ms} ms, Krok 1b = ${pipe.rebrickableMs ?? 0} ms, Krok 2 = ${pipe.step2Ms} ms, Celkom = ${pipe.totalMs} ms (/api/identify HTTP ${mockResState.statusCode})`
     );
   } else {
     console.log(`Celkový čas:         ${totalElapsedMs} ms (/api/identify HTTP ${mockResState.statusCode})`);
@@ -653,8 +689,13 @@ async function main() {
     console.log(`✓ ROZPOZNANÝ STROJ: ${r.exactName || r.name || '(bez názvu)'}${toyTag}`);
     console.log(`  Kategória:        ${r.group} -> ${r.category}`);
     console.log(`  Istota:           ${apiPayload.confidence || r.confidence}`);
+    if (r.legoInfo || r.legoSeries || r.legoSetNumber || r.legoReleaseYear) {
+      console.log(
+        `  LEGO katalóg:     ${r.legoInfo || '-'} (séria=${r.legoSeries ?? 'null'}, set=${r.legoSetNumber ?? 'null'}, rok=${r.legoReleaseYear ?? 'null'})`
+      );
+    }
     console.log(
-      `  Model / čas:      ${usedModel} (Krok 1: ${pipe?.step1Ms ?? '-'} ms, Krok 2: ${pipe?.step2Ms ?? '-'} ms, celkom: ${totalElapsedMs} ms)`
+      `  Model / čas:      ${usedModel} (Krok 1: ${pipe?.step1Ms ?? '-'} ms, Krok 1b: ${pipe?.rebrickableMs ?? 0} ms, Krok 2: ${pipe?.step2Ms ?? '-'} ms, celkom: ${totalElapsedMs} ms)`
     );
     if (r.shortDescription) {
       console.log(`  Popis:            ${r.shortDescription}`);
