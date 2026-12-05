@@ -52,6 +52,45 @@ export function resetRebrickableThemeCacheForTests() {
   rebrickableThemeCache.clear();
 }
 
+/**
+ * Sanitizes REBRICKABLE_API_KEY from env vars: trims whitespace, strips surrounding quotes,
+ * optional `REBRICKABLE_API_KEY=` / `Authorization:` prefixes, and repeated `key ` prefixes.
+ */
+export function sanitizeRebrickableApiKey(rawKey) {
+  let key = String(rawKey || '').trim();
+  if (!key) return '';
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    const prev = key;
+    key = key
+      .trim()
+      .replace(/^["']+|["']+$/g, '')
+      .trim()
+      .replace(/^REBRICKABLE_API_KEY\s*=\s*/i, '')
+      .trim()
+      .replace(/^authorization\s*:\s*/i, '')
+      .trim()
+      .replace(/^(?:key\s+)+/i, '')
+      .trim()
+      .replace(/^["']+|["']+$/g, '')
+      .trim();
+    if (key === prev) break;
+  }
+
+  return key;
+}
+
+function formatRebrickableHttpError(res, cleanKey) {
+  const status = res?.status ?? 0;
+  const detail =
+    typeof res?.data?.detail === 'string' ? res.data.detail.trim() : '';
+  if (status === 401) {
+    const detailPart = detail ? `, detail="${detail}"` : '';
+    return `HTTP 401, len=${cleanKey.length}${detailPart}`;
+  }
+  return detail ? `HTTP ${status} (${detail})` : `HTTP ${status}`;
+}
+
 function stripRebrickableSetSuffix(setNum) {
   return String(setNum || '')
     .trim()
@@ -68,12 +107,12 @@ function isStep1LegoToy(step1) {
   return /\blego\b/i.test(brandText);
 }
 
-async function fetchRebrickableJson(url, apiKey, timeoutMs) {
+async function fetchRebrickableJson(url, cleanKey, timeoutMs) {
   const safeTimeout = Math.max(200, Math.round(timeoutMs));
   const opts = {
     method: 'GET',
     headers: {
-      Authorization: `key ${apiKey}`,
+      Authorization: `key ${cleanKey}`,
       Accept: 'application/json',
     },
   };
@@ -89,7 +128,7 @@ async function fetchRebrickableJson(url, apiKey, timeoutMs) {
  * Resolves a Rebrickable `theme_id` up through `parent_id` to its root LEGO series name
  * (e.g., Construction -> City) using an in-memory warm cache.
  */
-async function resolveRebrickableRootTheme(themeId, apiKey, deadlineMs) {
+async function resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs) {
   const startId = Number(themeId);
   if (!Number.isFinite(startId) || startId <= 0) return null;
 
@@ -110,7 +149,7 @@ async function resolveRebrickableRootTheme(themeId, apiKey, deadlineMs) {
       try {
         const res = await fetchRebrickableJson(
           `${REBRICKABLE_API_BASE}/themes/${encodeURIComponent(currentId)}/`,
-          apiKey,
+          cleanKey,
           remainingMs
         );
         if (!res.ok || !res.data || typeof res.data !== 'object') {
@@ -152,7 +191,7 @@ async function resolveRebrickableRootTheme(themeId, apiKey, deadlineMs) {
  * Never throws; on missing API key, HTTP error, or timeout, returns a safe fallback object.
  */
 async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_TIMEOUT_MS) {
-  const cleanKey = String(apiKey || '').trim();
+  const cleanKey = sanitizeRebrickableApiKey(apiKey);
   if (!cleanKey) {
     return {
       called: false,
@@ -235,7 +274,7 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
           durationMs: Math.max(0, Math.round(performance.now() - t0)),
           exactMatch: null,
           candidates: [],
-          error: `HTTP ${directRes.status}`,
+          error: formatRebrickableHttpError(directRes, cleanKey),
         };
       }
     }
@@ -296,7 +335,7 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
         durationMs: Math.max(0, Math.round(performance.now() - t0)),
         exactMatch: null,
         candidates: [],
-        error: `HTTP ${searchRes.status}`,
+        error: formatRebrickableHttpError(searchRes, cleanKey),
       };
     }
 
@@ -1697,7 +1736,9 @@ export default async function handler(req, res) {
     // STEP 1b: Rebrickable REST API v3 catalog verification (ONLY for LEGO toys!)
     let rebrickableResult = null;
     if (isStep1LegoToy(step1Normalized)) {
-      const rebrickableApiKey = (process.env.REBRICKABLE_API_KEY || '').trim();
+      const rebrickableApiKey = sanitizeRebrickableApiKey(
+        process.env.REBRICKABLE_API_KEY
+      );
       const rebrickableTimeout = Number(
         process.env.REBRICKABLE_TIMEOUT_MS ?? REBRICKABLE_TIMEOUT_MS
       );

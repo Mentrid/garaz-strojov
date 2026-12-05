@@ -79,6 +79,7 @@ import identifyHandler, {
   shouldEscalateToProModel,
   parseJsonSafely,
   resetRebrickableThemeCacheForTests,
+  sanitizeRebrickableApiKey,
 } from '../api/identify.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2448,6 +2449,235 @@ test('api/identify.js Step 1b Rebrickable catalog lookup resolves direct set + p
     assert.equal(res5.out.body.result.legoSetNumber, null);
     assert.equal(res5.out.body.result.legoReleaseYear, null);
     assert.equal(res5.out.body.result.legoInfo, null);
+  } finally {
+    resetRebrickableThemeCacheForTests();
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+    if (prevRebrickableKey === undefined) delete process.env.REBRICKABLE_API_KEY;
+    else process.env.REBRICKABLE_API_KEY = prevRebrickableKey;
+  }
+});
+
+test('sanitizeRebrickableApiKey cleans quotes/whitespace/key prefixes and api/identify.js logs safe HTTP 401 diagnostics without leaking the key', async () => {
+  assert.equal(sanitizeRebrickableApiKey('  abcdef1234567890  '), 'abcdef1234567890');
+  assert.equal(sanitizeRebrickableApiKey('"abcdef1234567890"'), 'abcdef1234567890');
+  assert.equal(sanitizeRebrickableApiKey("'key abcdef1234567890'"), 'abcdef1234567890');
+  assert.equal(
+    sanitizeRebrickableApiKey('  REBRICKABLE_API_KEY="key key abcdef1234567890"  '),
+    'abcdef1234567890'
+  );
+  assert.equal(
+    sanitizeRebrickableApiKey('Authorization: key abcdef1234567890'),
+    'abcdef1234567890'
+  );
+  assert.equal(sanitizeRebrickableApiKey('  ""  '), '');
+
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+  const prevRebrickableKey = process.env.REBRICKABLE_API_KEY;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-key-1234567890';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader(k, v) {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  const makeReq = () => ({
+    method: 'POST',
+    headers: { authorization: 'Bearer fake-firebase-id-token' },
+    body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+  });
+
+  const hasImagePart = (reqBody) =>
+    (reqBody?.contents?.[0]?.parts || []).some((p) => Boolean(p?.inlineData));
+
+  const step1LegoPayload = {
+    visualNotes: 'Žltý LEGO City bager 60420 na stole.',
+    isMachine: true,
+    isToyOrModel: true,
+    brand: 'LEGO',
+    model: '60420',
+    exactName: 'LEGO 60420',
+    machineType: 'pásové rýpadlo',
+    confidence: 'high',
+    legoSeries: 'City',
+    legoSetNumber: '60420',
+    legoReleaseYear: null,
+    legoSearchQuery: 'yellow construction excavator',
+  };
+
+  const step2LegoPayload = {
+    visualClues: {
+      markingsAndLogos: 'Logo LEGO',
+      colorSchemeAndDesign: 'Žltý LEGO bager',
+      chassisAndWorkPart: 'Pásy a rýpadlové rameno z kociek',
+      environmentAndScale: 'Hračka na stole',
+    },
+    brand: 'LEGO',
+    model: '60420',
+    name: 'LEGO 60420',
+    exactName: 'LEGO 60420',
+    status: 'ok',
+    confidence: 'high',
+    retryHint: '',
+    isMachine: true,
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: true,
+    isExactReplica: false,
+    originalMachineName: '',
+    toyManufacturer: 'LEGO',
+    toyDimensions: '',
+    legoSeries: 'City',
+    legoSetNumber: '60420',
+    legoReleaseYear: 2024,
+    legoInfo: 'City 60420 (2024)',
+    detectedObjectLabel: 'pásové rýpadlo',
+    categoryEmoji: '🧸',
+    colorName: 'Žltá',
+    colorHex: '#FFB800',
+    shortDescription: 'Žltý LEGO bager.',
+    detailedDescription: '',
+    chassis: '',
+    weight: '',
+    capacityOrReach: '',
+    stats: [],
+  };
+
+  try {
+    // Case 1: Dirty env var (spaces + quotes + REBRICKABLE_API_KEY= + "key ") sends exact "Authorization: key <clean>" and trailing "/" URLs
+    resetRebrickableThemeCacheForTests();
+    const secretToken = '0123456789abcdef0123456789abcdef';
+    process.env.REBRICKABLE_API_KEY = `  "REBRICKABLE_API_KEY=key ${secretToken}"  `;
+    const seenAuthHeaders = [];
+    const seenUrls = [];
+
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('rebrickable.com/api/v3/lego/')) {
+        seenAuthHeaders.push(init?.headers?.Authorization);
+        seenUrls.push(u);
+        if (u.includes('/sets/60420-1/')) {
+          return new Response(
+            JSON.stringify({
+              set_num: '60420-1',
+              name: 'Yellow Construction Excavator',
+              year: 2024,
+              theme_id: 52,
+              num_parts: 633,
+            }),
+            { status: 200 }
+          );
+        }
+        if (u.includes('/themes/52/')) {
+          return new Response(
+            JSON.stringify({ id: 52, name: 'City', parent_id: null }),
+            { status: 200 }
+          );
+        }
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        const payload = hasImagePart(JSON.parse(init.body))
+          ? step1LegoPayload
+          : step2LegoPayload;
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const resOk = makeRes();
+    await identifyHandler(makeReq(), resOk);
+    assert.equal(resOk.out.statusCode, 200);
+    assert.equal(seenAuthHeaders.length, 2);
+    for (const h of seenAuthHeaders) {
+      assert.equal(h, `key ${secretToken}`);
+    }
+    for (const u of seenUrls) {
+      const pathPart = u.split('?')[0];
+      assert.ok(pathPart.endsWith('/'), `Expected trailing slash on Rebrickable URL: ${u}`);
+    }
+    assert.equal(resOk.out.body.result.legoInfo, 'City 60420 (2024)');
+
+    // Case 2: Rebrickable HTTP 401 records key length & detail safely in diagnosticNotes without leaking the key
+    resetRebrickableThemeCacheForTests();
+    process.env.REBRICKABLE_API_KEY = `key ${secretToken}`;
+
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('accounts:lookup')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ localId: 'uid-admin', email: 'ipistej@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('rebrickable.com/api/v3/lego/')) {
+        return new Response(JSON.stringify({ detail: 'Invalid key' }), { status: 401 });
+      }
+      if (u.includes('gemini-4-neon:generateContent')) {
+        const payload = hasImagePart(JSON.parse(init.body))
+          ? step1LegoPayload
+          : step2LegoPayload;
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    const res401 = makeRes();
+    await identifyHandler(makeReq(), res401);
+    assert.equal(res401.out.statusCode, 200);
+    assert.equal(res401.out.body.pipeline.rebrickable.status, 'error');
+    const diagText = (res401.out.body.diagnosticNotes || []).join('\n');
+    assert.match(diagText, /HTTP 401, len=32, detail="Invalid key"/);
+    assert.ok(!diagText.includes(secretToken), 'Diagnostic notes must NEVER leak the Rebrickable key');
+    assert.equal(res401.out.body.result.legoSeries, 'City');
+    assert.equal(res401.out.body.result.legoSetNumber, '60420');
+    assert.equal(res401.out.body.result.legoReleaseYear, null);
   } finally {
     resetRebrickableThemeCacheForTests();
     globalThis.fetch = prevFetch;
