@@ -1,5 +1,8 @@
 import React, { useEffect, useRef } from 'react';
+import { captureFullResCameraBlob } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
+
+export { captureFullResCameraBlob };
 
 export default function LiveCameraModal({
   stream,
@@ -82,7 +85,7 @@ export default function LiveCameraModal({
             <p className="m-0 text-[0.8rem] font-bold leading-[1.4] text-muted">
               {allowFileUpload
                 ? 'V testovacom režime môžeš nahrať fotku priamo z PC, notebooku alebo telefónu.'
-                : 'Na lov pracovných strojov v Garáži strojov je potrebný živý fotoaparát — nahrávanie fotiek z disku je vypnuté.'}
+                : 'Na lov pracovných strojov v Garáži strojov je potrebný živý fotoaparát — nahrávanie fotiek z galérie je vypnuté.'}
             </p>
             <div className="w-full flex flex-col gap-2.5 mt-1.5">
               {allowFileUpload && onPickFromFile && (
@@ -90,9 +93,10 @@ export default function LiveCameraModal({
                   id="btn-camera-fallback-upload"
                   type="button"
                   onClick={onPickFromFile}
-                  className="w-full min-h-[56px] border-0 rounded-[20px] text-[1rem] font-black cursor-pointer btn-3d-orange"
+                  className="w-full min-h-[56px] border-0 rounded-[20px] px-4 text-[1rem] font-black inline-flex items-center justify-center gap-2 cursor-pointer btn-3d-orange"
                 >
-                  📁 Vybrať fotku z PC / telefónu
+                  <SvgIcon name="ui-photo-library" className="w-6 h-6" />
+                  <span>Vybrať fotku z PC / telefónu</span>
                 </button>
               )}
               <button
@@ -141,7 +145,7 @@ export default function LiveCameraModal({
               id="btn-shutter-capture"
               type="button"
               disabled={initializing || capturing}
-              onClick={() => onCapture(videoRef.current)}
+              onClick={() => onCapture(videoRef.current, stream)}
               aria-label="Odfotiť stroj"
               className="w-full max-w-[310px] min-h-[66px] border-0 rounded-[24px] px-5 text-[1.12rem] font-black inline-flex items-center justify-center gap-3 cursor-pointer btn-3d-orange disabled:opacity-55 disabled:cursor-not-allowed"
             >
@@ -155,7 +159,8 @@ export default function LiveCameraModal({
                 onClick={onPickFromFile}
                 className="w-full max-w-[310px] min-h-[44px] rounded-[16px] border border-white/20 bg-[#14171c]/90 text-white px-4 text-[0.86rem] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>📁 Vybrať fotku z PC / telefónu (TEST)</span>
+                <SvgIcon name="ui-photo-library" className="w-5 h-5" />
+                <span>Vybrať fotku z PC / telefónu (TEST)</span>
               </button>
             )}
           </div>

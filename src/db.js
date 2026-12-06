@@ -12,6 +12,7 @@ import {
 import {
   ref as storageRef,
   uploadString,
+  uploadBytes,
   getDownloadURL,
   deleteObject,
 } from 'firebase/storage';
@@ -21,6 +22,7 @@ import {
   getMachineEntries,
   removeEntryFromMachine,
   removeEntriesByIdFromMachine,
+  normalizeCaptureSource,
 } from './categories.js';
 import {
   recompressDataUrl,
@@ -423,10 +425,14 @@ export function extractStoragePathFromUrl(url, uid = null) {
     }
   }
 
-  if (!candidatePath || !/^users\/[^/]+\/machines\/.+/.test(candidatePath)) {
+  if (!candidatePath || !/^users\/[^/]+\/(?:machines|originals)\/.+/.test(candidatePath)) {
     return null;
   }
-  if (uid && !candidatePath.startsWith(`users/${uid}/machines/`)) {
+  if (
+    uid &&
+    !candidatePath.startsWith(`users/${uid}/machines/`) &&
+    !candidatePath.startsWith(`users/${uid}/originals/`)
+  ) {
     return null;
   }
   return candidatePath;
@@ -434,7 +440,13 @@ export function extractStoragePathFromUrl(url, uid = null) {
 
 export function extractStoragePathsFromEntry(entry, uid = null) {
   if (!entry || typeof entry !== 'object') return [];
-  const raw = [entry.imageUrl, entry.photo, entry.thumbUrl];
+  const raw = [
+    entry.imageUrl,
+    entry.photo,
+    entry.thumbUrl,
+    entry.originalStoragePath,
+    entry.originalPhotoUrl,
+  ];
   return dedupeStrings(raw.map((u) => extractStoragePathFromUrl(u, uid)).filter(Boolean));
 }
 
@@ -444,6 +456,8 @@ export function extractStoragePathsFromMachine(machine, uid = null) {
     extractStoragePathFromUrl(machine.imageUrl, uid),
     extractStoragePathFromUrl(machine.photo, uid),
     extractStoragePathFromUrl(machine.thumbUrl, uid),
+    extractStoragePathFromUrl(machine.originalStoragePath, uid),
+    extractStoragePathFromUrl(machine.originalPhotoUrl, uid),
   ].filter(Boolean);
 
   for (const entry of getMachineEntries(machine)) {
@@ -678,6 +692,8 @@ export async function saveUserNickname(uid, nickname) {
 
 const FIRESTORE_SAFE_DOC_BYTES = 880_000;
 export const STORAGE_UPLOAD_TIMEOUT_MS = 5000;
+export const ORIGINAL_UPLOAD_TIMEOUT_MS = 30000;
+export const MAX_ORIGINAL_FILE_BYTES = 20 * 1024 * 1024;
 const FIRESTORE_WRITE_TIMEOUT_MS = 8000;
 const RECOMPRESS_STEPS = [
   { maxDim: 850, quality: 0.72 },
@@ -754,6 +770,45 @@ function sanitizeStorageSegment(str, fallback = 'img') {
   return cleaned || fallback;
 }
 
+function isUploadableOriginalBlob(val) {
+  if (!val || typeof val !== 'object') return false;
+  const isBlobLike =
+    (typeof Blob !== 'undefined' && val instanceof Blob) ||
+    val instanceof Uint8Array ||
+    typeof val.arrayBuffer === 'function';
+  if (!isBlobLike) return false;
+  const size = Number(val.size ?? val.byteLength ?? 0);
+  return Number.isFinite(size) && size > 0 && size <= MAX_ORIGINAL_FILE_BYTES;
+}
+
+function resolveOriginalExtension(blobOrFile) {
+  const mime = String(blobOrFile?.type || '').trim().toLowerCase();
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  if (mime === 'image/heic' || mime === 'image/heif') return 'heic';
+  return 'jpg';
+}
+
+export function buildOriginalStoragePath(
+  uid,
+  machineId,
+  { entryId = null, existingPaths = [], ext = 'jpg' } = {}
+) {
+  const safeMachineId = sanitizeStorageSegment(machineId, 'machine');
+  const cleanExt = sanitizeStorageSegment(ext, 'jpg').toLowerCase();
+  const primaryPath = `users/${uid}/originals/${safeMachineId}.${cleanExt}`;
+  const used = new Set(
+    (Array.isArray(existingPaths) ? existingPaths : []).filter(
+      (p) => typeof p === 'string' && p.trim()
+    )
+  );
+  if (!used.has(primaryPath)) {
+    return primaryPath;
+  }
+  const entryKey = sanitizeStorageSegment(entryId, `photo_${Date.now()}`);
+  return `users/${uid}/originals/${safeMachineId}/${entryKey}.${cleanExt}`;
+}
+
 async function uploadDataUrlToStorage(path, dataUrl) {
   const fileRef = storageRef(firebaseStorage, path);
   await uploadString(fileRef, dataUrl, 'data_url', {
@@ -763,11 +818,106 @@ async function uploadDataUrlToStorage(path, dataUrl) {
   return getDownloadURL(fileRef);
 }
 
+async function uploadBlobToStorage(path, blobOrFile, contentType = 'image/jpeg') {
+  const fileRef = storageRef(firebaseStorage, path);
+  const resolvedType =
+    (typeof blobOrFile?.type === 'string' && blobOrFile.type.startsWith('image/')
+      ? blobOrFile.type
+      : contentType) || 'image/jpeg';
+  await uploadBytes(fileRef, blobOrFile, {
+    contentType: resolvedType,
+    cacheControl: 'public, max-age=31536000',
+  });
+  return getDownloadURL(fileRef);
+}
+
+async function deleteStorageObjectByPathOrUrl(pathOrUrl) {
+  if (!firebaseStorage || !pathOrUrl) return;
+  const fileRef = storageRef(firebaseStorage, pathOrUrl);
+  await deleteObject(fileRef);
+}
+
+/**
+ * Zozbiera všetky cesty/URL originálnych fotografií stroja v Firebase Storage na vymazanie.
+ */
+export function collectOriginalStorageTargets(machine, uid, machineId = null) {
+  const targets = new Set();
+  const resolvedId = machineId || machine?.id || '';
+  const safeMachineId = resolvedId ? sanitizeStorageSegment(resolvedId, 'machine') : '';
+  const canonicalPath =
+    uid && safeMachineId ? `users/${uid}/originals/${safeMachineId}.jpg` : '';
+
+  const addIfPresent = (pathVal, urlVal) => {
+    const cleanPath = typeof pathVal === 'string' ? pathVal.trim() : '';
+    const cleanUrl = typeof urlVal === 'string' ? urlVal.trim() : '';
+    if (cleanPath) {
+      targets.add(cleanPath);
+      return;
+    }
+    if (cleanUrl && (cleanUrl.startsWith('https://') || cleanUrl.startsWith('gs://'))) {
+      targets.add(cleanUrl);
+    }
+  };
+
+  if (machine && typeof machine === 'object') {
+    addIfPresent(machine.originalStoragePath, machine.originalPhotoUrl);
+    const entries = getMachineEntries(machine);
+    for (const entry of entries) {
+      addIfPresent(entry?.originalStoragePath, entry?.originalPhotoUrl);
+    }
+  }
+
+  if (targets.size === 0 && canonicalPath) {
+    targets.add(canonicalPath);
+  }
+
+  return Array.from(targets);
+}
+
+/**
+ * Zmaže originálne fotografie stroja (alebo jednej položky) z Firebase Storage, ak existujú.
+ * Chýbajúci objekt (`storage/object-not-found`) sa ticho ignoruje.
+ */
+export async function deleteMachineOriginalsFromStorage(
+  machineOrId,
+  uid,
+  options = {}
+) {
+  if (!uid) return [];
+  const deleter = options.deleteFn || deleteStorageObjectByPathOrUrl;
+  if (!options.deleteFn && !firebaseStorage) return [];
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return [];
+
+  const machineObj =
+    typeof machineOrId === 'string' ? { id: machineOrId } : machineOrId;
+  const machineId =
+    typeof machineOrId === 'string' ? machineOrId : machineOrId?.id || options.machineId;
+  const targets = collectOriginalStorageTargets(machineObj, uid, machineId);
+  if (targets.length === 0) return [];
+
+  const deleted = [];
+  for (const target of targets) {
+    try {
+      await deleter(target);
+      deleted.push(target);
+    } catch (err) {
+      if (err?.code === 'storage/object-not-found') continue;
+      console.warn(
+        '[storage] Nepodarilo sa zmazať originálnu fotku zo Storage:',
+        target,
+        err?.code || err?.message || err
+      );
+    }
+  }
+  return deleted;
+}
+
 /**
  * Nahrá hlavný obrázok aj malý náhľad (`*_thumb.jpg`) do Firebase Storage
  * a nahradí Base64 data URL za rýchle HTTPS odkazy (`imageUrl` + `thumbUrl`).
- * Používa krátky timeout (5 s) a session circuit-breaker: ak Firebase Storage
- * nie je v projekte zapnutý alebo zlyhá, vypne sa pre zvyšok relácie,
+ * Ak je k dispozícii aj nekomprimovaný originál (`media.originalFile` / `media.originalBlob`),
+ * nahrá ho do `users/{uid}/originals/{machineId}.jpg` a uloží jeho URL do `originalPhotoUrl`.
+ * Používa krátky timeout (5 s) a session circuit-breaker pre optimalizované médiá,
  * aby ukladanie stroja nikdy nečakalo ani nezlyhalo.
  */
 export async function uploadMachineMediaToStorage(
@@ -778,15 +928,21 @@ export async function uploadMachineMediaToStorage(
 ) {
   const normalized = normalizeMachineRecord(rawMachine);
   const uploader = options.uploadFn || uploadDataUrlToStorage;
+  const originalUploader =
+    options.uploadOriginalFn || options.uploadFn || uploadBlobToStorage;
   const timeoutMs =
     typeof options.timeoutMs === 'number'
       ? options.timeoutMs
       : STORAGE_UPLOAD_TIMEOUT_MS;
+  const originalTimeoutMs =
+    typeof options.originalTimeoutMs === 'number'
+      ? options.originalTimeoutMs
+      : ORIGINAL_UPLOAD_TIMEOUT_MS;
 
   if (
     !uid ||
     storageUnavailableForSession ||
-    (!options.uploadFn && !firebaseStorage) ||
+    (!options.uploadFn && !options.uploadOriginalFn && !firebaseStorage) ||
     (typeof navigator !== 'undefined' && navigator.onLine === false)
   ) {
     return normalized;
@@ -796,15 +952,40 @@ export async function uploadMachineMediaToStorage(
   if (entries.length === 0) return normalized;
 
   const safeMachineId = sanitizeStorageSegment(normalized.id, 'machine');
+  const rawOriginalBlob = media?.originalFile || media?.originalBlob || null;
+  const hasOriginalBlob = isUploadableOriginalBlob(rawOriginalBlob);
+  const targetEntryIdx = Math.max(
+    0,
+    Math.min(
+      typeof options.targetEntryIndex === 'number' ? options.targetEntryIndex : 0,
+      entries.length - 1
+    )
+  );
+  const existingOriginalPaths = entries
+    .map((e, i) => (i === targetEntryIdx ? '' : e?.originalStoragePath || ''))
+    .filter(Boolean);
+
   let changed = false;
 
   const nextEntries = [];
   for (let idx = 0; idx < entries.length; idx += 1) {
     const entry = entries[idx];
     let fullUrl =
-      (idx === 0 && media?.imageDataUrl) || entry.imageUrl || entry.photo || '';
+      (idx === targetEntryIdx && media?.imageDataUrl) ||
+      entry.imageUrl ||
+      entry.photo ||
+      '';
     let thumbUrl =
-      (idx === 0 && media?.thumbDataUrl) || entry.thumbUrl || '';
+      (idx === targetEntryIdx && media?.thumbDataUrl) || entry.thumbUrl || '';
+    let originalPhotoUrl = entry.originalPhotoUrl || '';
+    let originalFileSize = Number(entry.originalFileSize) || null;
+    let originalStoragePath = entry.originalStoragePath || '';
+    const captureSource =
+      normalizeCaptureSource(
+        (idx === targetEntryIdx && media?.captureSource) ||
+          entry.captureSource ||
+          (idx === 0 ? normalized.captureSource : null)
+      ) || null;
 
     const needsFullUpload = isDataImageUrl(fullUrl);
     if (needsFullUpload && !thumbUrl) {
@@ -841,11 +1022,49 @@ export async function uploadMachineMediaToStorage(
       }
     }
 
+    if (idx === targetEntryIdx && hasOriginalBlob && !originalPhotoUrl) {
+      const ext = resolveOriginalExtension(rawOriginalBlob);
+      const originalPath = buildOriginalStoragePath(uid, normalized.id, {
+        entryId: entry.id,
+        existingPaths: existingOriginalPaths,
+        ext,
+      });
+      const contentType =
+        (typeof rawOriginalBlob.type === 'string' &&
+          rawOriginalBlob.type.startsWith('image/') &&
+          rawOriginalBlob.type) ||
+        'image/jpeg';
+      try {
+        const uploadedOriginalUrl = await withTimeout(
+          originalUploader(originalPath, rawOriginalBlob, contentType),
+          originalTimeoutMs,
+          'storage/original-timeout'
+        );
+        if (uploadedOriginalUrl) {
+          originalPhotoUrl = uploadedOriginalUrl;
+          originalStoragePath = originalPath;
+          originalFileSize =
+            Number(rawOriginalBlob.size ?? rawOriginalBlob.byteLength) ||
+            originalFileSize;
+          changed = true;
+        }
+      } catch (origErr) {
+        console.warn(
+          '[storage] Nahrávanie originálnej fotky v plnom rozlíšení zlyhalo (optimalizovaná fotka ostáva uložená):',
+          origErr?.code || origErr?.message || origErr
+        );
+      }
+    }
+
     nextEntries.push({
       ...entry,
       photo: fullUrl,
       imageUrl: fullUrl,
       ...(thumbUrl ? { thumbUrl } : {}),
+      ...(originalPhotoUrl ? { originalPhotoUrl } : {}),
+      ...(originalFileSize ? { originalFileSize } : {}),
+      ...(originalStoragePath ? { originalStoragePath } : {}),
+      ...(captureSource ? { captureSource } : {}),
     });
   }
 
@@ -857,6 +1076,16 @@ export async function uploadMachineMediaToStorage(
     photo: cover?.imageUrl || normalized.photo || '',
     imageUrl: cover?.imageUrl || normalized.imageUrl || normalized.photo || '',
     ...(cover?.thumbUrl ? { thumbUrl: cover.thumbUrl } : {}),
+    ...(cover?.originalPhotoUrl
+      ? { originalPhotoUrl: cover.originalPhotoUrl }
+      : {}),
+    ...(cover?.originalFileSize
+      ? { originalFileSize: cover.originalFileSize }
+      : {}),
+    ...(cover?.originalStoragePath
+      ? { originalStoragePath: cover.originalStoragePath }
+      : {}),
+    ...(cover?.captureSource ? { captureSource: cover.captureSource } : {}),
     entries: nextEntries,
   });
 }
@@ -864,6 +1093,7 @@ export async function uploadMachineMediaToStorage(
 /**
  * Pripraví záznam pre zápis do Firestore s oboma adresami `imageUrl` (veľký obrázok)
  * aj `thumbUrl` (malý náhľad), bez zbytočnej duplikácie veľkých Base64 reťazcov pri offline fallbacku.
+ * Zároveň bezpečne ukladá `originalPhotoUrl`, `originalFileSize`, `originalStoragePath` a `captureSource`.
  */
 export function prepareMachineForFirestore(machine, uid = null) {
   const normalized = normalizeMachineRecord(machine);
@@ -871,12 +1101,25 @@ export function prepareMachineForFirestore(machine, uid = null) {
   const coverImageUrl =
     entries[0]?.imageUrl || entries[0]?.photo || normalized.imageUrl || normalized.photo || '';
   const coverThumbUrl = entries[0]?.thumbUrl || normalized.thumbUrl || '';
+  const coverOriginalPhotoUrl =
+    entries[0]?.originalPhotoUrl || normalized.originalPhotoUrl || '';
+  const coverOriginalFileSize =
+    Number(entries[0]?.originalFileSize) || Number(normalized.originalFileSize) || null;
+  const coverOriginalStoragePath =
+    entries[0]?.originalStoragePath || normalized.originalStoragePath || '';
+  const coverCaptureSource =
+    normalizeCaptureSource(entries[0]?.captureSource) ||
+    normalizeCaptureSource(normalized.captureSource);
   const coverImageHash = entries[0]?.imageHash || normalized.imageHash || '';
   const coverIsInlineDataUrl = isDataImageUrl(coverImageUrl);
 
   const compactEntries = entries.map((entry, idx) => {
     const entryImageUrl = entry.imageUrl || entry.photo || '';
     const entryThumbUrl = entry.thumbUrl || '';
+    const entryOriginalPhotoUrl = entry.originalPhotoUrl || '';
+    const entryOriginalFileSize = Number(entry.originalFileSize) || null;
+    const entryOriginalStoragePath = entry.originalStoragePath || '';
+    const entryCaptureSource = normalizeCaptureSource(entry.captureSource);
     const entryImageHash = entry.imageHash || '';
     const skipDupCoverPhoto = idx === 0 && isDataImageUrl(entryImageUrl);
     const skipDupCoverThumb = idx === 0 && isDataImageUrl(entryThumbUrl);
@@ -886,6 +1129,12 @@ export function prepareMachineForFirestore(machine, uid = null) {
         ? { imageUrl: entryImageUrl, photo: entryImageUrl }
         : {}),
       ...(entryThumbUrl && !skipDupCoverThumb ? { thumbUrl: entryThumbUrl } : {}),
+      ...(entryOriginalPhotoUrl ? { originalPhotoUrl: entryOriginalPhotoUrl } : {}),
+      ...(entryOriginalFileSize ? { originalFileSize: entryOriginalFileSize } : {}),
+      ...(entryOriginalStoragePath
+        ? { originalStoragePath: entryOriginalStoragePath }
+        : {}),
+      ...(entryCaptureSource ? { captureSource: entryCaptureSource } : {}),
       ...(entryImageHash ? { imageHash: entryImageHash } : {}),
       location: entry.location,
       lat: entry.lat,
@@ -908,8 +1157,11 @@ export function prepareMachineForFirestore(machine, uid = null) {
       )
     : undefined;
 
+  const { originalFile: _omitOrigFile, originalBlob: _omitOrigBlob, ...safeNormalized } =
+    normalized;
+
   return sanitizeForFirestore({
-    ...normalized,
+    ...safeNormalized,
     legoSeries: normalized.legoSeries ?? null,
     legoSetNumber: normalized.legoSetNumber ?? null,
     legoReleaseYear: normalized.legoReleaseYear ?? null,
@@ -918,6 +1170,12 @@ export function prepareMachineForFirestore(machine, uid = null) {
     // Keep `photo` synced for backwards compatibility; omit duplicate inline Base64 if already in `imageUrl`
     photo: coverIsInlineDataUrl ? undefined : coverImageUrl,
     ...(coverThumbUrl ? { thumbUrl: coverThumbUrl } : {}),
+    ...(coverOriginalPhotoUrl ? { originalPhotoUrl: coverOriginalPhotoUrl } : {}),
+    ...(coverOriginalFileSize ? { originalFileSize: coverOriginalFileSize } : {}),
+    ...(coverOriginalStoragePath
+      ? { originalStoragePath: coverOriginalStoragePath }
+      : {}),
+    ...(coverCaptureSource ? { captureSource: coverCaptureSource } : {}),
     ...(coverImageHash ? { imageHash: coverImageHash } : {}),
     entries: compactEntries,
     ...(compactStats && compactStats.length > 0 ? { stats: compactStats } : {}),
@@ -1507,16 +1765,33 @@ export async function upgradeMachineMediaInBackground(
       return false;
     }
 
+    const uploadOpts = {
+      ...(options.uploadFn ? { uploadFn: options.uploadFn } : {}),
+      ...(options.uploadOriginalFn
+        ? { uploadOriginalFn: options.uploadOriginalFn }
+        : {}),
+      ...(typeof options.timeoutMs === 'number'
+        ? { timeoutMs: options.timeoutMs }
+        : {}),
+      ...(typeof options.originalTimeoutMs === 'number'
+        ? { originalTimeoutMs: options.originalTimeoutMs }
+        : {}),
+      ...(typeof options.targetEntryIndex === 'number'
+        ? { targetEntryIndex: options.targetEntryIndex }
+        : {}),
+    };
+
     const upgraded = await uploadMachineMediaToStorage(
       fullQualityMachine,
       uid,
       media,
-      options.uploadFn ? { uploadFn: options.uploadFn, timeoutMs: options.timeoutMs } : {}
+      uploadOpts
     );
     if (!upgraded || upgraded === fullQualityMachine) return false;
     if (
       upgraded.imageUrl === fullQualityMachine.imageUrl &&
-      upgraded.thumbUrl === fullQualityMachine.thumbUrl
+      upgraded.thumbUrl === fullQualityMachine.thumbUrl &&
+      upgraded.originalPhotoUrl === fullQualityMachine.originalPhotoUrl
     ) {
       return false;
     }
@@ -1591,6 +1866,18 @@ export async function upgradeMachineMediaInBackground(
       imageUrl: prepared.imageUrl,
       photo: prepared.photo,
       ...(prepared.thumbUrl ? { thumbUrl: prepared.thumbUrl } : {}),
+      ...(prepared.originalPhotoUrl
+        ? { originalPhotoUrl: prepared.originalPhotoUrl }
+        : {}),
+      ...(prepared.originalFileSize
+        ? { originalFileSize: prepared.originalFileSize }
+        : {}),
+      ...(prepared.originalStoragePath
+        ? { originalStoragePath: prepared.originalStoragePath }
+        : {}),
+      ...(prepared.captureSource
+        ? { captureSource: prepared.captureSource }
+        : {}),
       entries: prepared.entries,
       updatedAt: Date.now(),
     });
@@ -1623,6 +1910,17 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
     }
   }
 
+  const rawOriginalBlob = media?.originalFile || media?.originalBlob || null;
+  const originalFileSize =
+    Number(media?.originalFileSize) ||
+    Number(rawOriginalBlob?.size) ||
+    Number(rawMachine?.originalFileSize) ||
+    null;
+  const captureSource =
+    normalizeCaptureSource(media?.captureSource) ||
+    normalizeCaptureSource(rawMachine?.captureSource) ||
+    null;
+
   const fullQualityMachine = normalizeMachineRecord({
     ...rawMachine,
     createdAt: safeCreatedAt,
@@ -1631,6 +1929,8 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
       : {}),
     ...(media?.thumbDataUrl ? { thumbUrl: media.thumbDataUrl } : {}),
     ...(media?.imageHash ? { imageHash: media.imageHash } : {}),
+    ...(originalFileSize ? { originalFileSize } : {}),
+    ...(captureSource ? { captureSource } : {}),
   });
 
   if (effectiveUid && fullQualityMachine?.id) {
@@ -1667,12 +1967,17 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
       );
     }
 
-    // Neblokujúci pokus o presun fotiek (1600px + 400px náhľad) do Firebase Storage na pozadí
+    // Neblokujúci pokus o presun fotiek (optimalizovaná 1600px + 400px náhľad + originál v plnom rozlíšení) do Firebase Storage na pozadí
+    const hasOriginalToUpload = isUploadableOriginalBlob(rawOriginalBlob);
     if (
       !storageUnavailableForSession &&
-      hasInlineMediaEntries(fullQualityMachine)
+      (hasInlineMediaEntries(fullQualityMachine) || hasOriginalToUpload)
     ) {
-      void upgradeMachineMediaInBackground(fullQualityMachine, uid, media);
+      const targetEntryIndex =
+        typeof media?.targetEntryIndex === 'number' ? media.targetEntryIndex : 0;
+      void upgradeMachineMediaInBackground(fullQualityMachine, uid, media, {
+        targetEntryIndex,
+      });
     }
   }
   return machine;
@@ -1680,11 +1985,19 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
 
 /**
  * Nahradí existujúcu fotku (na indexe `entryIndex`) v uloženom stroji novou fotkou,
- * náhľadom a `imageHash` a okamžite uloží zmenu do IndexedDB aj Firestore.
+ * náhľadom, `imageHash` aj originálnym súborom a okamžite uloží zmenu do IndexedDB aj Firestore.
  */
 export async function replaceMachinePhotoInDB(
   existingMachine,
-  { entryIndex = 0, imageDataUrl = '', thumbDataUrl = '', imageHash = '' } = {},
+  {
+    entryIndex = 0,
+    imageDataUrl = '',
+    thumbDataUrl = '',
+    imageHash = '',
+    originalFile = null,
+    originalFileSize = null,
+    captureSource = null,
+  } = {},
   uid = null
 ) {
   const normalizedExisting = normalizeMachineRecord(existingMachine);
@@ -1693,6 +2006,16 @@ export async function replaceMachinePhotoInDB(
     0,
     Math.min(Number(entryIndex) || 0, Math.max(0, existingEntries.length - 1))
   );
+  const resolvedOrigSize =
+    Number(originalFileSize) || Number(originalFile?.size) || null;
+  const resolvedCaptureSource = normalizeCaptureSource(captureSource);
+
+  const replacedOldEntry = existingEntries[safeIdx] || null;
+  if (uid && replacedOldEntry && originalFile) {
+    void deleteMachineOriginalsFromStorage(replacedOldEntry, uid, {
+      machineId: normalizedExisting.id,
+    });
+  }
 
   const updatedEntries =
     existingEntries.length > 0
@@ -1704,6 +2027,12 @@ export async function replaceMachinePhotoInDB(
                 imageUrl: imageDataUrl || entry.imageUrl || entry.photo,
                 ...(thumbDataUrl ? { thumbUrl: thumbDataUrl } : {}),
                 ...(imageHash ? { imageHash } : {}),
+                originalPhotoUrl: undefined,
+                originalStoragePath: undefined,
+                ...(resolvedOrigSize ? { originalFileSize: resolvedOrigSize } : {}),
+                ...(resolvedCaptureSource
+                  ? { captureSource: resolvedCaptureSource }
+                  : {}),
               }
             : entry
         )
@@ -1714,6 +2043,10 @@ export async function replaceMachinePhotoInDB(
             imageUrl: imageDataUrl,
             ...(thumbDataUrl ? { thumbUrl: thumbDataUrl } : {}),
             ...(imageHash ? { imageHash } : {}),
+            ...(resolvedOrigSize ? { originalFileSize: resolvedOrigSize } : {}),
+            ...(resolvedCaptureSource
+              ? { captureSource: resolvedCaptureSource }
+              : {}),
             location: normalizedExisting.location || '',
             lat: normalizedExisting.lat ?? null,
             lng: normalizedExisting.lng ?? null,
@@ -1734,50 +2067,64 @@ export async function replaceMachinePhotoInDB(
     imageUrl: coverImageUrl,
     ...(coverThumbUrl ? { thumbUrl: coverThumbUrl } : { thumbUrl: undefined }),
     ...(coverImageHash ? { imageHash: coverImageHash } : { imageHash: undefined }),
+    originalPhotoUrl: cover?.originalPhotoUrl || undefined,
+    originalStoragePath: cover?.originalStoragePath || undefined,
+    originalFileSize: cover?.originalFileSize || undefined,
+    captureSource: cover?.captureSource || normalizedExisting.captureSource || undefined,
     entries: updatedEntries,
   });
 
   return saveMachineToDB(updatedRecord, uid, {
-    imageDataUrl: coverImageUrl,
-    thumbDataUrl: coverThumbUrl,
-    imageHash: coverImageHash,
+    imageDataUrl: imageDataUrl || coverImageUrl,
+    thumbDataUrl: thumbDataUrl || coverThumbUrl,
+    imageHash: imageHash || coverImageHash,
+    originalFile,
+    originalFileSize: resolvedOrigSize,
+    captureSource: resolvedCaptureSource,
+    targetEntryIndex: safeIdx,
   });
 }
 
-export async function deleteMachineFromDB(machineOrId, uid = null) {
+export async function deleteMachineFromDB(machineOrId, uid = null, options = {}) {
   const id = typeof machineOrId === 'string' ? machineOrId : machineOrId?.id;
   if (!id) return { status: 'local', message: '' };
 
-  const effectiveUid = uid || getLastSyncedUid();
-  let storagePaths =
+  let existingMachine =
     typeof machineOrId === 'object' && machineOrId
-      ? extractStoragePathsFromMachine(machineOrId, effectiveUid)
-      : [];
+      ? machineOrId
+      : options.machine || null;
+
+  const effectiveUid = uid || getLastSyncedUid();
+  let storagePaths = existingMachine
+    ? extractStoragePathsFromMachine(existingMachine, effectiveUid)
+    : [];
 
   // Synchrónne zapíš tombstone ešte pred prvým `await`, aby žiadny súbežný snapshot stroj nevzkriesil
-  if (effectiveUid) {
+  if (effectiveUid && !options.skipTombstone) {
     queuePendingMachineDelete(effectiveUid, id, { storagePaths });
   }
 
-  try {
-    const db = await openDB();
-    if (storagePaths.length === 0 && effectiveUid) {
-      const existingLocal = await readMachineByIdFromDB(db, id);
-      if (existingLocal) {
-        storagePaths = extractStoragePathsFromMachine(existingLocal, effectiveUid);
-        if (storagePaths.length > 0) {
+  if (!options.skipIndexedDB) {
+    try {
+      const db = await openDB();
+      if (!existingMachine) {
+        existingMachine = await readMachineByIdFromDB(db, id);
+      }
+      if (storagePaths.length === 0 && effectiveUid && existingMachine) {
+        storagePaths = extractStoragePathsFromMachine(existingMachine, effectiveUid);
+        if (storagePaths.length > 0 && !options.skipTombstone) {
           queuePendingMachineDelete(effectiveUid, id, { storagePaths });
         }
       }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      // Non-fatal if IndexedDB is temporarily locked; pending tombstone still masks the machine
     }
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    // Non-fatal if IndexedDB is temporarily locked; pending tombstone still masks the machine
   }
 
   if (!uid) {
@@ -1798,15 +2145,31 @@ export async function deleteMachineFromDB(machineOrId, uid = null) {
   }
 
   try {
-    await withTimeout(
-      deleteDoc(doc(firestoreDb, 'users', uid, 'machines', id)),
-      FIRESTORE_WRITE_TIMEOUT_MS,
-      'firestore/timeout'
-    );
-    clearPendingMachineDelete(uid, id);
-    if (storagePaths.length > 0) {
-      void deleteStoragePathsBestEffort(storagePaths);
+    if (typeof options.deleteDocFn === 'function') {
+      await options.deleteDocFn(uid, id);
+    } else {
+      await withTimeout(
+        deleteDoc(doc(firestoreDb, 'users', uid, 'machines', id)),
+        FIRESTORE_WRITE_TIMEOUT_MS,
+        'firestore/timeout'
+      );
     }
+    if (!options.skipTombstone) {
+      clearPendingMachineDelete(uid, id);
+    }
+    const nonOriginalPaths = storagePaths.filter(
+      (p) => !/^users\/[^/]+\/originals\//.test(p)
+    );
+    if (nonOriginalPaths.length > 0) {
+      void deleteStoragePathsBestEffort(nonOriginalPaths, {
+        deleteFn: options.deleteStorageFn,
+      });
+    }
+    await deleteMachineOriginalsFromStorage(
+      existingMachine || { id },
+      uid,
+      options
+    );
     return { status: 'synced', message: '' };
   } catch (err) {
     const message = formatFirestoreErrorSlovak(err);

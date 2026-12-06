@@ -1014,13 +1014,36 @@ export function getIdentificationMatchStatus(machine, entry = null) {
 }
 
 /**
+ * Normalizuje zdroj fotografie (`'camera'` pre priame fotenie, `'gallery-test'` pre testovací režim).
+ */
+export function normalizeCaptureSource(raw) {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'camera' || clean === 'gallery-test') {
+    return clean;
+  }
+  return null;
+}
+
+function normalizePositiveFileSize(raw) {
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+}
+
+/**
  * Vráti zoznam všetkých nálezov/fotiek stroja (`entries`) so spätnou kompatibilitou
  * pre staršie jedno-fotkové záznamy aj deduplikované Firestore dokumenty.
  */
 export function getMachineEntries(record) {
   if (!record || typeof record !== 'object') return [];
-  const topImageUrl = record.imageUrl || record.photo || record.image || '';
+  const topImageUrl = record.imageUrl || record.photoUrl || record.photo || record.image || '';
   const topThumbUrl = record.thumbUrl || '';
+  const topOriginalPhotoUrl =
+    typeof record.originalPhotoUrl === 'string' ? record.originalPhotoUrl.trim() : '';
+  const topOriginalFileSize = normalizePositiveFileSize(record.originalFileSize);
+  const topOriginalStoragePath =
+    typeof record.originalStoragePath === 'string' ? record.originalStoragePath.trim() : '';
+  const topCaptureSource = normalizeCaptureSource(record.captureSource);
   const topImageHash = typeof record.imageHash === 'string' ? record.imageHash.trim() : '';
   const topDiag = normalizeAiDiagnostics(record.aiDiagnostics);
   const topVerified = Boolean(record.manuallyVerified);
@@ -1035,12 +1058,27 @@ export function getMachineEntries(record) {
         if (!entry || typeof entry !== 'object') return null;
         const entryImageUrl =
           entry.imageUrl ||
+          entry.photoUrl ||
           entry.photo ||
           entry.image ||
           (idx === 0 ? topImageUrl : '');
         if (!entryImageUrl) return null;
         const entryThumbUrl =
           entry.thumbUrl || (idx === 0 ? topThumbUrl : '') || '';
+        const entryOriginalPhotoUrl =
+          (typeof entry.originalPhotoUrl === 'string' && entry.originalPhotoUrl.trim()) ||
+          (idx === 0 ? topOriginalPhotoUrl : '') ||
+          '';
+        const entryOriginalFileSize =
+          normalizePositiveFileSize(entry.originalFileSize) ||
+          (idx === 0 ? topOriginalFileSize : null);
+        const entryOriginalStoragePath =
+          (typeof entry.originalStoragePath === 'string' && entry.originalStoragePath.trim()) ||
+          (idx === 0 ? topOriginalStoragePath : '') ||
+          '';
+        const entryCaptureSource =
+          normalizeCaptureSource(entry.captureSource) ||
+          (idx === 0 ? topCaptureSource : null);
         const entryImageHash =
           (typeof entry.imageHash === 'string' && entry.imageHash.trim()) ||
           (idx === 0 ? topImageHash : '') ||
@@ -1058,6 +1096,12 @@ export function getMachineEntries(record) {
           photo: entryImageUrl,
           imageUrl: entryImageUrl,
           ...(entryThumbUrl ? { thumbUrl: entryThumbUrl } : {}),
+          ...(entryOriginalPhotoUrl ? { originalPhotoUrl: entryOriginalPhotoUrl } : {}),
+          ...(entryOriginalFileSize ? { originalFileSize: entryOriginalFileSize } : {}),
+          ...(entryOriginalStoragePath
+            ? { originalStoragePath: entryOriginalStoragePath }
+            : {}),
+          ...(entryCaptureSource ? { captureSource: entryCaptureSource } : {}),
           ...(entryImageHash ? { imageHash: entryImageHash } : {}),
           location: isToy
             ? ''
@@ -1097,6 +1141,10 @@ export function getMachineEntries(record) {
       photo: topImageUrl,
       imageUrl: topImageUrl,
       ...(topThumbUrl ? { thumbUrl: topThumbUrl } : {}),
+      ...(topOriginalPhotoUrl ? { originalPhotoUrl: topOriginalPhotoUrl } : {}),
+      ...(topOriginalFileSize ? { originalFileSize: topOriginalFileSize } : {}),
+      ...(topOriginalStoragePath ? { originalStoragePath: topOriginalStoragePath } : {}),
+      ...(topCaptureSource ? { captureSource: topCaptureSource } : {}),
       ...(topImageHash ? { imageHash: topImageHash } : {}),
       location: isToy ? '' : String(record.location || '').trim(),
       lat: isToy ? null : typeof record.lat === 'number' ? record.lat : null,
@@ -1396,8 +1444,16 @@ export function buildMergedMachineRecord(existing, incoming) {
   const newCreatedAt = Number(incoming.createdAt) || Date.now();
   const incomingDiag = normalizeAiDiagnostics(incoming);
   const incomingImageUrl =
-    incoming.imageUrl || incoming.photo || incoming.photoDataUrl || '';
+    incoming.imageUrl || incoming.photoUrl || incoming.photo || incoming.photoDataUrl || '';
   const incomingThumbUrl = incoming.thumbUrl || incoming.thumbDataUrl || '';
+  const incomingOriginalPhotoUrl =
+    typeof incoming.originalPhotoUrl === 'string' ? incoming.originalPhotoUrl.trim() : '';
+  const incomingOriginalFileSize = normalizePositiveFileSize(incoming.originalFileSize);
+  const incomingOriginalStoragePath =
+    typeof incoming.originalStoragePath === 'string'
+      ? incoming.originalStoragePath.trim()
+      : '';
+  const incomingCaptureSource = normalizeCaptureSource(incoming.captureSource);
   const incomingImageHash =
     typeof incoming.imageHash === 'string' ? incoming.imageHash.trim() : '';
   const newEntry = {
@@ -1405,6 +1461,12 @@ export function buildMergedMachineRecord(existing, incoming) {
     photo: incomingImageUrl,
     imageUrl: incomingImageUrl,
     ...(incomingThumbUrl ? { thumbUrl: incomingThumbUrl } : {}),
+    ...(incomingOriginalPhotoUrl ? { originalPhotoUrl: incomingOriginalPhotoUrl } : {}),
+    ...(incomingOriginalFileSize ? { originalFileSize: incomingOriginalFileSize } : {}),
+    ...(incomingOriginalStoragePath
+      ? { originalStoragePath: incomingOriginalStoragePath }
+      : {}),
+    ...(incomingCaptureSource ? { captureSource: incomingCaptureSource } : {}),
     ...(incomingImageHash ? { imageHash: incomingImageHash } : {}),
     location: isToy ? '' : String(incoming.location || '').trim(),
     lat: isToy ? null : typeof incoming.lat === 'number' ? incoming.lat : null,
@@ -1439,6 +1501,10 @@ export function buildMergedMachineRecord(existing, incoming) {
     normalizeAiDiagnostics(existing.aiDiagnostics);
   const coverImageUrl = cover.imageUrl || cover.photo || existing.imageUrl || existing.photo;
   const coverThumbUrl = cover.thumbUrl || '';
+  const coverOriginalPhotoUrl = cover.originalPhotoUrl || '';
+  const coverOriginalFileSize = normalizePositiveFileSize(cover.originalFileSize);
+  const coverOriginalStoragePath = cover.originalStoragePath || '';
+  const coverCaptureSource = normalizeCaptureSource(cover.captureSource);
   const coverImageHash = cover.imageHash || '';
   const existingLego = normalizeLegoMetadata(existing, { isToyOrModel: isToy });
   const incomingLego = normalizeLegoMetadata(incoming, { isToyOrModel: isToy });
@@ -1458,6 +1524,18 @@ export function buildMergedMachineRecord(existing, incoming) {
     photo: coverImageUrl,
     imageUrl: coverImageUrl,
     ...(coverThumbUrl ? { thumbUrl: coverThumbUrl } : { thumbUrl: undefined }),
+    ...(coverOriginalPhotoUrl
+      ? { originalPhotoUrl: coverOriginalPhotoUrl }
+      : { originalPhotoUrl: undefined }),
+    ...(coverOriginalFileSize
+      ? { originalFileSize: coverOriginalFileSize }
+      : { originalFileSize: undefined }),
+    ...(coverOriginalStoragePath
+      ? { originalStoragePath: coverOriginalStoragePath }
+      : { originalStoragePath: undefined }),
+    ...(coverCaptureSource
+      ? { captureSource: coverCaptureSource }
+      : { captureSource: undefined }),
     ...(coverImageHash ? { imageHash: coverImageHash } : { imageHash: undefined }),
     location: isToy ? '' : cover.location || existing.location || '',
     lat: isToy ? null : cover.lat ?? existing.lat ?? null,
@@ -1506,6 +1584,10 @@ export function removeEntryFromMachine(machine, entryIndex) {
     photo: coverImageUrl,
     imageUrl: coverImageUrl,
     thumbUrl: cover.thumbUrl || undefined,
+    originalPhotoUrl: cover.originalPhotoUrl || undefined,
+    originalFileSize: normalizePositiveFileSize(cover.originalFileSize) || undefined,
+    originalStoragePath: cover.originalStoragePath || undefined,
+    captureSource: normalizeCaptureSource(cover.captureSource) || undefined,
     imageHash: cover.imageHash || undefined,
     location: isToy ? '' : cover.location || '',
     lat: isToy ? null : cover.lat ?? null,
@@ -1635,8 +1717,23 @@ export function normalizeMachineRecord(record) {
     },
     { isToyOrModel: inferredToy }
   );
-  const coverImageUrl = cover?.imageUrl || cover?.photo || record.imageUrl || record.photo || '';
+  const coverImageUrl =
+    cover?.imageUrl || cover?.photo || record.imageUrl || record.photoUrl || record.photo || '';
   const coverThumbUrl = cover?.thumbUrl || record.thumbUrl || '';
+  const coverOriginalPhotoUrl =
+    (typeof cover?.originalPhotoUrl === 'string' && cover.originalPhotoUrl.trim()) ||
+    (typeof record.originalPhotoUrl === 'string' && record.originalPhotoUrl.trim()) ||
+    '';
+  const coverOriginalFileSize =
+    normalizePositiveFileSize(cover?.originalFileSize) ||
+    normalizePositiveFileSize(record.originalFileSize);
+  const coverOriginalStoragePath =
+    (typeof cover?.originalStoragePath === 'string' && cover.originalStoragePath.trim()) ||
+    (typeof record.originalStoragePath === 'string' && record.originalStoragePath.trim()) ||
+    '';
+  const coverCaptureSource =
+    normalizeCaptureSource(cover?.captureSource) ||
+    normalizeCaptureSource(record.captureSource);
   const coverImageHash =
     (typeof cover?.imageHash === 'string' && cover.imageHash.trim()) ||
     (typeof record.imageHash === 'string' && record.imageHash.trim()) ||
@@ -1672,6 +1769,30 @@ export function normalizeMachineRecord(record) {
     normalizedRecord.thumbUrl = coverThumbUrl;
   } else {
     delete normalizedRecord.thumbUrl;
+  }
+
+  if (coverOriginalPhotoUrl) {
+    normalizedRecord.originalPhotoUrl = coverOriginalPhotoUrl;
+  } else {
+    delete normalizedRecord.originalPhotoUrl;
+  }
+
+  if (coverOriginalFileSize) {
+    normalizedRecord.originalFileSize = coverOriginalFileSize;
+  } else {
+    delete normalizedRecord.originalFileSize;
+  }
+
+  if (coverOriginalStoragePath) {
+    normalizedRecord.originalStoragePath = coverOriginalStoragePath;
+  } else {
+    delete normalizedRecord.originalStoragePath;
+  }
+
+  if (coverCaptureSource) {
+    normalizedRecord.captureSource = coverCaptureSource;
+  } else {
+    delete normalizedRecord.captureSource;
   }
 
   if (coverImageHash) {

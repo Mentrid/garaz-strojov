@@ -23,6 +23,7 @@ import {
   normalizeAiDiagnostics,
   normalizeLegoMetadata,
   getIdentificationMatchStatus,
+  normalizeCaptureSource,
 } from './categories.js';
 import { getCategoryVisual } from './icons.js';
 import {
@@ -75,6 +76,7 @@ import {
   writePendingNickname,
   formatParkedCountLabel,
   savePhotoToDeviceGallery,
+  captureFullResCameraBlob,
 } from './utils/garageHelpers.js';
 import {
   computeDHashFromDataUrl,
@@ -100,6 +102,7 @@ import LiveCameraModal from './components/LiveCameraModal.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import NicknameModal from './components/NicknameModal.jsx';
 import SplashScreen from './components/SplashScreen.jsx';
+import SvgIcon from './components/SvgIcon.jsx';
 
 const MapModal = lazy(() => import('./components/MapModal.jsx'));
 
@@ -239,6 +242,10 @@ export default function App() {
   }, [settingsModalOpen]);
   useEffect(() => {
     allowFileUploadRef.current = allowFileUpload;
+    const galleryInput = document.getElementById('gallery-upload-input');
+    if (galleryInput) {
+      galleryInput.disabled = !allowFileUpload;
+    }
   }, [allowFileUpload]);
   useEffect(() => {
     cameraModalOpenRef.current = cameraModalOpen;
@@ -328,13 +335,26 @@ export default function App() {
       aiBase64,
       mimeType,
       locInfo,
+      captureSource = 'camera',
+      originalFile = null,
+      originalFileSize = null,
       toastMessage: parkToast = 'Bez internetu — stroj zaparkoval na Parkovisku! 🅿️',
     }) => {
+      const normalizedSource = normalizeCaptureSource(captureSource) || 'camera';
+      const resolvedOrigBlob =
+        originalFile && typeof Blob !== 'undefined' && originalFile instanceof Blob
+          ? originalFile
+          : null;
+      const resolvedOrigSize =
+        Number(originalFileSize) || Number(resolvedOrigBlob?.size) || null;
       const parkedItem = {
         id: `park-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         photoDataUrl,
         aiBase64,
         mimeType: mimeType || 'image/jpeg',
+        captureSource: normalizedSource,
+        ...(resolvedOrigBlob ? { originalBlob: resolvedOrigBlob } : {}),
+        ...(resolvedOrigSize ? { originalFileSize: resolvedOrigSize } : {}),
         createdAt: Date.now(),
         lat: locInfo?.lat ?? 49.0558,
         lng: locInfo?.lng ?? 20.2986,
@@ -378,6 +398,10 @@ export default function App() {
         photoDataUrl: source.photoDataUrl,
         aiBase64: source.aiBase64,
         mimeType: source.mimeType || 'image/jpeg',
+        captureSource: source.captureSource || 'camera',
+        originalFile: source.originalFile || null,
+        originalFileSize:
+          source.originalFileSize || source.originalFile?.size || null,
         locInfo: {
           lat: source.lat,
           lng: source.lng,
@@ -401,6 +425,9 @@ export default function App() {
         imageDataUrl = '',
         thumbDataUrl = '',
         imageHash = '',
+        originalFile = null,
+        originalFileSize = null,
+        captureSource = null,
       } = {}
     ) => {
       if (!targetDraft) return null;
@@ -539,6 +566,29 @@ export default function App() {
         imageUrl: resolvedImageUrl,
         ...(resolvedThumbUrl ? { thumbUrl: resolvedThumbUrl } : {}),
         ...(resolvedImageHash ? { imageHash: resolvedImageHash } : {}),
+        ...(targetDraft.originalPhotoUrl
+          ? { originalPhotoUrl: targetDraft.originalPhotoUrl }
+          : {}),
+        ...(targetDraft.originalStoragePath
+          ? { originalStoragePath: targetDraft.originalStoragePath }
+          : {}),
+        ...(Number(originalFileSize) ||
+        Number(targetDraft.originalFileSize) ||
+        Number((originalFile || targetDraft.originalFile)?.size)
+          ? {
+              originalFileSize:
+                Number(originalFileSize) ||
+                Number(targetDraft.originalFileSize) ||
+                Number((originalFile || targetDraft.originalFile)?.size),
+            }
+          : {}),
+        ...(normalizeCaptureSource(captureSource || targetDraft.captureSource)
+          ? {
+              captureSource: normalizeCaptureSource(
+                captureSource || targetDraft.captureSource
+              ),
+            }
+          : {}),
         createdAt: targetDraft.createdAt || Date.now(),
       });
 
@@ -606,6 +656,18 @@ export default function App() {
             photo: coverImageUrl,
             imageUrl: coverImageUrl,
             ...(cover?.thumbUrl ? { thumbUrl: cover.thumbUrl } : {}),
+            ...(cover?.originalPhotoUrl
+              ? { originalPhotoUrl: cover.originalPhotoUrl }
+              : {}),
+            ...(cover?.originalFileSize
+              ? { originalFileSize: cover.originalFileSize }
+              : {}),
+            ...(cover?.originalStoragePath
+              ? { originalStoragePath: cover.originalStoragePath }
+              : {}),
+            ...(cover?.captureSource
+              ? { captureSource: cover.captureSource }
+              : {}),
             ...(cover?.imageHash ? { imageHash: cover.imageHash } : {}),
             location: isToy ? '' : cover?.location || finalRecord.location,
             lat: isToy ? null : cover?.lat ?? finalRecord.lat,
@@ -628,6 +690,18 @@ export default function App() {
         }
       }
 
+      const resolvedOriginalFile = originalFile || targetDraft.originalFile || null;
+      const resolvedOriginalSize =
+        Number(originalFileSize) ||
+        Number(targetDraft.originalFileSize) ||
+        Number(resolvedOriginalFile?.size) ||
+        finalRecord.originalFileSize ||
+        null;
+      const resolvedCaptureSource =
+        normalizeCaptureSource(captureSource || targetDraft.captureSource) ||
+        finalRecord.captureSource ||
+        null;
+
       const activeUser = auth.currentUser || currentUserRef.current;
       let savedRecord = finalRecord;
       try {
@@ -638,6 +712,9 @@ export default function App() {
             imageDataUrl: finalRecord.imageUrl || resolvedImageUrl,
             thumbDataUrl: finalRecord.thumbUrl || resolvedThumbUrl,
             imageHash: finalRecord.imageHash || resolvedImageHash,
+            originalFile: resolvedOriginalFile,
+            originalFileSize: resolvedOriginalSize,
+            captureSource: resolvedCaptureSource,
           }
         );
       } catch (err) {
@@ -724,6 +801,16 @@ export default function App() {
             imageDataUrl: preparedMedia.imageDataUrl || '',
             thumbDataUrl: preparedMedia.thumbDataUrl || '',
             imageHash: preparedMedia.imageHash || '',
+            originalFile:
+              preparedMedia.originalFile || draftRef.current?.originalFile || null,
+            originalFileSize:
+              preparedMedia.originalFileSize ||
+              draftRef.current?.originalFileSize ||
+              null,
+            captureSource:
+              preparedMedia.captureSource ||
+              draftRef.current?.captureSource ||
+              null,
           },
           activeUser?.uid || null
         );
@@ -866,6 +953,12 @@ export default function App() {
         photoDataUrl: analyzingDraft.photoDataUrl,
         aiBase64: analyzingDraft.aiBase64,
         mimeType: analyzingDraft.mimeType,
+        captureSource: analyzingDraft.captureSource || 'camera',
+        originalFile: analyzingDraft.originalFile || null,
+        originalFileSize:
+          analyzingDraft.originalFileSize ||
+          analyzingDraft.originalFile?.size ||
+          null,
         locInfo: {
           lat: analyzingDraft.lat,
           lng: analyzingDraft.lng,
@@ -1069,7 +1162,14 @@ export default function App() {
   );
 
   const handleCapturedFileOrBlob = useCallback(
-    async (fileOrBlob) => {
+    async (fileOrBlob, { captureSource = 'camera' } = {}) => {
+      const normalizedSource = normalizeCaptureSource(captureSource) || 'camera';
+      const originalFile =
+        fileOrBlob && typeof Blob !== 'undefined' && fileOrBlob instanceof Blob
+          ? fileOrBlob
+          : null;
+      const originalFileSize = Number(originalFile?.size) || null;
+
       // 1. Lokálna kontrola ostrosti a jasu (src/image-quality.js)
       const [qualityCheck, compressed] = await Promise.all([
         checkImageQuality(fileOrBlob),
@@ -1087,6 +1187,9 @@ export default function App() {
           photoDataUrl,
           thumbDataUrl: thumbDataUrl || '',
           imageHash: resolvedImageHash,
+          originalFile,
+          originalFileSize,
+          captureSource: normalizedSource,
           aiBase64: '',
           mimeType,
           analyzing: false,
@@ -1117,6 +1220,9 @@ export default function App() {
           photoDataUrl,
           thumbDataUrl: thumbDataUrl || '',
           imageHash: resolvedImageHash,
+          originalFile,
+          originalFileSize,
+          captureSource: normalizedSource,
           aiBase64,
           mimeType,
           analyzing: false,
@@ -1140,6 +1246,9 @@ export default function App() {
         photoDataUrl,
         thumbDataUrl: thumbDataUrl || '',
         imageHash: resolvedImageHash,
+        originalFile,
+        originalFileSize,
+        captureSource: normalizedSource,
         aiBase64,
         mimeType,
         analyzing: true,
@@ -1231,6 +1340,9 @@ export default function App() {
           photoDataUrl,
           aiBase64,
           mimeType,
+          captureSource: normalizedSource,
+          originalFile,
+          originalFileSize,
           locInfo,
           toastMessage:
             'Stratil sa signál — stroj zaparkoval na Parkovisku! 🅿️',
@@ -1431,34 +1543,20 @@ export default function App() {
   }, [startCameraStream]);
 
   const captureFrameFromLiveCamera = useCallback(
-    async (videoEl) => {
-      if (cameraCapturingRef.current || !activeCameraStreamRef.current) return;
-      if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight) {
-        showToast('Fotoaparát sa ešte pripravuje, skús o sekundu.');
-        return;
-      }
+    async (videoEl, streamArg = null) => {
+      const activeStream = streamArg || activeCameraStreamRef.current;
+      if (cameraCapturingRef.current || !activeStream) return;
 
       setCameraCapturing(true);
       try {
-        const canvas = document.createElement('canvas');
-        canvas.width = videoEl.videoWidth;
-        canvas.height = videoEl.videoHeight;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Nepodarilo sa zachytiť záber z kamery.');
-
-        if (cameraFacingModeRef.current === 'user') {
-          ctx.translate(canvas.width, 0);
-          ctx.scale(-1, 1);
-        }
-        ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-
-        const blob = await new Promise((resolve) =>
-          canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
-        );
-        if (!blob) throw new Error('Nepodarilo sa uložiť záber z kamery.');
+        const blob = await captureFullResCameraBlob({
+          stream: activeStream,
+          videoEl,
+          facingMode: cameraFacingModeRef.current || 'environment',
+        });
 
         closeCameraExperience();
-        await handleCapturedFileOrBlob(blob);
+        await handleCapturedFileOrBlob(blob, { captureSource: 'camera' });
       } catch (err) {
         setCameraCapturing(false);
         showToast(err?.message || 'Nepodarilo sa odfotiť záber.');
@@ -1504,6 +1602,10 @@ export default function App() {
       photoDataUrl: item.photoDataUrl,
       aiBase64: item.aiBase64,
       mimeType: item.mimeType || 'image/jpeg',
+      captureSource: normalizeCaptureSource(item.captureSource) || 'camera',
+      originalFile: item.originalBlob || null,
+      originalFileSize:
+        Number(item.originalFileSize) || Number(item.originalBlob?.size) || null,
       analyzing: false,
       reviewMode: null,
       createdAt: item.createdAt || Date.now(),
@@ -1976,17 +2078,20 @@ export default function App() {
 
     const nativeCameraInput = document.getElementById('camera-capture-input');
     const galleryUploadInput = document.getElementById('gallery-upload-input');
+    if (galleryUploadInput) {
+      galleryUploadInput.disabled = !allowFileUploadRef.current;
+    }
     const handleNativeCameraChange = async (e) => {
       const file = e.target.files?.[0];
       e.target.value = '';
       if (!file) return;
-      await handleCapturedFileOrBlob(file);
+      await handleCapturedFileOrBlob(file, { captureSource: 'camera' });
     };
     const handleGalleryUploadChange = async (e) => {
       const file = e.target.files?.[0];
       e.target.value = '';
       if (!file || !allowFileUploadRef.current) return;
-      await handleCapturedFileOrBlob(file);
+      await handleCapturedFileOrBlob(file, { captureSource: 'gallery-test' });
     };
 
     window.addEventListener('online', handleOnline);
@@ -2303,6 +2408,11 @@ export default function App() {
       legoInfo: m.legoInfo ?? null,
       photoDataUrl: activeEntry.imageUrl || activeEntry.photo || m.imageUrl || m.photo,
       thumbDataUrl: activeEntry.thumbUrl || m.thumbUrl || '',
+      originalPhotoUrl: activeEntry.originalPhotoUrl || m.originalPhotoUrl || '',
+      originalFileSize: activeEntry.originalFileSize || m.originalFileSize || null,
+      originalStoragePath:
+        activeEntry.originalStoragePath || m.originalStoragePath || '',
+      captureSource: activeEntry.captureSource || m.captureSource || null,
       imageHash: activeEntry.imageHash || m.imageHash || '',
       aiBase64: '',
       mimeType: 'image/jpeg',
@@ -2684,11 +2794,18 @@ export default function App() {
           onSaveToGallery={(m, activeEntry) => {
             triggerHaptic(16);
             const target = m || activeMachine;
-            savePhotoToDeviceGallery(
-              activeEntry?.imageUrl || activeEntry?.photo || target.imageUrl || target.photo,
-              target.exactName || target.name || 'stroj',
-              showToast
-            );
+            const downloadTarget =
+              activeEntry?.originalPhotoUrl ||
+              target.originalPhotoUrl ||
+              activeEntry?.imageUrl ||
+              activeEntry?.photo ||
+              target.imageUrl ||
+              target.photo;
+            const suffix =
+              activeEntry?.originalPhotoUrl || target.originalPhotoUrl
+                ? `${target.exactName || target.name || 'stroj'}-original`
+                : target.exactName || target.name || 'stroj';
+            savePhotoToDeviceGallery(downloadTarget, suffix, showToast);
           }}
           onEdit={(m, entryIdx = 0) =>
             handleEditMachine(m || activeMachine, entryIdx)
@@ -2796,10 +2913,11 @@ export default function App() {
             confirmParkedPhotoToGarage(id);
           }}
           onSaveToGallery={(item) => {
-            if (!item?.photoDataUrl) return;
+            const targetPhoto = item?.originalBlob || item?.photoDataUrl;
+            if (!targetPhoto) return;
             triggerHaptic(16);
             savePhotoToDeviceGallery(
-              item.photoDataUrl,
+              targetPhoto,
               item.pendingConfirmDraft?.exactName || 'zaparkovany-stroj',
               showToast
             );
@@ -2889,6 +3007,14 @@ export default function App() {
           machine={lightboxMachine}
           initialIndex={lightboxInitialIndex}
           onClose={() => setLightboxMachine(null)}
+          onDownloadOriginal={(url, label) => {
+            triggerHaptic(16);
+            savePhotoToDeviceGallery(
+              url,
+              `${label || 'stroj'}-original`,
+              showToast
+            );
+          }}
         />
       )}
 
@@ -2972,7 +3098,7 @@ export default function App() {
               }}
               className="w-full min-h-[54px] border-0 rounded-[18px] px-4 text-[0.98rem] font-black cursor-pointer btn-3d-orange inline-flex items-center justify-center gap-2"
             >
-              <span aria-hidden="true">📷</span>
+              <SvgIcon name="ui-camera" className="w-6 h-6" />
               <span>Odfotiť kamerou</span>
             </button>
             <button
@@ -2984,7 +3110,7 @@ export default function App() {
               }}
               className="w-full min-h-[54px] border-0 rounded-[18px] px-4 text-[0.98rem] font-black cursor-pointer btn-3d-yellow inline-flex items-center justify-center gap-2"
             >
-              <span aria-hidden="true">📁</span>
+              <SvgIcon name="ui-photo-library" className="w-6 h-6" />
               <span>Vybrať fotku z PC / telefónu</span>
             </button>
             <button
@@ -3021,9 +3147,9 @@ export default function App() {
             triggerHaptic(16);
             flipLiveCamera();
           }}
-          onCapture={(videoEl) => {
+          onCapture={(videoEl, streamArg) => {
             triggerHaptic(26);
-            captureFrameFromLiveCamera(videoEl);
+            captureFrameFromLiveCamera(videoEl, streamArg);
           }}
           onPickFromFile={() => {
             triggerHaptic(18);

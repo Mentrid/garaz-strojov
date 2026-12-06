@@ -3,6 +3,7 @@ import {
   getSubcategoryMeta,
   getRankTitleForCategory,
   normalizeSlovakKey,
+  getMachineEntries,
 } from '../categories.js';
 
 export const MAX_NICKNAME_LENGTH = 14;
@@ -246,9 +247,12 @@ export async function savePhotoToDeviceGallery(photoUrl, label = 'stroj', onToas
   const filename = `garaz-${safeBase}-${stamp}.jpg`;
 
   try {
-    // Synchronous conversion for data: URLs preserves mobile user-gesture activation for navigator.share
-    let blob = dataUrlToBlob(photoUrl);
-    if (!blob) {
+    // Synchronous conversion for data: URLs (or raw Blobs) preserves mobile user-gesture activation for navigator.share
+    let blob =
+      typeof Blob !== 'undefined' && photoUrl instanceof Blob
+        ? photoUrl
+        : dataUrlToBlob(photoUrl);
+    if (!blob && typeof photoUrl === 'string') {
       try {
         const res = await fetch(photoUrl, { mode: 'cors' });
         if (res.ok) {
@@ -296,6 +300,8 @@ export async function savePhotoToDeviceGallery(photoUrl, label = 'stroj', onToas
       return;
     }
 
+    if (typeof photoUrl !== 'string') return;
+
     // Fallback for remote HTTPS URLs when CORS blocks fetch() (e.g. Firebase Storage without GCS CORS)
     const link = document.createElement('a');
     link.href = photoUrl;
@@ -312,3 +318,134 @@ export async function savePhotoToDeviceGallery(photoUrl, label = 'stroj', onToas
     onToast?.('Nepodarilo sa uložiť fotku do galérie');
   }
 }
+
+/**
+ * Naformátuje veľkosť súboru v bajtoch na čitateľný text (napr. „4,2 MB“ alebo „820 KB“).
+ */
+export function formatFileSizeMb(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  if (num >= 1024 * 1024) {
+    const mb = num / (1024 * 1024);
+    return `${mb.toFixed(1).replace('.', ',')} MB`;
+  }
+  const kb = Math.max(1, Math.round(num / 1024));
+  return `${kb} KB`;
+}
+
+/**
+ * Určí zdroj fotografie pre celoobrazovkový lightbox s bezpečným fallbackom:
+ * `originalPhotoUrl || photoUrl` (t. j. `imageUrl || photoUrl || photo`).
+ */
+export function resolveMachinePhotoForLightbox(machine, entryIndex = 0) {
+  if (!machine || typeof machine !== 'object') {
+    return {
+      activeEntry: null,
+      originalPhotoUrl: '',
+      fallbackPhotoUrl: '',
+      displayUrl: '',
+      hasOriginal: false,
+      originalFileSize: null,
+    };
+  }
+  const entries = getMachineEntries(machine);
+  const safeIdx = Math.max(
+    0,
+    Math.min(Number(entryIndex) || 0, Math.max(0, entries.length - 1))
+  );
+  const activeEntry = entries[safeIdx] || {
+    photo: machine.photo || machine.photoUrl || machine.imageUrl || '',
+    imageUrl: machine.imageUrl || machine.photoUrl || machine.photo || '',
+    originalPhotoUrl: machine.originalPhotoUrl || '',
+    originalFileSize: machine.originalFileSize || null,
+    location: machine.location,
+    createdAt: machine.createdAt,
+  };
+
+  const originalPhotoUrl =
+    (typeof activeEntry.originalPhotoUrl === 'string' &&
+      activeEntry.originalPhotoUrl.trim()) ||
+    (safeIdx === 0 && typeof machine.originalPhotoUrl === 'string'
+      ? machine.originalPhotoUrl.trim()
+      : '') ||
+    '';
+  const fallbackPhotoUrl =
+    activeEntry.imageUrl ||
+    activeEntry.photoUrl ||
+    activeEntry.photo ||
+    machine.imageUrl ||
+    machine.photoUrl ||
+    machine.photo ||
+    '';
+  const parsedSize =
+    Number(activeEntry.originalFileSize) ||
+    (safeIdx === 0 ? Number(machine.originalFileSize) : 0) ||
+    0;
+
+  return {
+    activeEntry,
+    originalPhotoUrl,
+    fallbackPhotoUrl,
+    displayUrl: originalPhotoUrl || fallbackPhotoUrl,
+    hasOriginal: Boolean(originalPhotoUrl),
+    originalFileSize:
+      Number.isFinite(parsedSize) && parsedSize > 0 ? Math.round(parsedSize) : null,
+  };
+}
+
+/**
+ * Zachytí fotografiu zo živého fotoaparátu v plnom rozlíšení snímača cez `ImageCapture.takePhoto()`,
+ * ak ho prehliadač podporuje; inak použije bezpečný fallback cez `<canvas>`.
+ */
+export async function captureFullResCameraBlob({
+  stream = null,
+  videoEl = null,
+  facingMode = 'environment',
+  ImageCaptureCtor = typeof window !== 'undefined'
+    ? window.ImageCapture
+    : typeof globalThis !== 'undefined'
+    ? globalThis.ImageCapture
+    : undefined,
+} = {}) {
+  const track = stream?.getVideoTracks?.()?.[0] || null;
+  if (track && typeof ImageCaptureCtor === 'function') {
+    try {
+      const imageCapture = new ImageCaptureCtor(track);
+      if (typeof imageCapture?.takePhoto === 'function') {
+        const photoBlob = await imageCapture.takePhoto();
+        if (photoBlob && photoBlob.size > 0) {
+          return photoBlob;
+        }
+      }
+    } catch {
+      // Fallback na canvas zachytenie z video elementu nižšie
+    }
+  }
+
+  if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight) {
+    throw new Error('Fotoaparát sa ešte pripravuje, skús o sekundu.');
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = videoEl.videoWidth;
+  canvas.height = videoEl.videoHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Nepodarilo sa zachytiť záber z kamery.');
+  }
+
+  if (facingMode === 'user') {
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+
+  const blob = await new Promise((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
+  );
+  if (!blob) {
+    throw new Error('Nepodarilo sa uložiť záber z kamery.');
+  }
+  return blob;
+}
+

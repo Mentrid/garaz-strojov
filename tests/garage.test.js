@@ -29,6 +29,7 @@ import {
   formatLegoInfo,
   normalizeLegoMetadata,
   getIdentificationMatchStatus,
+  normalizeCaptureSource,
 } from '../src/categories.js';
 import {
   AI_IMAGE_MAX_DIM,
@@ -44,9 +45,14 @@ import {
   prepareMachineForFirestore,
   uploadMachineMediaToStorage,
   upgradeMachineMediaInBackground,
+  deleteMachineFromDB,
+  deleteMachineOriginalsFromStorage,
+  buildOriginalStoragePath,
+  collectOriginalStorageTargets,
   isStorageMarkedUnavailable,
   resetStorageAvailabilityForTests,
   STORAGE_UPLOAD_TIMEOUT_MS,
+  MAX_ORIGINAL_FILE_BYTES,
   setPendingStorageForTests,
   getLastSyncedUid,
   setLastSyncedUid,
@@ -75,6 +81,9 @@ import {
   formatParkedCountLabel,
   buildSwatchStyleObj,
   dataUrlToBlob,
+  formatFileSizeMb,
+  resolveMachinePhotoForLightbox,
+  captureFullResCameraBlob,
 } from '../src/utils/garageHelpers.js';
 import {
   computeDHashFromGrayscale,
@@ -3440,8 +3449,253 @@ test('imageUrlToAiBase64 decodes inline data URLs and fetched remote blobs, and 
   assert.match(appSrc, /manuallyVerified: isManualEditSave \? true : false/);
 });
 
+test('originalPhotoUrl upload, Firestore persistence, and deletion on machine removal (plus 20 MB storage.rules)', async () => {
+  assert.equal(MAX_ORIGINAL_FILE_BYTES, 20 * 1024 * 1024);
+  resetStorageAvailabilityForTests();
 
+  // 1. Canonical path & collision-safe path for merged photos
+  assert.equal(
+    buildOriginalStoragePath('uid-9', 'machine-42'),
+    'users/uid-9/originals/machine-42.jpg'
+  );
+  assert.equal(
+    buildOriginalStoragePath('uid-9', 'machine-42', {
+      entryId: 'entry-2',
+      existingPaths: ['users/uid-9/originals/machine-42.jpg'],
+    }),
+    'users/uid-9/originals/machine-42/entry-2.jpg'
+  );
 
+  // 2. uploadMachineMediaToStorage uploads optimized image + thumb AND uncompressed original blob
+  const rawOriginalBlob = new Blob([new Uint8Array(4096)], { type: 'image/jpeg' });
+  const uploadedOptimizedPaths = [];
+  const uploadedOriginalCalls = [];
+  const sampleMachine = {
+    id: 'machine-orig-1',
+    exactName: 'Liebherr R 926',
+    group: 'stavba',
+    category: 'Bagre',
+    imageUrl: 'data:image/jpeg;base64,OPTJPG',
+    thumbUrl: 'data:image/jpeg;base64,THUMBJPG',
+    captureSource: 'camera',
+    createdAt: 9000,
+  };
+
+  const upgraded = await uploadMachineMediaToStorage(
+    sampleMachine,
+    'uid-orig',
+    { originalFile: rawOriginalBlob, captureSource: 'camera' },
+    {
+      timeoutMs: 1000,
+      originalTimeoutMs: 1000,
+      uploadFn: async (storagePath) => {
+        uploadedOptimizedPaths.push(storagePath);
+        return `https://storage.example/${storagePath}`;
+      },
+      uploadOriginalFn: async (storagePath, blob, contentType) => {
+        uploadedOriginalCalls.push({ storagePath, size: blob.size, contentType });
+        return `https://storage.example/${storagePath}`;
+      },
+    }
+  );
+
+  assert.equal(uploadedOptimizedPaths.length, 2);
+  assert.equal(uploadedOriginalCalls.length, 1);
+  assert.equal(
+    uploadedOriginalCalls[0].storagePath,
+    'users/uid-orig/originals/machine-orig-1.jpg'
+  );
+  assert.equal(uploadedOriginalCalls[0].size, 4096);
+  assert.equal(uploadedOriginalCalls[0].contentType, 'image/jpeg');
+  assert.equal(
+    upgraded.originalPhotoUrl,
+    'https://storage.example/users/uid-orig/originals/machine-orig-1.jpg'
+  );
+  assert.equal(upgraded.originalFileSize, 4096);
+  assert.equal(
+    upgraded.originalStoragePath,
+    'users/uid-orig/originals/machine-orig-1.jpg'
+  );
+  assert.equal(upgraded.captureSource, 'camera');
+  assert.equal(
+    upgraded.entries[0].originalPhotoUrl,
+    'https://storage.example/users/uid-orig/originals/machine-orig-1.jpg'
+  );
+
+  // 3. prepareMachineForFirestore persists originalPhotoUrl, originalFileSize, captureSource and omits raw Blobs
+  const fsDoc = prepareMachineForFirestore(
+    { ...upgraded, originalFile: rawOriginalBlob },
+    'uid-orig'
+  );
+  assert.equal(
+    fsDoc.originalPhotoUrl,
+    'https://storage.example/users/uid-orig/originals/machine-orig-1.jpg'
+  );
+  assert.equal(fsDoc.originalFileSize, 4096);
+  assert.equal(fsDoc.captureSource, 'camera');
+  assert.equal(fsDoc.originalFile, undefined);
+  assert.equal(fsDoc.entries[0].originalPhotoUrl, upgraded.originalPhotoUrl);
+  assert.equal(fsDoc.entries[0].originalFileSize, 4096);
+  assert.equal(fsDoc.entries[0].captureSource, 'camera');
+
+  // 4. Merging & removing entries preserve originalPhotoUrl and captureSource per entry
+  const merged = buildMergedMachineRecord(upgraded, {
+    imageUrl: 'https://storage.example/users/uid-orig/machines/machine-orig-1/e2.jpg',
+    originalPhotoUrl:
+      'https://storage.example/users/uid-orig/originals/machine-orig-1/e2.jpg',
+    originalStoragePath: 'users/uid-orig/originals/machine-orig-1/e2.jpg',
+    originalFileSize: 6_200_000,
+    captureSource: 'gallery-test',
+    createdAt: 10000,
+  });
+  assert.equal(merged.entries.length, 2);
+  assert.equal(merged.captureSource, 'gallery-test');
+  assert.equal(merged.originalFileSize, 6_200_000);
+  const targets = collectOriginalStorageTargets(merged, 'uid-orig');
+  assert.deepEqual(targets.sort(), [
+    'users/uid-orig/originals/machine-orig-1.jpg',
+    'users/uid-orig/originals/machine-orig-1/e2.jpg',
+  ]);
+  const afterRemoveCover = removeEntryFromMachine(merged, 0);
+  assert.equal(afterRemoveCover.captureSource, 'camera');
+  assert.equal(afterRemoveCover.originalFileSize, 4096);
+
+  // 5. deleteMachineFromDB deletes Firestore doc AND corresponding original(s) from Firebase Storage
+  const deletedDocs = [];
+  const deletedOriginals = [];
+  await deleteMachineFromDB(merged.id, 'uid-orig', {
+    machine: merged,
+    skipIndexedDB: true,
+    skipTombstone: true,
+    deleteDocFn: async (uid, id) => {
+      deletedDocs.push({ uid, id });
+    },
+    deleteFn: async (target) => {
+      deletedOriginals.push(target);
+    },
+  });
+  assert.deepEqual(deletedDocs, [{ uid: 'uid-orig', id: 'machine-orig-1' }]);
+  assert.deepEqual(deletedOriginals.sort(), [
+    'users/uid-orig/originals/machine-orig-1.jpg',
+    'users/uid-orig/originals/machine-orig-1/e2.jpg',
+  ]);
+
+  // 6. deleteMachineOriginalsFromStorage ignores storage/object-not-found gracefully
+  const deletedFallback = await deleteMachineOriginalsFromStorage(
+    'nonexistent-machine',
+    'uid-orig',
+    {
+      deleteFn: async () => {
+        const err = new Error('Not found');
+        err.code = 'storage/object-not-found';
+        throw err;
+      },
+    }
+  );
+  assert.deepEqual(deletedFallback, []);
+
+  // 7. storage.rules allows up to 20 MB image/* under users/{userId}/originals/
+  const rules = fs.readFileSync(path.join(rootDir, 'storage.rules'), 'utf8');
+  assert.match(rules, /users\/\{userId\}\/originals\/\{allPaths=\*\*\}/);
+  assert.match(rules, /20 \* 1024 \* 1024/);
+  assert.match(rules, /request\.resource\.contentType\.matches\('image\/\.\*'\)/);
+  resetStorageAvailabilityForTests();
+});
+
+test('captureSource assignment, test-mode gallery blocking, ImageCapture.takePhoto(), and lightbox originalPhotoUrl || photoUrl fallback', async () => {
+  // 1. normalizeCaptureSource strictly distinguishes 'camera' vs 'gallery-test'
+  assert.equal(normalizeCaptureSource('camera'), 'camera');
+  assert.equal(normalizeCaptureSource('CAMERA'), 'camera');
+  assert.equal(normalizeCaptureSource('gallery-test'), 'gallery-test');
+  assert.equal(normalizeCaptureSource('gallery'), null);
+  assert.equal(normalizeCaptureSource('file'), null);
+  assert.equal(normalizeCaptureSource(null), null);
+
+  // 2. captureFullResCameraBlob uses ImageCapture.takePhoto() when available for full sensor resolution
+  const sensorBlob = new Blob([new Uint8Array(8192)], { type: 'image/jpeg' });
+  let takePhotoCalls = 0;
+  class FakeImageCapture {
+    constructor(track) {
+      this.track = track;
+    }
+    async takePhoto() {
+      takePhotoCalls += 1;
+      return sensorBlob;
+    }
+  }
+  const fakeStream = {
+    getVideoTracks: () => [{ id: 'video-track-1' }],
+  };
+  const captured = await captureFullResCameraBlob({
+    stream: fakeStream,
+    videoEl: null,
+    ImageCaptureCtor: FakeImageCapture,
+  });
+  assert.equal(takePhotoCalls, 1);
+  assert.equal(captured, sensorBlob);
+
+  // 3. Lightbox photo resolver prefers originalPhotoUrl and cleanly falls back to photoUrl / imageUrl / photo
+  const withOriginal = resolveMachinePhotoForLightbox({
+    id: 'm-lb-1',
+    imageUrl: 'https://cdn.example/optimized.jpg',
+    originalPhotoUrl: 'https://cdn.example/original-full.jpg',
+    originalFileSize: 4_404_019,
+  });
+  assert.equal(withOriginal.displayUrl, 'https://cdn.example/original-full.jpg');
+  assert.equal(withOriginal.fallbackPhotoUrl, 'https://cdn.example/optimized.jpg');
+  assert.equal(withOriginal.hasOriginal, true);
+  assert.equal(formatFileSizeMb(withOriginal.originalFileSize), '4,2 MB');
+
+  const withoutOriginalPhotoUrl = resolveMachinePhotoForLightbox({
+    id: 'm-lb-2',
+    photoUrl: 'https://cdn.example/fallback-photo-url.jpg',
+  });
+  assert.equal(
+    withoutOriginalPhotoUrl.displayUrl,
+    'https://cdn.example/fallback-photo-url.jpg'
+  );
+  assert.equal(withoutOriginalPhotoUrl.hasOriginal, false);
+
+  const withoutOriginalImageUrl = resolveMachinePhotoForLightbox({
+    id: 'm-lb-3',
+    imageUrl: 'https://cdn.example/optimized-only.jpg',
+  });
+  assert.equal(
+    withoutOriginalImageUrl.displayUrl,
+    'https://cdn.example/optimized-only.jpg'
+  );
+  assert.equal(withoutOriginalImageUrl.hasOriginal, false);
+  assert.equal(formatFileSizeMb(512_000), '500 KB');
+  assert.equal(formatFileSizeMb(0), '');
+
+  // 4. Source checks: captureSource tagging, ui-photo-library gating, and lightbox UI controls
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /captureSource: 'camera'/);
+  assert.match(appSrc, /captureSource: 'gallery-test'/);
+  assert.match(appSrc, /captureSourceModalOpen && allowFileUpload/);
+  assert.match(appSrc, /galleryInput\.disabled = !allowFileUpload/);
+  assert.match(appSrc, /name="ui-photo-library"/);
+
+  const camSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/LiveCameraModal.jsx'),
+    'utf8'
+  );
+  assert.match(camSrc, /captureFullResCameraBlob/);
+  assert.match(camSrc, /allowFileUpload && onPickFromFile/);
+  assert.match(camSrc, /name="ui-photo-library"/);
+
+  const detailSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/MachineDetailModal.jsx'),
+    'utf8'
+  );
+  assert.match(detailSrc, /resolveMachinePhotoForLightbox/);
+  assert.match(detailSrc, /id="lightbox-loading-indicator"/);
+  assert.match(detailSrc, /id="btn-lightbox-close"/);
+  assert.match(detailSrc, /id="btn-lightbox-zoom"/);
+  assert.match(detailSrc, /id="btn-lightbox-download-original"/);
+  assert.match(detailSrc, /e\.key === 'Escape'/);
+  assert.match(detailSrc, /Stiahnuť originál/);
+});
 
 
 

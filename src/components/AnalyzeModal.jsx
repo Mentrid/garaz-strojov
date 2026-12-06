@@ -551,7 +551,14 @@ export default function AnalyzeModal({
         (await computeDHashFromDataUrl(
           prepared.imageDataUrl || draft.photoDataUrl
         ));
-      await onSave({ ...prepared, imageHash });
+      await onSave({
+        ...prepared,
+        imageHash,
+        originalFile: draft.originalFile || null,
+        originalFileSize:
+          draft.originalFileSize || draft.originalFile?.size || null,
+        captureSource: draft.captureSource || null,
+      });
     } finally {
       setIsSaving(false);
     }
@@ -583,6 +590,10 @@ export default function AnalyzeModal({
       await onReplaceDuplicate(draft.duplicateMatch, {
         ...prepared,
         imageHash,
+        originalFile: draft.originalFile || null,
+        originalFileSize:
+          draft.originalFileSize || draft.originalFile?.size || null,
+        captureSource: draft.captureSource || null,
       });
     } finally {
       setIsSaving(false);

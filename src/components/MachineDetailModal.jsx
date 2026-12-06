@@ -11,14 +11,49 @@ import {
   isToyRecord,
   buildSwatchStyleObj,
   formatShortTimestamp,
+  formatFileSizeMb,
+  resolveMachinePhotoForLightbox,
 } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
 import AiDiagnosticsPanel from './AiDiagnosticsPanel.jsx';
 
-export function PhotoLightboxModal({ machine, initialIndex = 0, onClose }) {
+function clampZoom(val) {
+  return Math.max(1, Math.min(5, val));
+}
+
+function touchDistance(t1, t2) {
+  const dx = t1.clientX - t2.clientX;
+  const dy = t1.clientY - t2.clientY;
+  return Math.hypot(dx, dy);
+}
+
+export function PhotoLightboxModal({
+  machine,
+  initialIndex = 0,
+  onClose,
+  onDownloadOriginal,
+}) {
   const entries = getMachineEntries(machine);
   const [activeIndex, setActiveIndex] = useState(initialIndex);
-  const touchStartRef = useRef(null);
+  const [zoomScale, setZoomScale] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [naturalDims, setNaturalDims] = useState({ width: 0, height: 0 });
+  const [originalLoadedUrl, setOriginalLoadedUrl] = useState('');
+  const [originalErrorUrl, setOriginalErrorUrl] = useState('');
+
+  const imgRef = useRef(null);
+  const stageRef = useRef(null);
+  const gestureRef = useRef({
+    mode: 'idle',
+    startX: 0,
+    startY: 0,
+    startPanX: 0,
+    startPanY: 0,
+    pinchStartDist: 0,
+    pinchStartScale: 1,
+    moved: false,
+    lastTapAt: 0,
+  });
 
   useEffect(() => {
     setActiveIndex(
@@ -26,9 +61,23 @@ export function PhotoLightboxModal({ machine, initialIndex = 0, onClose }) {
     );
   }, [machine?.id, initialIndex, entries.length]);
 
+  // Reset zoom/pan when changing photo or machine
   useEffect(() => {
-    if (!machine || entries.length <= 1) return;
+    setZoomScale(1);
+    setPan({ x: 0, y: 0 });
+    setNaturalDims({ width: 0, height: 0 });
+  }, [machine?.id, activeIndex]);
+
+  useEffect(() => {
+    if (!machine) return;
     const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (entries.length <= 1 || zoomScale > 1.05) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         setActiveIndex((prev) => (prev > 0 ? prev - 1 : entries.length - 1));
@@ -37,20 +86,36 @@ export function PhotoLightboxModal({ machine, initialIndex = 0, onClose }) {
         setActiveIndex((prev) => (prev < entries.length - 1 ? prev + 1 : 0));
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [machine, entries.length]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [machine, entries.length, onClose, zoomScale]);
 
   if (!machine) return null;
 
   const safeIdx = Math.max(0, Math.min(activeIndex, Math.max(0, entries.length - 1)));
-  const activeEntry = entries[safeIdx] || {
+  const photoSource = resolveMachinePhotoForLightbox(machine, safeIdx);
+  const activeEntry = photoSource.activeEntry || {
     photo: machine.photo,
+    imageUrl: machine.imageUrl,
     location: machine.location,
     createdAt: machine.createdAt,
   };
+
   const exactName = machine.exactName || machine.name || 'Stroj';
   const tsLabel = formatShortTimestamp(activeEntry.createdAt);
+  const hasOriginal = Boolean(
+    photoSource.originalPhotoUrl &&
+      originalErrorUrl !== photoSource.originalPhotoUrl
+  );
+  const activeFullSrc = hasOriginal
+    ? photoSource.originalPhotoUrl
+    : photoSource.fallbackPhotoUrl;
+  const isDownloadingOriginal = Boolean(
+    hasOriginal &&
+      photoSource.originalPhotoUrl !== photoSource.fallbackPhotoUrl &&
+      originalLoadedUrl !== photoSource.originalPhotoUrl
+  );
+  const sizeLabel = formatFileSizeMb(photoSource.originalFileSize);
 
   const goPrev = () => {
     setActiveIndex((prev) => (prev > 0 ? prev - 1 : entries.length - 1));
@@ -59,102 +124,368 @@ export function PhotoLightboxModal({ machine, initialIndex = 0, onClose }) {
     setActiveIndex((prev) => (prev < entries.length - 1 ? prev + 1 : 0));
   };
 
+  const compute100PercentScale = () => {
+    const imgEl = imgRef.current;
+    if (imgEl && imgEl.naturalWidth > 0 && imgEl.clientWidth > 0) {
+      const ratio = imgEl.naturalWidth / imgEl.clientWidth;
+      return clampZoom(ratio > 1.25 ? ratio : 2.2);
+    }
+    return 2.2;
+  };
+
+  const toggleZoom100 = () => {
+    if (zoomScale > 1.05) {
+      setZoomScale(1);
+      setPan({ x: 0, y: 0 });
+    } else {
+      setZoomScale(compute100PercentScale());
+      setPan({ x: 0, y: 0 });
+    }
+  };
+
+  const handleStageTouchStart = (e) => {
+    const touches = e.touches;
+    if (!touches || touches.length === 0) return;
+
+    if (touches.length >= 2) {
+      gestureRef.current = {
+        ...gestureRef.current,
+        mode: 'pinch',
+        pinchStartDist: Math.max(10, touchDistance(touches[0], touches[1])),
+        pinchStartScale: zoomScale,
+        moved: true,
+      };
+      return;
+    }
+
+    const t = touches[0];
+    gestureRef.current = {
+      ...gestureRef.current,
+      mode: zoomScale > 1.05 ? 'pan' : 'swipe',
+      startX: t.clientX,
+      startY: t.clientY,
+      startPanX: pan.x,
+      startPanY: pan.y,
+      moved: false,
+    };
+  };
+
+  const handleStageTouchMove = (e) => {
+    const touches = e.touches;
+    if (!touches || touches.length === 0) return;
+    const g = gestureRef.current;
+
+    if (g.mode === 'pinch' && touches.length >= 2) {
+      const dist = touchDistance(touches[0], touches[1]);
+      const nextScale = clampZoom((dist / g.pinchStartDist) * g.pinchStartScale);
+      setZoomScale(nextScale);
+      if (nextScale <= 1.02) {
+        setPan({ x: 0, y: 0 });
+      }
+      g.moved = true;
+      return;
+    }
+
+    if (g.mode === 'pan' && touches.length === 1) {
+      const dx = touches[0].clientX - g.startX;
+      const dy = touches[0].clientY - g.startY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+        g.moved = true;
+      }
+      setPan({ x: g.startPanX + dx, y: g.startPanY + dy });
+    }
+  };
+
+  const handleStageTouchEnd = (e) => {
+    const g = gestureRef.current;
+    if (g.mode === 'pinch') {
+      if ((e.touches?.length || 0) < 2) {
+        g.mode = 'idle';
+        if (zoomScale <= 1.05) {
+          setZoomScale(1);
+          setPan({ x: 0, y: 0 });
+        }
+      }
+      return;
+    }
+
+    const endTouch = e.changedTouches?.[0];
+    if (g.mode === 'swipe' && endTouch && entries.length > 1) {
+      const dx = endTouch.clientX - g.startX;
+      const dy = endTouch.clientY - g.startY;
+      if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy)) {
+        g.moved = true;
+        g.mode = 'idle';
+        if (dx < 0) goNext();
+        else goPrev();
+        return;
+      }
+    }
+
+    if (!g.moved && e.target === imgRef.current) {
+      const now = Date.now();
+      if (now - g.lastTapAt < 300) {
+        g.lastTapAt = 0;
+        toggleZoom100();
+      } else {
+        g.lastTapAt = now;
+      }
+    }
+    g.mode = 'idle';
+  };
+
+  const handleStageMouseDown = (e) => {
+    if (zoomScale <= 1.05 || e.button !== 0) return;
+    e.preventDefault();
+    gestureRef.current = {
+      ...gestureRef.current,
+      mode: 'mouse-pan',
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: pan.x,
+      startPanY: pan.y,
+      moved: false,
+    };
+  };
+
+  const handleStageMouseMove = (e) => {
+    const g = gestureRef.current;
+    if (g.mode !== 'mouse-pan') return;
+    const dx = e.clientX - g.startX;
+    const dy = e.clientY - g.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      g.moved = true;
+    }
+    setPan({ x: g.startPanX + dx, y: g.startPanY + dy });
+  };
+
+  const handleStageMouseUp = () => {
+    if (gestureRef.current.mode === 'mouse-pan') {
+      gestureRef.current.mode = 'idle';
+    }
+  };
+
+  const handleStageWheel = (e) => {
+    if (!e.ctrlKey && zoomScale <= 1.05 && e.deltaY > 0) return;
+    const factor = e.deltaY < 0 ? 1.18 : 0.85;
+    setZoomScale((prev) => {
+      const next = clampZoom(prev * factor);
+      if (next <= 1.02) {
+        setPan({ x: 0, y: 0 });
+        return 1;
+      }
+      return next;
+    });
+  };
+
+  const handleBackdropClick = (e) => {
+    if (gestureRef.current.moved) {
+      gestureRef.current.moved = false;
+      return;
+    }
+    if (e.target === e.currentTarget || e.target === stageRef.current) {
+      onClose();
+    }
+  };
+
+  const isZoomed = zoomScale > 1.05;
+  const zoomPctLabel = `${Math.round(zoomScale * 100)} %`;
+
   return (
     <div
       id="lightbox-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Zväčšená fotka stroja"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="absolute inset-0 z-[65] bg-[#0a0c10]/94 backdrop-blur-md flex flex-col justify-between px-[18px] pt-[calc(16px+env(safe-area-inset-top,0px))] pb-[calc(20px+env(safe-area-inset-bottom,0px))]"
+      aria-label="Celoobrazovkový náhľad fotografie stroja"
+      onClick={handleBackdropClick}
+      className="fixed inset-0 z-[85] bg-[#05070b]/96 backdrop-blur-md flex flex-col justify-between px-4 pt-[calc(14px+env(safe-area-inset-top,0px))] pb-[calc(18px+env(safe-area-inset-bottom,0px))]"
     >
-      <div className="flex items-center justify-between gap-3">
+      {/* Horná lišta */}
+      <div className="flex items-center justify-between gap-2.5 z-[3]">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="text-[1.05rem] font-black text-white truncate">
+          <div className="text-[1rem] font-black text-white truncate">
             {exactName}
           </div>
           {entries.length > 1 && (
-            <span className="px-2 py-0.5 rounded-full bg-white/15 text-white text-[0.76rem] font-black shrink-0">
+            <span className="px-2 py-0.5 rounded-full bg-white/15 text-white text-[0.74rem] font-black shrink-0">
               {safeIdx + 1} / {entries.length}
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="border-0 rounded-[16px] bg-elevated text-ink px-3.5 py-2.5 text-[0.86rem] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-        >
-          <SvgIcon name="ui-back" className="w-[18px] h-[18px]" />
-          <span>Späť</span>
-        </button>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            id="btn-lightbox-zoom"
+            type="button"
+            onClick={toggleZoom100}
+            aria-label={isZoomed ? 'Prispôsobiť obrazovke' : 'Zobraziť v 100 % rozlíšení'}
+            title={isZoomed ? 'Prispôsobiť obrazovke' : 'Priblížiť na 100 %'}
+            className="border border-white/20 rounded-full bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 text-[0.78rem] font-extrabold inline-flex items-center gap-1 cursor-pointer backdrop-blur-sm"
+          >
+            <span>{isZoomed ? `Prispôsobiť (${zoomPctLabel})` : '🔍 100 %'}</span>
+          </button>
+
+          <button
+            id="btn-lightbox-close"
+            type="button"
+            onClick={onClose}
+            aria-label="Zavrieť náhľad"
+            title="Zavrieť (Escape)"
+            className="w-10 h-10 border border-white/25 rounded-full bg-white/12 hover:bg-white/25 text-white text-[1.45rem] font-black leading-none inline-flex items-center justify-center cursor-pointer shrink-0 backdrop-blur-sm"
+          >
+            ×
+          </button>
+        </div>
       </div>
 
+      {/* Hlavná plocha obrázka s podporou priblíženia / pinch-to-zoom */}
       <div
-        className="relative flex-1 flex items-center justify-center py-3 select-none"
-        onTouchStart={(e) => {
-          if (entries.length <= 1 || !e.touches?.[0]) return;
-          touchStartRef.current = {
-            x: e.touches[0].clientX,
-            y: e.touches[0].clientY,
-          };
-        }}
-        onTouchEnd={(e) => {
-          if (!touchStartRef.current || entries.length <= 1) return;
-          const endTouch = e.changedTouches?.[0];
-          if (!endTouch) {
-            touchStartRef.current = null;
-            return;
-          }
-          const dx = endTouch.clientX - touchStartRef.current.x;
-          const dy = endTouch.clientY - touchStartRef.current.y;
-          touchStartRef.current = null;
-          if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy)) {
-            if (dx < 0) goNext();
-            else goPrev();
-          }
-        }}
+        ref={stageRef}
+        onClick={handleBackdropClick}
+        onTouchStart={handleStageTouchStart}
+        onTouchMove={handleStageTouchMove}
+        onTouchEnd={handleStageTouchEnd}
+        onMouseDown={handleStageMouseDown}
+        onMouseMove={handleStageMouseMove}
+        onMouseUp={handleStageMouseUp}
+        onMouseLeave={handleStageMouseUp}
+        onWheel={handleStageWheel}
+        className={`relative flex-1 min-h-0 flex items-center justify-center py-3 select-none overflow-hidden touch-none ${
+          isZoomed ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
+        }`}
       >
-        {entries.length > 1 && (
+        {entries.length > 1 && !isZoomed && (
           <button
             type="button"
-            onClick={goPrev}
+            onClick={(e) => {
+              e.stopPropagation();
+              goPrev();
+            }}
             aria-label="Predchádzajúca fotka"
-            className="absolute left-1 top-1/2 -translate-y-1/2 z-[2] w-10 h-10 rounded-full border border-white/25 bg-black/65 text-white text-[1.45rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5"
+            className="absolute left-1 top-1/2 -translate-y-1/2 z-[3] w-10 h-10 rounded-full border border-white/25 bg-black/65 text-white text-[1.45rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5"
           >
             ‹
           </button>
         )}
 
+        {/* Jemný náhľad pod originálom kým sa sťahuje veľký súbor */}
+        {isDownloadingOriginal && photoSource.fallbackPhotoUrl && (
+          <img
+            src={photoSource.fallbackPhotoUrl}
+            alt=""
+            aria-hidden="true"
+            className="absolute max-w-full max-h-[78dvh] rounded-[18px] object-contain opacity-65 pointer-events-none"
+          />
+        )}
+
         <img
-          src={
-            activeEntry.imageUrl ||
-            activeEntry.photo ||
-            machine.imageUrl ||
-            machine.photo
-          }
+          ref={imgRef}
+          src={activeFullSrc}
           alt={exactName}
-          className="max-w-full max-h-[74dvh] rounded-[22px] object-contain shadow-2xl"
+          draggable={false}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            toggleZoom100();
+          }}
+          onLoad={(e) => {
+            const imgEl = e.currentTarget;
+            setNaturalDims({
+              width: imgEl.naturalWidth || 0,
+              height: imgEl.naturalHeight || 0,
+            });
+            if (hasOriginal && activeFullSrc === photoSource.originalPhotoUrl) {
+              setOriginalLoadedUrl(photoSource.originalPhotoUrl);
+            }
+          }}
+          onError={() => {
+            if (hasOriginal && activeFullSrc === photoSource.originalPhotoUrl) {
+              setOriginalErrorUrl(photoSource.originalPhotoUrl);
+            }
+          }}
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoomScale})`,
+            transition:
+              gestureRef.current.mode === 'idle'
+                ? 'transform 160ms ease-out, opacity 200ms ease-out'
+                : 'none',
+          }}
+          className={`relative z-[1] max-w-full max-h-[78dvh] rounded-[18px] object-contain shadow-2xl will-change-transform ${
+            isDownloadingOriginal ? 'opacity-0' : 'opacity-100'
+          }`}
         />
 
-        {entries.length > 1 && (
+        {isDownloadingOriginal && (
+          <div
+            id="lightbox-loading-indicator"
+            role="status"
+            aria-live="polite"
+            className="absolute z-[4] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-4 py-2 rounded-full bg-black/80 border border-white/20 text-white text-[0.8rem] font-extrabold inline-flex items-center gap-2 backdrop-blur-md pointer-events-none"
+          >
+            <span
+              className="w-4 h-4 rounded-full border-2 border-white/30 border-t-brand-yellow animate-spin shrink-0"
+              aria-hidden="true"
+            />
+            <span>
+              Načítavam originál{sizeLabel ? ` (${sizeLabel})` : '...'}
+            </span>
+          </div>
+        )}
+
+        {entries.length > 1 && !isZoomed && (
           <button
             type="button"
-            onClick={goNext}
+            onClick={(e) => {
+              e.stopPropagation();
+              goNext();
+            }}
             aria-label="Ďalšia fotka"
-            className="absolute right-1 top-1/2 -translate-y-1/2 z-[2] w-10 h-10 rounded-full border border-white/25 bg-black/65 text-white text-[1.45rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5"
+            className="absolute right-1 top-1/2 -translate-y-1/2 z-[3] w-10 h-10 rounded-full border border-white/25 bg-black/65 text-white text-[1.45rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5"
           >
             ›
           </button>
         )}
       </div>
 
-      <div className="text-center text-slate-300 text-[0.84rem] font-bold flex flex-col gap-0.5">
-        <div>
-          {activeEntry.location ? `${activeEntry.location} • ` : ''}
-          {tsLabel ? `${tsLabel} • ` : ''}Farba:{' '}
-          {machine.colorName || 'Stavebná žltá'}
+      {/* Spodná lišta s metadátami a nenápadným tlačidlom „Stiahnuť originál“ */}
+      <div className="z-[3] flex flex-col items-center gap-2 text-center">
+        <div className="text-slate-300 text-[0.8rem] font-bold flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5">
+          {activeEntry.location && <span>{activeEntry.location}</span>}
+          {activeEntry.location && tsLabel && <span aria-hidden="true">•</span>}
+          {tsLabel && <span>{tsLabel}</span>}
+          {naturalDims.width > 0 && naturalDims.height > 0 && (
+            <>
+              <span aria-hidden="true">•</span>
+              <span className="text-slate-400">
+                {naturalDims.width} × {naturalDims.height} px
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center justify-center flex-wrap gap-2">
+          {hasOriginal && (
+            <button
+              id="btn-lightbox-download-original"
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDownloadOriginal?.(
+                  photoSource.originalPhotoUrl,
+                  exactName,
+                  activeEntry
+                );
+              }}
+              className="border border-white/20 rounded-full bg-white/10 hover:bg-white/20 text-slate-100 px-3.5 py-1.5 text-[0.78rem] font-extrabold inline-flex items-center gap-1.5 cursor-pointer backdrop-blur-sm"
+            >
+              <SvgIcon name="saveGallery" className="w-4 h-4" />
+              <span>
+                Stiahnuť originál{sizeLabel ? ` (${sizeLabel})` : ''}
+              </span>
+            </button>
+          )}
+          <span className="text-[0.7rem] font-bold text-slate-400">
+            Dvojklik alebo 2 prsty na priblíženie
+          </span>
         </div>
       </div>
     </div>
@@ -220,6 +551,10 @@ export default function MachineDetailModal({
   const matchStatus = getIdentificationMatchStatus(machine, activeEntry);
   const hasMultiplePhotos = entries.length > 1;
   const activeTimestamp = formatShortTimestamp(activeEntry.createdAt);
+  const activePhotoSource = resolveMachinePhotoForLightbox(machine, safeIndex);
+  const activeOriginalSizeLabel = formatFileSizeMb(
+    activePhotoSource.originalFileSize
+  );
 
   const exactName =
     machine.exactName ||
@@ -699,13 +1034,24 @@ export default function MachineDetailModal({
 
           <div className="flex items-center justify-between flex-wrap gap-2 pt-0.5">
             <button
+              id="btn-detail-save-photo"
               type="button"
               onClick={() => onSaveToGallery(machine, activeEntry)}
-              title="Uložiť aktuálnu fotku do galérie mobilu"
+              title={
+                activePhotoSource.hasOriginal
+                  ? 'Stiahnuť originálnu fotografiu v plnom rozlíšení'
+                  : 'Uložiť aktuálnu fotku do galérie mobilu'
+              }
               className="border-0 rounded-[14px] bg-elevated text-ink px-3 py-2 text-[0.8rem] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <SvgIcon name="saveGallery" className="w-4 h-4" />
-              <span>Uložiť do galérie</span>
+              <span>
+                {activePhotoSource.hasOriginal
+                  ? `Stiahnuť originál${
+                      activeOriginalSizeLabel ? ` (${activeOriginalSizeLabel})` : ''
+                    }`
+                  : 'Uložiť do galérie'}
+              </span>
             </button>
             <button
               type="button"

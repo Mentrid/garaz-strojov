@@ -153,6 +153,7 @@ export default function ParkingView({
               return (
                 <article
                   key={item.id}
+                  data-capture-source={item.captureSource || 'camera'}
                   className={`rounded-[24px] p-3.5 flex flex-col gap-2.5 border-2 surface-card-shadow min-w-0 max-w-full ${
                     isRejected
                       ? 'border-red-400/70 bg-red-500/10'
@@ -170,8 +171,13 @@ export default function ParkingView({
                     />
 
                     <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-                      <div className="text-[0.78rem] font-extrabold text-muted">
-                        {tsLabel || 'Zaparkovaná fotka'}
+                      <div className="flex items-center flex-wrap gap-1.5 text-[0.78rem] font-extrabold text-muted">
+                        <span>{tsLabel || 'Zaparkovaná fotka'}</span>
+                        {item.captureSource === 'gallery-test' && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-amber-400/20 text-brand-yellow border border-amber-400/40 text-[0.65rem] font-black">
+                            🧪 Test
+                          </span>
+                        )}
                       </div>
                       {locLabel && (
                         <div className="inline-flex items-center gap-1 text-[0.78rem] font-extrabold text-ink min-w-0 break-words">
