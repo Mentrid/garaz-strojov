@@ -61,6 +61,7 @@ import {
   NICKNAME_STORAGE_PREFIX,
   PENDING_NICKNAME_STORAGE,
   triggerHaptic,
+  isOnWifi,
   isToyRecord,
   sanitizeNickname,
   readStoredNickname,
@@ -138,6 +139,7 @@ export default function App() {
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
+  const [wifiStatus, setWifiStatus] = useState(() => isOnWifi());
   const [parkingBatchRunning, setParkingBatchRunning] = useState(false);
   const [parkingBatchProgress, setParkingBatchProgress] = useState(null);
   const [parkingActiveId, setParkingActiveId] = useState(null);
@@ -356,6 +358,31 @@ export default function App() {
       return parkedItem;
     },
     [showToast]
+  );
+
+  const handleParkDraftWithoutAi = useCallback(
+    async (targetDraft) => {
+      const source = targetDraft || draftRef.current;
+      if (!source || !source.photoDataUrl) return null;
+      const onlineNow =
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : isOnlineRef.current;
+      return parkPhotoForLater({
+        photoDataUrl: source.photoDataUrl,
+        aiBase64: source.aiBase64,
+        mimeType: source.mimeType || 'image/jpeg',
+        locInfo: {
+          lat: source.lat,
+          lng: source.lng,
+          location: source.location,
+          gpsSource: source.gpsSource,
+          needsReverseGeocode: Boolean(source.needsReverseGeocode),
+        },
+        toastMessage: onlineNow
+          ? 'Fotka odložená na Parkovisko (bez AI)! 🅿️'
+          : 'Bez internetu — stroj zaparkoval na Parkovisku! 🅿️',
+      });
+    },
+    [parkPhotoForLater]
   );
 
   const persistDraftMachineAndOpenDetail = useCallback(
@@ -908,22 +935,28 @@ export default function App() {
       setDraft(initialDraft);
       setScreen('analysis');
 
-      // 2. Offline režim -> zaparkovať fotku aj s aktuálnou GPS polohou do Parkoviska
-      // (Lokálny COCO detektor je obídený, aby falošne nezamietal pásové bagre, valce či žeriavy.)
+      // 2. Kontrola pripojenia (offline alebo mobilné dáta bez Wi-Fi) -> ponúknuť odloženie na Parkovisko bez AI
+      // (Ak `navigator.connection?.type` nie je podporované, napr. iOS Safari, `isOnWifi()` vráti `null` a používateľa neblokuje.)
       const currentlyOnline =
         typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      const wifiState = isOnWifi();
       setIsOnline(currentlyOnline);
-      if (!currentlyOnline) {
-        const offlineLoc = await resolvePhotoLocation(fileOrBlob, {
-          skipGeocode: true,
+      setWifiStatus(wifiState);
+      if (wifiState === false) {
+        const locInfo = await resolvePhotoLocation(fileOrBlob, {
+          skipGeocode: !currentlyOnline,
         });
         if (draftRef.current?._sessionToken !== sessionToken) return;
-        await parkPhotoForLater({
-          photoDataUrl,
-          aiBase64,
-          mimeType,
-          locInfo: offlineLoc,
-        });
+        const noWifiDraft = {
+          ...initialDraft,
+          ...locInfo,
+          analyzing: false,
+          reviewMode: 'no-wifi',
+          mode: 'no-wifi',
+        };
+        draftRef.current = noWifiDraft;
+        setDraft(noWifiDraft);
+        setScreen('analysis');
         return;
       }
 
@@ -1591,6 +1624,7 @@ export default function App() {
 
     const handleOnline = () => {
       setIsOnline(true);
+      setWifiStatus(isOnWifi());
       if (parkedPhotosRef.current.length > 0) {
         showToast(
           `Si opäť online! Na Parkovisku čaká ${formatParkedCountLabel(
@@ -1602,7 +1636,21 @@ export default function App() {
 
     const handleOffline = () => {
       setIsOnline(false);
+      setWifiStatus(false);
     };
+
+    const handleConnectionChange = () => {
+      setIsOnline(
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+      );
+      setWifiStatus(isOnWifi());
+    };
+    const netConnection =
+      typeof navigator !== 'undefined'
+        ? navigator.connection ||
+          navigator.mozConnection ||
+          navigator.webkitConnection
+        : null;
 
     const handleUnhandledRejection = (event) => {
       if (authBusyRef.current) {
@@ -1644,6 +1692,7 @@ export default function App() {
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    netConnection?.addEventListener?.('change', handleConnectionChange);
     window.addEventListener('unhandledrejection', handleUnhandledRejection);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     nativeCameraInput?.addEventListener('change', handleNativeCameraChange);
@@ -1782,6 +1831,7 @@ export default function App() {
       mounted = false;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      netConnection?.removeEventListener?.('change', handleConnectionChange);
       window.removeEventListener('unhandledrejection', handleUnhandledRejection);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       nativeCameraInput?.removeEventListener('change', handleNativeCameraChange);
@@ -2167,6 +2217,7 @@ export default function App() {
           activeUser={activeUser}
           dailyQuota={dailyQuota}
           authBusy={authBusy}
+          isOnline={isOnline}
           onUpdateDraft={(patch) => {
             setDraft((prev) => {
               if (!prev) return prev;
@@ -2188,6 +2239,7 @@ export default function App() {
           onSave={(preparedMedia) =>
             persistDraftMachineAndOpenDetail(draft, preparedMedia || {})
           }
+          onParkWithoutAi={handleParkDraftWithoutAi}
           onReplaceDuplicate={handleReplaceDuplicatePhoto}
           onCancel={() => {
             triggerHaptic(15);
@@ -2344,6 +2396,7 @@ export default function App() {
         <ParkingView
           items={parkedPhotos}
           isOnline={isOnline}
+          wifiStatus={wifiStatus}
           batchRunning={parkingBatchRunning}
           batchProgress={parkingBatchProgress}
           activeItemId={parkingActiveId}

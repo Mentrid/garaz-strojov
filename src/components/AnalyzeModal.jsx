@@ -416,15 +416,109 @@ function DuplicatePhotoScreen({
   );
 }
 
+function NoWifiScreen({
+  draft,
+  isOnline,
+  parking = false,
+  onParkWithoutAi,
+  onContinueWithAi,
+  onClose,
+}) {
+  const canUseMobileData = Boolean(isOnline);
+
+  return (
+    <main
+      aria-label="Pripojenie bez Wi-Fi"
+      className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[18px] py-4 flex items-center justify-center"
+    >
+      <div
+        id="no-wifi-card"
+        className="w-full bg-surface rounded-[28px] p-5 flex flex-col items-center text-center gap-3.5 surface-card-shadow"
+      >
+        <div className="relative w-full aspect-[4/3] rounded-[22px] overflow-hidden bg-[#0c0f14]">
+          {draft.photoDataUrl && (
+            <img
+              src={draft.photoDataUrl}
+              alt="Odfotená fotka stroja"
+              className="w-full h-full object-cover block"
+            />
+          )}
+          <span
+            className={`absolute left-3 bottom-3 rounded-full py-1.5 px-3 text-[0.78rem] font-black inline-flex items-center gap-1.5 backdrop-blur-sm ${
+              canUseMobileData
+                ? 'bg-sky-600/90 text-white'
+                : 'bg-amber-500/95 text-[#1f1600]'
+            }`}
+          >
+            <span>{canUseMobileData ? '📶 Mobilné dáta (bez Wi-Fi)' : '✈️ Offline (bez internetu)'}</span>
+          </span>
+        </div>
+
+        <h2 className="m-0 mt-1 text-[1.35rem] font-black tracking-[-0.02em] leading-[1.2] text-heading">
+          {canUseMobileData
+            ? 'Nie si na Wi-Fi — odložiť fotku?'
+            : 'Si bez internetu'}
+        </h2>
+
+        <p className="m-0 text-[0.9rem] font-bold leading-[1.42] text-muted">
+          {canUseMobileData
+            ? 'Fotku môžeš hneď bezpečne odložiť na Parkovisko bez spúšťania AI analýzy (ušetríš mobilné dáta), alebo ju rozpoznať hneď teraz cez mobilné dáta.'
+            : 'Bez internetu sa AI rozpoznanie nedá spustiť. Odlož fotku aj s polohou na Parkovisko a rozpoznáme ju, keď sa pripojíš na Wi-Fi.'}
+        </p>
+
+        <div className="w-full flex flex-col gap-2.5 mt-1">
+          <button
+            id="btn-nowifi-park"
+            type="button"
+            disabled={parking}
+            onClick={onParkWithoutAi}
+            className="w-full min-h-[60px] border-0 rounded-[22px] px-4 text-[1.02rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-yellow disabled:opacity-65 disabled:cursor-wait"
+          >
+            <SvgIcon name="group-parkovisko" className="w-7 h-7" />
+            <span>
+              {parking ? 'Odkladám...' : 'Odložiť na Parkovisko (bez AI)'}
+            </span>
+          </button>
+
+          {canUseMobileData && (
+            <button
+              id="btn-nowifi-continue-ai"
+              type="button"
+              disabled={parking}
+              onClick={onContinueWithAi}
+              className="w-full min-h-[54px] border-0 rounded-[20px] px-4 text-[0.96rem] font-black inline-flex items-center justify-center gap-2 cursor-pointer btn-3d-orange disabled:opacity-65"
+            >
+              <SvgIcon name="ui-confirm-yes" className="w-6 h-6" />
+              <span>Rozpoznať cez mobilné dáta</span>
+            </button>
+          )}
+
+          <button
+            id="btn-nowifi-cancel"
+            type="button"
+            disabled={parking}
+            onClick={onClose}
+            className="w-full min-h-[46px] border-0 rounded-[16px] bg-elevated text-muted text-[0.92rem] font-extrabold cursor-pointer disabled:opacity-65"
+          >
+            Zrušiť
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 export default function AnalyzeModal({
   draft,
   existingMatch,
   activeUser,
   dailyQuota,
   authBusy,
+  isOnline = true,
   onUpdateDraft,
   onBack,
   onSave,
+  onParkWithoutAi,
   onReplaceDuplicate,
   onCancel,
   onRetake,
@@ -461,6 +555,16 @@ export default function AnalyzeModal({
     }
   };
 
+  const handleParkWithoutAiClick = async () => {
+    if (isSaving || !onParkWithoutAi) return;
+    setIsSaving(true);
+    try {
+      await onParkWithoutAi(draft);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleReplaceDuplicate = async () => {
     if (isSaving || !draft.duplicateMatch || !onReplaceDuplicate) return;
     setIsSaving(true);
@@ -492,6 +596,18 @@ export default function AnalyzeModal({
           onDiscard={onCancel}
           onReplace={handleReplaceDuplicate}
           replacing={isSaving}
+        />
+      );
+    }
+    if (draft.reviewMode === 'no-wifi') {
+      return (
+        <NoWifiScreen
+          draft={draft}
+          isOnline={isOnline}
+          parking={isSaving}
+          onParkWithoutAi={handleParkWithoutAiClick}
+          onContinueWithAi={onRetryAi}
+          onClose={onCancel}
         />
       );
     }

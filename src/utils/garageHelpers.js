@@ -30,6 +30,30 @@ export function triggerHaptic(ms = 18) {
   }
 }
 
+/**
+ * Zistí, či je zariadenie pripojené na Wi-Fi alebo Ethernet:
+ * - `false` pri offline (`navigator.onLine === false`) alebo na mobilných dátach (`cellular`, `none`, atď.),
+ * - `true` iba pre `'wifi'` alebo `'ethernet'`,
+ * - `null` ak prehliadač nepodporuje `navigator.connection?.type` (napr. iOS Safari) – používateľa neblokuje.
+ */
+export function isOnWifi(
+  nav = typeof navigator !== 'undefined' ? navigator : undefined
+) {
+  if (!nav || typeof nav !== 'object') return null;
+  if (nav.onLine === false) return false;
+
+  const conn = nav.connection || nav.mozConnection || nav.webkitConnection;
+  const rawType =
+    typeof conn?.type === 'string' ? conn.type.trim().toLowerCase() : '';
+  if (!rawType || rawType === 'unknown') {
+    return null;
+  }
+  if (rawType === 'wifi' || rawType === 'ethernet') {
+    return true;
+  }
+  return false;
+}
+
 export function isToyRecord(item) {
   if (!item) return false;
   if (item.isToyOrModel) return true;

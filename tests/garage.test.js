@@ -52,6 +52,7 @@ import {
 import {
   MAX_NICKNAME_LENGTH,
   sanitizeNickname,
+  isOnWifi,
   isToyRecord,
   getTopCategoryRankTitle,
   computeTaxonomyCounts,
@@ -2691,6 +2692,102 @@ test('sanitizeRebrickableApiKey cleans quotes/whitespace/key prefixes and api/id
     else process.env.REBRICKABLE_API_KEY = prevRebrickableKey;
   }
 });
+
+test('isOnWifi() detects offline, cellular, wifi/ethernet, and unsupported Network Information API', () => {
+  // 1. Offline always returns false, even if connection.type still reports wifi
+  assert.equal(isOnWifi({ onLine: false }), false);
+  assert.equal(
+    isOnWifi({ onLine: false, connection: { type: 'wifi' } }),
+    false
+  );
+  assert.equal(
+    isOnWifi({ onLine: false, connection: { type: 'ethernet' } }),
+    false
+  );
+
+  // 2. Online on cellular or other non-Wi-Fi connections returns false
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: 'cellular' } }),
+    false
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: 'CELLULAR' } }),
+    false
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: 'none' } }),
+    false
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: 'bluetooth' } }),
+    false
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: 'wimax' } }),
+    false
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, webkitConnection: { type: 'cellular' } }),
+    false
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, mozConnection: { type: 'cellular' } }),
+    false
+  );
+
+  // 3. Online on Wi-Fi or Ethernet returns true
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: 'wifi' } }),
+    true
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: 'WIFI' } }),
+    true
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: 'ethernet' } }),
+    true
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: ' Ethernet ' } }),
+    true
+  );
+
+  // 4. Unsupported API (e.g. iOS Safari, desktop browsers without connection.type) returns null (never blocks)
+  assert.equal(isOnWifi({ onLine: true }), null);
+  assert.equal(isOnWifi({ onLine: true, connection: {} }), null);
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { effectiveType: '4g' } }),
+    null
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: 'unknown' } }),
+    null
+  );
+  assert.equal(
+    isOnWifi({ onLine: true, connection: { type: '' } }),
+    null
+  );
+  assert.equal(isOnWifi(null), null);
+
+  // 5. Integration check: App.jsx checks isOnWifi() and opens AnalyzeModal no-wifi choice before calling AI
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /const wifiState = isOnWifi\(\)/);
+  assert.match(appSrc, /if \(wifiState === false\)/);
+  assert.match(appSrc, /reviewMode: 'no-wifi'/);
+  assert.match(appSrc, /onParkWithoutAi=\{handleParkDraftWithoutAi\}/);
+
+  const modalSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AnalyzeModal.jsx'),
+    'utf8'
+  );
+  assert.match(modalSrc, /draft\.reviewMode === 'no-wifi'/);
+  assert.match(modalSrc, /const canUseMobileData = Boolean\(isOnline\)/);
+  assert.match(modalSrc, /id="btn-nowifi-park"/);
+  assert.match(modalSrc, /\{canUseMobileData && \(/);
+  assert.match(modalSrc, /id="btn-nowifi-continue-ai"/);
+});
+
 
 
 

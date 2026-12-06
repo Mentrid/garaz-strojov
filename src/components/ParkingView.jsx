@@ -9,6 +9,7 @@ import SvgIcon from './SvgIcon.jsx';
 export default function ParkingView({
   items,
   isOnline,
+  wifiStatus = null,
   batchRunning,
   batchProgress,
   activeItemId,
@@ -25,6 +26,7 @@ export default function ParkingView({
   );
   const busy = batchRunning || Boolean(activeItemId);
   const batchDisabled = !isOnline || busy || actionableItems.length === 0;
+  const onMobileData = Boolean(isOnline && wifiStatus === false);
 
   let batchBtnLabel = 'Rozpoznať a preparkovať všetky';
   if (batchRunning && batchProgress) {
@@ -54,18 +56,30 @@ export default function ParkingView({
 
           <span
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[0.8rem] font-black bg-surface border-2 ${
-              isOnline
-                ? 'border-green-500/45 text-green-500'
-                : 'border-amber-500/55 text-amber-500'
+              !isOnline
+                ? 'border-amber-500/55 text-amber-500'
+                : onMobileData
+                ? 'border-sky-500/50 text-sky-400'
+                : 'border-green-500/45 text-green-500'
             }`}
           >
             <span
               className={`w-[9px] h-[9px] rounded-full ${
-                isOnline ? 'bg-green-500' : 'bg-amber-500'
+                !isOnline
+                  ? 'bg-amber-500'
+                  : onMobileData
+                  ? 'bg-sky-400'
+                  : 'bg-green-500'
               }`}
               aria-hidden="true"
             />
-            <span>{isOnline ? 'Online' : 'Offline'}</span>
+            <span>
+              {!isOnline
+                ? 'Offline'
+                : onMobileData
+                ? 'Mobilné dáta'
+                : 'Online'}
+            </span>
           </span>
         </div>
 
