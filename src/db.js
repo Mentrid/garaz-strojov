@@ -893,6 +893,7 @@ export function prepareMachineForFirestore(machine, uid = null) {
       gpsSource: entry.gpsSource,
       createdAt: entry.createdAt,
       ...(entry.aiDiagnostics ? { aiDiagnostics: entry.aiDiagnostics } : {}),
+      ...(entry.manuallyVerified ? { manuallyVerified: true } : {}),
     });
   });
 

@@ -355,3 +355,122 @@ export function recompressDataUrl(dataUrl, maxDim = 850, quality = 0.72) {
     img.src = dataUrl;
   });
 }
+
+/**
+ * Pripraví uloženú fotku stroja (`data:image/...` alebo vzdialenú HTTPS URL z Firebase Storage)
+ * do podoby `{ aiBase64, mimeType }` vhodnej pre opätovnú AI identifikáciu.
+ */
+export async function imageUrlToAiBase64(photoUrl) {
+  if (typeof photoUrl !== 'string' || !photoUrl.trim()) {
+    throw new Error('Karta stroja nemá uloženú fotografiu.');
+  }
+  const trimmed = photoUrl.trim();
+
+  if (trimmed.startsWith('data:image/')) {
+    const commaIdx = trimmed.indexOf(',');
+    if (commaIdx < 0) {
+      throw new Error('Fotografia má neplatný formát.');
+    }
+    const header = trimmed.slice(5, commaIdx);
+    let base64 = trimmed.slice(commaIdx + 1).trim();
+    const mimeMatch = header.match(/^([^;]+)/);
+    let mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+
+    if (base64.length > AI_MAX_BASE64_CHARS) {
+      const shrunk = await recompressDataUrl(
+        trimmed,
+        AI_IMAGE_MIN_DIM,
+        AI_IMAGE_JPEG_QUALITY
+      );
+      const shrunkIdx = shrunk.indexOf(',');
+      if (shrunkIdx > 0) {
+        base64 = shrunk.slice(shrunkIdx + 1).trim();
+        mimeType = 'image/jpeg';
+      }
+    }
+
+    if (!base64) {
+      throw new Error('Fotografia je prázdna.');
+    }
+    return { aiBase64: base64, mimeType };
+  }
+
+  // Vzdialená URL (napr. Firebase Storage): najprv skús fetch -> blob -> compressImageFile
+  if (typeof fetch === 'function') {
+    try {
+      const res = await fetch(trimmed, { mode: 'cors' });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob && blob.size > 0) {
+          if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
+            const compressed = await compressImageFile(blob);
+            if (compressed?.aiBase64) {
+              return {
+                aiBase64: compressed.aiBase64,
+                mimeType: compressed.mimeType || 'image/jpeg',
+              };
+            }
+          }
+          // Fallback bez DOM Canvasu (napr. v testoch): FileReader / arrayBuffer
+          const buf = await blob.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = '';
+          for (let i = 0; i < bytes.length; i += 1) {
+            binary += String.fromCharCode(bytes[i]);
+          }
+          return {
+            aiBase64: btoa(binary),
+            mimeType: blob.type || 'image/jpeg',
+          };
+        }
+      }
+    } catch {
+      // Pokračuj na fallback cez <img crossOrigin="anonymous">
+    }
+  }
+
+  if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          let dataUrl = renderScaledJpegDataUrl(
+            img,
+            AI_IMAGE_MAX_DIM,
+            AI_IMAGE_JPEG_QUALITY
+          );
+          let base64 = dataUrl.split(',')[1] || '';
+          if (base64.length > AI_MAX_BASE64_CHARS) {
+            dataUrl = renderScaledJpegDataUrl(
+              img,
+              AI_IMAGE_MIN_DIM,
+              AI_IMAGE_JPEG_QUALITY
+            );
+            base64 = dataUrl.split(',')[1] || '';
+          }
+          if (!base64) {
+            reject(new Error('Nepodarilo sa pripraviť fotografiu na opätovnú analýzu.'));
+            return;
+          }
+          resolve({ aiBase64: base64, mimeType: 'image/jpeg' });
+        } catch {
+          reject(
+            new Error(
+              'Nepodarilo sa načítať uloženú fotku pre opätovnú identifikáciu (skontroluj pripojenie).'
+            )
+          );
+        }
+      };
+      img.onerror = () =>
+        reject(
+          new Error(
+            'Nepodarilo sa načítať uloženú fotku pre opätovnú identifikáciu (skontroluj pripojenie).'
+          )
+        );
+      img.src = trimmed;
+    });
+  }
+
+  throw new Error('Nepodarilo sa načítať uloženú fotku pre opätovnú identifikáciu.');
+}

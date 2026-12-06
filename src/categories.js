@@ -837,8 +837,39 @@ function normalizeDiagnosticConfidence(rawConfidence, rawLevel, status = 'ok') {
   return status === 'ok' ? 'medium' : 'low';
 }
 
+const VALID_REBRICKABLE_STATUSES = new Set([
+  'matched',
+  'exact_match',
+  'candidates',
+  'no_match',
+  'no_query',
+  'error',
+  'skipped_no_key',
+]);
+
+function normalizeRebrickableStatus(rawStatus, diagnosticNotes = []) {
+  if (typeof rawStatus === 'string') {
+    const clean = rawStatus.trim().toLowerCase();
+    if (clean === 'exact_match') return 'matched';
+    if (VALID_REBRICKABLE_STATUSES.has(clean)) return clean;
+  }
+  if (Array.isArray(diagnosticNotes)) {
+    for (const note of diagnosticNotes) {
+      const text = String(note || '').toLowerCase();
+      if (!text.includes('rebrickable')) continue;
+      if (text.includes('zhoda ') && !text.includes('bez jednoznačnej zhody')) {
+        return 'matched';
+      }
+      if (text.includes('preskočené')) return 'skipped_no_key';
+      if (text.includes('chyba')) return 'error';
+      if (text.includes('bez jednoznačnej zhody')) return 'no_match';
+    }
+  }
+  return null;
+}
+
 /**
- * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `visualClues`)
+ * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `visualClues`, `rebrickableStatus`)
  * z objektu odpovede API, draftu alebo uloženého stroja/fotografie.
  * Ak záznam nemá diagnostické údaje (napr. staršie stroje pred pridaním funkcie), vráti `null`.
  */
@@ -875,6 +906,13 @@ export function normalizeAiDiagnostics(source) {
     ? rawNotes.map((n) => String(n || '').trim()).filter(Boolean)
     : [];
 
+  const rebrickableStatus = normalizeRebrickableStatus(
+    base.rebrickableStatus ??
+      source.rebrickableStatus ??
+      source.pipeline?.rebrickable?.status,
+    diagnosticNotes
+  );
+
   return {
     modelUsed: modelUsed || 'neznámy model',
     escalated: Boolean(base.escalated ?? source.escalated),
@@ -882,6 +920,96 @@ export function normalizeAiDiagnostics(source) {
     visualClues: visualCluesText,
     ...(visualCluesDetails ? { visualCluesDetails } : {}),
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
+    ...(rebrickableStatus ? { rebrickableStatus } : {}),
+  };
+}
+
+/**
+ * Vyhodnotí stav zhody pri identifikácii stroja alebo konkrétnej fotky (`entry`)
+ * pre zelenú (`matched`) vs. žltú (`review`) indikačnú bodku.
+ */
+export function getIdentificationMatchStatus(machine, entry = null) {
+  const entries = getMachineEntries(machine);
+  const targetEntry = entry || entries[0] || null;
+
+  const isManuallyVerified = Boolean(
+    targetEntry?.manuallyVerified === true ||
+      (!entry && machine?.manuallyVerified === true)
+  );
+  if (isManuallyVerified) {
+    return {
+      status: 'matched',
+      color: 'green',
+      label: 'Overené používateľom',
+      reason: 'manual',
+    };
+  }
+
+  const diag =
+    normalizeAiDiagnostics(targetEntry?.aiDiagnostics) ||
+    (!entry ? normalizeAiDiagnostics(machine?.aiDiagnostics || machine) : null);
+
+  if (!diag) {
+    return {
+      status: 'review',
+      color: 'yellow',
+      label: 'Starší záznam bez AI diagnostiky',
+      reason: 'missing_diagnostics',
+    };
+  }
+
+  if (diag.confidence !== 'high') {
+    return {
+      status: 'review',
+      color: 'yellow',
+      label: 'Neistá zhoda pri identifikácii',
+      reason: 'low_confidence',
+    };
+  }
+
+  const isToy =
+    Boolean(machine?.isToyOrModel) ||
+    normalizeSlovakKey(machine?.category) === 'moje hracky' ||
+    normalizeSlovakKey(machine?.category) === 'hracky';
+  const brandHint = [
+    machine?.brand,
+    machine?.toyManufacturer,
+    machine?.exactName,
+    machine?.name,
+    machine?.originalMachineName,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const isLegoToy = isToy && /\blego\b/i.test(brandHint);
+
+  if (isLegoToy) {
+    const rbStatus = normalizeRebrickableStatus(
+      diag.rebrickableStatus,
+      diag.diagnosticNotes
+    );
+    if (rbStatus && rbStatus !== 'skipped_no_key' && rbStatus !== 'matched') {
+      return {
+        status: 'review',
+        color: 'yellow',
+        label: 'LEGO sada zatiaľ bez zhody v katalógu',
+        reason: 'lego_unverified',
+      };
+    }
+    if (rbStatus === 'matched') {
+      return {
+        status: 'matched',
+        color: 'green',
+        label: 'Overená zhoda v LEGO katalógu',
+        reason: 'lego_matched',
+      };
+    }
+  }
+
+  return {
+    status: 'matched',
+    color: 'green',
+    label: 'Presná zhoda pri identifikácii',
+    reason: 'high_confidence',
   };
 }
 
@@ -895,6 +1023,7 @@ export function getMachineEntries(record) {
   const topThumbUrl = record.thumbUrl || '';
   const topImageHash = typeof record.imageHash === 'string' ? record.imageHash.trim() : '';
   const topDiag = normalizeAiDiagnostics(record.aiDiagnostics);
+  const topVerified = Boolean(record.manuallyVerified);
   const isToy =
     Boolean(record.isToyOrModel) ||
     normalizeSlovakKey(record.category) === 'moje hracky' ||
@@ -918,6 +1047,12 @@ export function getMachineEntries(record) {
           '';
         const entryDiag =
           normalizeAiDiagnostics(entry.aiDiagnostics) || (idx === 0 ? topDiag : null);
+        const entryVerified =
+          typeof entry.manuallyVerified === 'boolean'
+            ? entry.manuallyVerified
+            : idx === 0
+            ? topVerified
+            : false;
         return {
           id: entry.id || `entry-${record.id || 'm'}-${idx}`,
           photo: entryImageUrl,
@@ -946,6 +1081,7 @@ export function getMachineEntries(record) {
             : String(entry.gpsSource ?? (idx === 0 ? record.gpsSource : '') ?? '').trim(),
           createdAt: Number(entry.createdAt) || (idx === 0 ? Number(record.createdAt) || 0 : 0),
           ...(entryDiag ? { aiDiagnostics: entryDiag } : {}),
+          ...(entryVerified ? { manuallyVerified: true } : {}),
         };
       })
       .filter(Boolean);
@@ -968,6 +1104,7 @@ export function getMachineEntries(record) {
       gpsSource: isToy ? '' : String(record.gpsSource || '').trim(),
       createdAt: Number(record.createdAt) || 0,
       ...(topDiag ? { aiDiagnostics: topDiag } : {}),
+      ...(topVerified ? { manuallyVerified: true } : {}),
     },
   ];
 }
@@ -1343,6 +1480,7 @@ export function buildMergedMachineRecord(existing, incoming) {
     ...mergedLego,
     ...(mergedStats.length > 0 ? { stats: mergedStats } : {}),
     ...(coverDiag ? { aiDiagnostics: coverDiag } : {}),
+    manuallyVerified: Boolean(cover?.manuallyVerified),
     entries: mergedEntries,
   });
 }
@@ -1375,6 +1513,7 @@ export function removeEntryFromMachine(machine, entryIndex) {
     gpsSource: isToy ? '' : cover.gpsSource || '',
     createdAt: cover.createdAt || machine.createdAt || Date.now(),
     aiDiagnostics: coverDiag || undefined,
+    manuallyVerified: Boolean(cover.manuallyVerified),
     entries: remaining,
   });
 }
@@ -1415,6 +1554,7 @@ export function removeEntriesByIdFromMachine(machine, entryIdsToRemove) {
     gpsSource: isToy ? '' : cover.gpsSource || '',
     createdAt: cover.createdAt || machine.createdAt || Date.now(),
     aiDiagnostics: coverDiag || undefined,
+    manuallyVerified: Boolean(cover.manuallyVerified),
     entries: remaining,
   });
 }
@@ -1482,6 +1622,10 @@ export function normalizeMachineRecord(record) {
   const normalizedDiag =
     normalizeAiDiagnostics(record.aiDiagnostics) ||
     normalizeAiDiagnostics(cover?.aiDiagnostics);
+  const normalizedManuallyVerified = Boolean(
+    cover?.manuallyVerified === true ||
+      (!cover && record.manuallyVerified === true)
+  );
   const normalizedLego = normalizeLegoMetadata(
     {
       ...record,
@@ -1546,6 +1690,12 @@ export function normalizeMachineRecord(record) {
     normalizedRecord.aiDiagnostics = normalizedDiag;
   } else {
     delete normalizedRecord.aiDiagnostics;
+  }
+
+  if (normalizedManuallyVerified) {
+    normalizedRecord.manuallyVerified = true;
+  } else {
+    delete normalizedRecord.manuallyVerified;
   }
 
   return normalizedRecord;

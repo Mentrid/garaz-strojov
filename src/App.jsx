@@ -22,6 +22,7 @@ import {
   normalizeMachineStats,
   normalizeAiDiagnostics,
   normalizeLegoMetadata,
+  getIdentificationMatchStatus,
 } from './categories.js';
 import { getCategoryVisual } from './icons.js';
 import {
@@ -51,6 +52,7 @@ import { checkImageQuality } from './image-quality.js';
 import {
   compressImageFile,
   prepareMachineImagePair,
+  imageUrlToAiBase64,
   resolvePhotoLocation,
   reverseGeocodeSlovak,
 } from './exif-gps.js';
@@ -149,6 +151,7 @@ export default function App() {
   const [parkingActiveId, setParkingActiveId] = useState(null);
 
   const [draft, setDraft] = useState(null);
+  const [reidentifyingMachineId, setReidentifyingMachineId] = useState(null);
   const [mapModalMachine, setMapModalMachine] = useState(null);
   const [lightboxMachine, setLightboxMachine] = useState(null);
   const [lightboxInitialIndex, setLightboxInitialIndex] = useState(0);
@@ -525,6 +528,9 @@ export default function App() {
           : (targetDraft.capacityOrReach || 'Štandardný výkon').trim(),
         ...(cleanStats.length > 0 ? { stats: cleanStats } : {}),
         ...(cleanAiDiagnostics ? { aiDiagnostics: cleanAiDiagnostics } : {}),
+        ...(targetDraft.isEditingExisting && !targetDraft.isReidentifying
+          ? { manuallyVerified: true }
+          : {}),
         location: isToy ? '' : (targetDraft.location || 'Poprad').trim(),
         lat: isToy ? null : targetDraft.lat ?? 49.0558,
         lng: isToy ? null : targetDraft.lng ?? 20.2986,
@@ -535,6 +541,13 @@ export default function App() {
         ...(resolvedImageHash ? { imageHash: resolvedImageHash } : {}),
         createdAt: targetDraft.createdAt || Date.now(),
       });
+
+      const isManualEditSave = Boolean(
+        targetDraft.isEditingExisting && !targetDraft.isReidentifying
+      );
+      const isReidentifySave = Boolean(
+        targetDraft.isEditingExisting && targetDraft.isReidentifying
+      );
 
       let mergedIntoExisting = false;
       if (targetDraft.isEditingExisting) {
@@ -550,31 +563,41 @@ export default function App() {
               Math.max(0, existingEntries.length - 1)
             )
           );
-          const updatedEntries = existingEntries.map((entry, idx) =>
-            idx === editIdx
-              ? {
-                  ...entry,
-                  photo: resolvedImageUrl || entry.photo,
-                  imageUrl: resolvedImageUrl || entry.imageUrl || entry.photo,
-                  ...(resolvedThumbUrl || entry.thumbUrl
-                    ? { thumbUrl: resolvedThumbUrl || entry.thumbUrl }
-                    : {}),
-                  ...(resolvedImageHash || entry.imageHash
-                    ? { imageHash: resolvedImageHash || entry.imageHash }
-                    : {}),
-                  location: isToy ? '' : finalRecord.location,
-                  lat: isToy ? null : finalRecord.lat,
-                  lng: isToy ? null : finalRecord.lng,
-                  gpsSource: isToy ? '' : finalRecord.gpsSource,
-                }
-              : {
-                  ...entry,
-                  location: isToy ? '' : entry.location,
-                  lat: isToy ? null : entry.lat,
-                  lng: isToy ? null : entry.lng,
-                  gpsSource: isToy ? '' : entry.gpsSource,
-                }
-          );
+          const updatedEntries = existingEntries.map((entry, idx) => {
+            if (idx !== editIdx) {
+              return {
+                ...entry,
+                location: isToy ? '' : entry.location,
+                lat: isToy ? null : entry.lat,
+                lng: isToy ? null : entry.lng,
+                gpsSource: isToy ? '' : entry.gpsSource,
+              };
+            }
+            const nextEntryDiag = isReidentifySave
+              ? cleanAiDiagnostics || undefined
+              : cleanAiDiagnostics || entry.aiDiagnostics || undefined;
+            const nextEntry = {
+              ...entry,
+              photo: resolvedImageUrl || entry.photo,
+              imageUrl: resolvedImageUrl || entry.imageUrl || entry.photo,
+              ...(resolvedThumbUrl || entry.thumbUrl
+                ? { thumbUrl: resolvedThumbUrl || entry.thumbUrl }
+                : {}),
+              ...(resolvedImageHash || entry.imageHash
+                ? { imageHash: resolvedImageHash || entry.imageHash }
+                : {}),
+              location: isToy ? '' : finalRecord.location,
+              lat: isToy ? null : finalRecord.lat,
+              lng: isToy ? null : finalRecord.lng,
+              gpsSource: isToy ? '' : finalRecord.gpsSource,
+              ...(nextEntryDiag ? { aiDiagnostics: nextEntryDiag } : {}),
+              manuallyVerified: isManualEditSave ? true : false,
+            };
+            if (!nextEntryDiag) {
+              delete nextEntry.aiDiagnostics;
+            }
+            return nextEntry;
+          });
           const cover = updatedEntries[0];
           const coverImageUrl =
             cover?.imageUrl || cover?.photo || finalRecord.imageUrl || finalRecord.photo;
@@ -589,6 +612,8 @@ export default function App() {
             lng: isToy ? null : cover?.lng ?? finalRecord.lng,
             gpsSource: isToy ? '' : cover?.gpsSource || finalRecord.gpsSource,
             createdAt: cover?.createdAt || finalRecord.createdAt,
+            aiDiagnostics: cover?.aiDiagnostics || undefined,
+            manuallyVerified: Boolean(cover?.manuallyVerified),
             entries: updatedEntries,
           });
         }
@@ -659,7 +684,13 @@ export default function App() {
       setScreen('detail');
       const totalPhotos = getMachineEntries(savedRecord).length;
       showToast(
-        mergedIntoExisting
+        isReidentifySave
+          ? isToy
+            ? 'Hračka bola znova identifikovaná ✓'
+            : 'Stroj bol znova identifikovaný ✓'
+          : isManualEditSave
+          ? 'Údaje uložené a overené ✓'
+          : mergedIntoExisting
           ? `Pridaná ${totalPhotos}. fotka k „${savedRecord.exactName}“! 📸`
           : targetDraft.parkingId
           ? isToy
@@ -754,6 +785,28 @@ export default function App() {
           ? 0.7
           : 0.2;
 
+      if (mergedDraft.isReidentifying) {
+        if (status === 'ok') {
+          const freshMatch = getIdentificationMatchStatus(mergedDraft);
+          if (freshMatch.status === 'matched') {
+            await persistDraftMachineAndOpenDetail(mergedDraft);
+            return;
+          }
+          const nextDraft = { ...mergedDraft, reviewMode: 'confirm' };
+          draftRef.current = nextDraft;
+          setDraft(nextDraft);
+          return;
+        }
+        const nextDraft = {
+          ...mergedDraft,
+          reviewMode: 'retry',
+          status: status === 'ok' ? 'blurry' : status,
+        };
+        draftRef.current = nextDraft;
+        setDraft(nextDraft);
+        return;
+      }
+
       if (status === 'ok' && confidence >= 0.65) {
         await persistDraftMachineAndOpenDetail(mergedDraft);
         return;
@@ -802,6 +855,13 @@ export default function App() {
     if (draftRef.current?._sessionToken !== sessionToken) return;
 
     if (aiResult.isNetworkError) {
+      if (analyzingDraft.isReidentifying) {
+        draftRef.current = null;
+        setDraft(null);
+        setScreen('detail');
+        showToast('Stratil sa signál — pôvodná karta stroja ostala nezmenená.');
+        return;
+      }
       await parkPhotoForLater({
         photoDataUrl: analyzingDraft.photoDataUrl,
         aiBase64: analyzingDraft.aiBase64,
@@ -822,12 +882,191 @@ export default function App() {
     const mergedDraft = {
       ...analyzingDraft,
       ...aiResult,
+      ...(analyzingDraft.isReidentifying
+        ? {
+            existingId: analyzingDraft.existingId,
+            editingEntryIndex: analyzingDraft.editingEntryIndex,
+            isEditingExisting: true,
+            isReidentifying: true,
+            photoDataUrl: analyzingDraft.photoDataUrl,
+            thumbDataUrl: analyzingDraft.thumbDataUrl,
+            imageHash: analyzingDraft.imageHash,
+            location: analyzingDraft.location,
+            lat: analyzingDraft.lat,
+            lng: analyzingDraft.lng,
+            gpsSource: analyzingDraft.gpsSource,
+            createdAt: analyzingDraft.createdAt,
+            manuallyVerified: false,
+          }
+        : {}),
       analyzing: false,
     };
     draftRef.current = mergedDraft;
     setDraft(mergedDraft);
     await applyIdentificationOutcome(mergedDraft, aiResult, sessionToken);
-  }, [applyQuotaFromAiResult, parkPhotoForLater, applyIdentificationOutcome]);
+  }, [
+    applyQuotaFromAiResult,
+    parkPhotoForLater,
+    applyIdentificationOutcome,
+    showToast,
+  ]);
+
+  const handleReidentifyMachine = useCallback(
+    async (m, entryIndex = 0) => {
+      if (!m?.id) return;
+      const onlineNow =
+        typeof navigator !== 'undefined'
+          ? navigator.onLine !== false
+          : isOnlineRef.current;
+      setIsOnline(onlineNow);
+      if (!onlineNow) {
+        showToast('Pre opätovnú identifikáciu sa najprv pripoj na internet.');
+        return;
+      }
+      if (reidentifyingMachineId) return;
+
+      triggerHaptic(20);
+      const entries = getMachineEntries(m);
+      const safeIdx = Math.max(
+        0,
+        Math.min(Number(entryIndex) || 0, Math.max(0, entries.length - 1))
+      );
+      const activeEntry = entries[safeIdx] || {
+        photo: m.imageUrl || m.photo,
+        imageUrl: m.imageUrl || m.photo,
+        thumbUrl: m.thumbUrl || '',
+        imageHash: m.imageHash || '',
+        location: m.location,
+        lat: m.lat,
+        lng: m.lng,
+        gpsSource: m.gpsSource,
+        createdAt: m.createdAt,
+      };
+      const sourcePhotoUrl =
+        activeEntry.imageUrl || activeEntry.photo || m.imageUrl || m.photo || '';
+      if (!sourcePhotoUrl) {
+        showToast('Tento stroj nemá uloženú fotografiu na identifikáciu.');
+        return;
+      }
+
+      setReidentifyingMachineId(m.id);
+      let preparedPayload;
+      try {
+        preparedPayload = await imageUrlToAiBase64(sourcePhotoUrl);
+      } catch (err) {
+        setReidentifyingMachineId(null);
+        showToast(
+          err?.message ||
+            'Nepodarilo sa načítať fotografiu pre opätovnú identifikáciu.'
+        );
+        return;
+      }
+      setReidentifyingMachineId(null);
+
+      const sessionToken = `${Date.now()}-${Math.random()}`;
+      const reidentifyDraft = {
+        _sessionToken: sessionToken,
+        existingId: m.id,
+        editingEntryIndex: safeIdx,
+        isEditingExisting: true,
+        isReidentifying: true,
+        manuallyVerified: false,
+        photoDataUrl: sourcePhotoUrl,
+        thumbDataUrl: activeEntry.thumbUrl || m.thumbUrl || '',
+        imageHash: activeEntry.imageHash || m.imageHash || '',
+        aiBase64: preparedPayload.aiBase64,
+        mimeType: preparedPayload.mimeType || 'image/jpeg',
+        analyzing: true,
+        reviewMode: null,
+        status: 'ok',
+        confidence: 0,
+        retryHint: '',
+        isMachine: true,
+        group: m.group || 'stavba',
+        category: m.category || 'Bagre',
+        isToyOrModel: isToyRecord(m),
+        isExactReplica: Boolean(m.isExactReplica || m.originalMachineName),
+        originalMachineName: m.originalMachineName || '',
+        toyManufacturer: m.toyManufacturer || '',
+        toyDimensions: m.toyDimensions || '',
+        legoSeries: m.legoSeries ?? null,
+        legoSetNumber: m.legoSetNumber ?? null,
+        legoReleaseYear: m.legoReleaseYear ?? null,
+        legoInfo: m.legoInfo ?? null,
+        detectedObjectLabel: '',
+        categoryEmoji: isToyRecord(m) ? '🧸' : m.categoryEmoji || '🚜',
+        exactName: m.exactName || m.name || '',
+        colorName: m.colorName || 'Stavebná žltá',
+        colorHex: m.colorHex || '#FFB800',
+        shortDescription: m.shortDescription || '',
+        detailedDescription: m.detailedDescription || '',
+        chassis: m.chassis || '',
+        weight: m.weight || '',
+        capacityOrReach: m.capacityOrReach || '',
+        stats: Array.isArray(m.stats) ? m.stats : [],
+        location: activeEntry.location || m.location || 'Poprad',
+        lat: activeEntry.lat ?? m.lat ?? 49.0558,
+        lng: activeEntry.lng ?? m.lng ?? 20.2986,
+        gpsSource: activeEntry.gpsSource || m.gpsSource || 'GPS',
+        createdAt: activeEntry.createdAt || m.createdAt || Date.now(),
+        mode: 'pending',
+        errorMessage: '',
+      };
+
+      setActiveMachineId(m.id);
+      draftRef.current = reidentifyDraft;
+      setDraft(reidentifyDraft);
+      setScreen('analysis');
+
+      const aiResult = await analyzeMachineWithGemini(
+        reidentifyDraft.aiBase64,
+        reidentifyDraft.mimeType,
+        auth.currentUser || currentUserRef.current
+      );
+      applyQuotaFromAiResult(aiResult);
+
+      if (draftRef.current?._sessionToken !== sessionToken) return;
+
+      if (aiResult.isNetworkError) {
+        setIsOnline(
+          typeof navigator !== 'undefined' ? navigator.onLine !== false : false
+        );
+        draftRef.current = null;
+        setDraft(null);
+        setScreen('detail');
+        showToast('Stratil sa signál — pôvodná karta stroja ostala nezmenená.');
+        return;
+      }
+
+      const mergedDraft = {
+        ...reidentifyDraft,
+        ...aiResult,
+        existingId: m.id,
+        editingEntryIndex: safeIdx,
+        isEditingExisting: true,
+        isReidentifying: true,
+        manuallyVerified: false,
+        photoDataUrl: reidentifyDraft.photoDataUrl,
+        thumbDataUrl: reidentifyDraft.thumbDataUrl,
+        imageHash: reidentifyDraft.imageHash,
+        location: reidentifyDraft.location,
+        lat: reidentifyDraft.lat,
+        lng: reidentifyDraft.lng,
+        gpsSource: reidentifyDraft.gpsSource,
+        createdAt: reidentifyDraft.createdAt,
+        analyzing: false,
+      };
+      draftRef.current = mergedDraft;
+      setDraft(mergedDraft);
+      await applyIdentificationOutcome(mergedDraft, aiResult, sessionToken);
+    },
+    [
+      applyIdentificationOutcome,
+      applyQuotaFromAiResult,
+      reidentifyingMachineId,
+      showToast,
+    ]
+  );
 
   const handleCapturedFileOrBlob = useCallback(
     async (fileOrBlob) => {
@@ -1576,7 +1815,7 @@ export default function App() {
           if (
             screenRef.current === 'analysis' &&
             curDraft &&
-            !curDraft.isEditingExisting &&
+            (!curDraft.isEditingExisting || curDraft.isReidentifying) &&
             curDraft.aiBase64
           ) {
             await retryDraftIdentification();
@@ -1839,7 +2078,7 @@ export default function App() {
           if (
             screenRef.current === 'analysis' &&
             curDraft &&
-            !curDraft.isEditingExisting &&
+            (!curDraft.isEditingExisting || curDraft.isReidentifying) &&
             !curDraft.analyzing &&
             curDraft.mode === 'missing-key' &&
             curDraft.aiBase64
@@ -2289,7 +2528,7 @@ export default function App() {
         if (
           screenRef.current === 'analysis' &&
           curDraft &&
-          !curDraft.isEditingExisting &&
+          (!curDraft.isEditingExisting || curDraft.isReidentifying) &&
           curDraft.aiBase64 &&
           (getGeminiApiKey() || auth.currentUser || currentUserRef.current)
         ) {
@@ -2373,17 +2612,25 @@ export default function App() {
           onReplaceDuplicate={handleReplaceDuplicatePhoto}
           onCancel={() => {
             triggerHaptic(15);
-            const cameFromParking = Boolean(draft.parkingId);
+            const nextScreen = draft.isEditingExisting
+              ? 'detail'
+              : draft.parkingId
+              ? 'parking'
+              : 'home';
             draftRef.current = null;
             setDraft(null);
-            setScreen(cameFromParking ? 'parking' : 'home');
+            setScreen(nextScreen);
           }}
           onRetake={() => {
             triggerHaptic(22);
-            const cameFromParking = Boolean(draft.parkingId);
+            const nextScreen = draft.isEditingExisting
+              ? 'detail'
+              : draft.parkingId
+              ? 'parking'
+              : 'home';
             draftRef.current = null;
             setDraft(null);
-            setScreen(cameFromParking ? 'parking' : 'home');
+            setScreen(nextScreen);
             openCameraExperience();
           }}
           onRetryAi={retryDraftIdentification}
@@ -2409,6 +2656,8 @@ export default function App() {
       return (
         <MachineDetailModal
           machine={activeMachine}
+          isOnline={isOnline}
+          reidentifying={reidentifyingMachineId === activeMachine.id}
           onBack={handleBackFromDetail}
           onOpenLightbox={(m, idx = 0) => {
             setLightboxInitialIndex(idx);
@@ -2443,6 +2692,9 @@ export default function App() {
           }}
           onEdit={(m, entryIdx = 0) =>
             handleEditMachine(m || activeMachine, entryIdx)
+          }
+          onReidentify={(m, entryIdx = 0) =>
+            handleReidentifyMachine(m || activeMachine, entryIdx)
           }
           onDelete={(m, opts) =>
             handleDeleteMachine(m || activeMachine, opts)

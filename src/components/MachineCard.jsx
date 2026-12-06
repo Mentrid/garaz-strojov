@@ -4,6 +4,7 @@ import {
   normalizeMachineStats,
   getShortStatLabel,
   normalizeLegoMetadata,
+  getIdentificationMatchStatus,
 } from '../categories.js';
 import { getCategoryVisual } from '../icons.js';
 import { isToyRecord } from '../utils/garageHelpers.js';
@@ -50,6 +51,7 @@ export default function MachineCard({ machine, onOpen }) {
   const isToy = isToyRecord(machine);
   const subVis = getCategoryVisual(machine.category);
   const entries = getMachineEntries(machine);
+  const matchStatus = getIdentificationMatchStatus(machine, entries[0] || null);
   const coverPhoto =
     machine.thumbUrl ||
     entries[0]?.thumbUrl ||
@@ -77,7 +79,9 @@ export default function MachineCard({ machine, onOpen }) {
       onClick={() => onOpen(machine)}
       aria-label={`Otvoriť kartu ${isToy ? 'hračky' : 'stroja'} ${exactName}${
         legoInfo ? ` (LEGO ${legoInfo})` : ''
-      } (${subVis.label}${photoCount > 1 ? `, ${photoCount} fotiek` : ''})`}
+      } (${subVis.label}${photoCount > 1 ? `, ${photoCount} fotiek` : ''}) – ${
+        matchStatus.label
+      }`}
       className="w-full min-w-0 bg-surface text-ink border-0 rounded-[22px] p-2.5 pb-3 flex flex-col gap-2 text-left cursor-pointer surface-card-shadow transition-transform duration-150 active:translate-y-0.5 overflow-hidden"
     >
       <div className="relative w-full aspect-[4/3] shrink-0 rounded-[16px] overflow-hidden bg-[#0e1116]">
@@ -119,10 +123,19 @@ export default function MachineCard({ machine, onOpen }) {
             <span>{photoCount}×</span>
           </span>
         )}
+        <span
+          data-match-status={matchStatus.status}
+          data-match-dot={matchStatus.color}
+          title={matchStatus.label}
+          aria-label={matchStatus.label}
+          className={`absolute top-2 right-2 z-[2] w-3 h-3 rounded-full ring-2 ring-black/75 shadow-[0_1px_4px_rgba(0,0,0,0.6)] ${
+            matchStatus.color === 'green' ? 'bg-emerald-400' : 'bg-amber-400'
+          }`}
+        />
         {isToy && (
           <span
             title="Hračka / maketa"
-            className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center text-[0.9rem]"
+            className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center text-[0.9rem]"
           >
             🧸
           </span>

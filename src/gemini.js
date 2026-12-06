@@ -808,6 +808,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
   const resolvedDiagnosticNotes = Array.isArray(extra?.diagnosticNotes)
     ? extra.diagnosticNotes.map((n) => String(n || '').trim()).filter(Boolean)
     : [];
+  const resolvedRebrickableStatus = extra?.rebrickableStatus || null;
   const aiDiagnostics = normalizeAiDiagnostics({
     modelUsed: resolvedModelUsed,
     escalated: resolvedEscalated,
@@ -819,6 +820,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
         : undefined,
     ...(resolvedDiagnosticNotes.length > 0
       ? { diagnosticNotes: resolvedDiagnosticNotes }
+      : {}),
+    ...(resolvedRebrickableStatus
+      ? { rebrickableStatus: resolvedRebrickableStatus }
       : {}),
   });
 
@@ -833,6 +837,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     visualClues: resolvedVisualClues,
     ...(resolvedDiagnosticNotes.length > 0
       ? { diagnosticNotes: resolvedDiagnosticNotes }
+      : {}),
+    ...(resolvedRebrickableStatus
+      ? { rebrickableStatus: resolvedRebrickableStatus }
       : {}),
     ...(aiDiagnostics ? { aiDiagnostics } : {}),
     retryHint,
@@ -999,6 +1006,7 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
         escalated: Boolean(payload?.escalated),
         confidenceLevel: payload?.confidence,
         visualClues: payload?.visualClues,
+        rebrickableStatus: payload?.pipeline?.rebrickable?.status || null,
         ...(Array.isArray(payload?.diagnosticNotes) &&
         payload.diagnosticNotes.length > 0
           ? { diagnosticNotes: payload.diagnosticNotes }

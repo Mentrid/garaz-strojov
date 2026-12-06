@@ -4,6 +4,7 @@ import {
   getMachineEntries,
   normalizeMachineStats,
   normalizeLegoMetadata,
+  getIdentificationMatchStatus,
 } from '../categories.js';
 import { getCategoryVisual, getGroupVisual } from '../icons.js';
 import {
@@ -162,11 +163,14 @@ export function PhotoLightboxModal({ machine, initialIndex = 0, onClose }) {
 
 export default function MachineDetailModal({
   machine,
+  isOnline = true,
+  reidentifying = false,
   onBack,
   onOpenLightbox,
   onOpenMap,
   onSaveToGallery,
   onEdit,
+  onReidentify,
   onDelete,
   onDeleteEntry,
 }) {
@@ -213,6 +217,7 @@ export default function MachineDetailModal({
     gpsSource: machine.gpsSource || 'GPS',
     createdAt: machine.createdAt,
   };
+  const matchStatus = getIdentificationMatchStatus(machine, activeEntry);
   const hasMultiplePhotos = entries.length > 1;
   const activeTimestamp = formatShortTimestamp(activeEntry.createdAt);
 
@@ -364,6 +369,16 @@ export default function MachineDetailModal({
                 className="w-full h-full object-cover block"
               />
 
+              <span
+                data-detail-match-status={matchStatus.status}
+                data-detail-match-dot={matchStatus.color}
+                title={matchStatus.label}
+                aria-label={matchStatus.label}
+                className={`absolute top-2.5 right-2.5 z-[2] w-3.5 h-3.5 rounded-full ring-2 ring-black/75 shadow-[0_1px_5px_rgba(0,0,0,0.65)] ${
+                  matchStatus.color === 'green' ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+
               {hasMultiplePhotos && (
                 <>
                   <button
@@ -474,6 +489,44 @@ export default function MachineDetailModal({
               )}
             </div>
           </div>
+
+          {matchStatus.status === 'review' && onReidentify && (
+            <div
+              data-reidentify-banner="true"
+              className="rounded-[18px] bg-amber-400/12 border border-amber-400/45 px-3.5 py-3 flex items-center justify-between gap-3 flex-wrap"
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <span
+                  aria-hidden="true"
+                  className="mt-1 w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0 shadow-[0_0_8px_rgba(251,191,36,0.6)]"
+                />
+                <div className="min-w-0 flex flex-col gap-0.5">
+                  <span className="text-[0.82rem] font-black text-heading leading-tight">
+                    {matchStatus.label}
+                  </span>
+                  <span className="text-[0.72rem] font-bold text-muted leading-snug">
+                    Skús fotku znova rozpoznať cez AI alebo údaje potvrď v úprave.
+                  </span>
+                </div>
+              </div>
+              <button
+                id="btn-reidentify-machine"
+                type="button"
+                disabled={reidentifying || !isOnline}
+                onClick={() => onReidentify(machine, safeIndex)}
+                className="shrink-0 border-0 rounded-[14px] px-3.5 py-2 text-[0.8rem] font-black cursor-pointer btn-3d-yellow inline-flex items-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
+              >
+                <span aria-hidden="true">{reidentifying ? '⏳' : '🔄'}</span>
+                <span>
+                  {reidentifying
+                    ? 'Pripravujem...'
+                    : !isOnline
+                    ? 'Offline'
+                    : 'Identifikovať znova'}
+                </span>
+              </button>
+            </div>
+          )}
 
           <div className="bg-elevated rounded-[20px] p-3.5 flex flex-col gap-3">
             <div className="flex flex-col gap-1">

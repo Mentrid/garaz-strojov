@@ -181,6 +181,8 @@ function KidConfirmScreen({
             <span>
               {saving
                 ? 'Ukladám...'
+                : draft.isReidentifying
+                ? 'Áno, aktualizovať kartu'
                 : existingMatch
                 ? 'Áno, pridať fotku'
                 : 'Áno, uložiť'}
@@ -203,7 +205,7 @@ function KidConfirmScreen({
             onClick={onClose}
             className="w-full min-h-[46px] border-0 rounded-[16px] bg-elevated text-muted text-[0.92rem] font-extrabold cursor-pointer"
           >
-            Zrušiť
+            {draft.isReidentifying ? 'Späť na kartu' : 'Zrušiť'}
           </button>
         </div>
       </div>
@@ -296,7 +298,7 @@ function KidRetryScreen({ draft, onRetake, onClose }) {
             onClick={onClose}
             className="w-full min-h-[46px] border-0 rounded-[16px] bg-elevated text-muted text-[0.92rem] font-extrabold cursor-pointer"
           >
-            Zavrieť
+            {draft.isReidentifying ? 'Späť na kartu (ponechať pôvodnú)' : 'Zavrieť'}
           </button>
         </div>
       </div>
@@ -587,7 +589,7 @@ export default function AnalyzeModal({
     }
   };
 
-  if (!draft.isEditingExisting && !draft.analyzing) {
+  if ((!draft.isEditingExisting || draft.isReidentifying) && !draft.analyzing) {
     if (draft.reviewMode === 'duplicate' && draft.duplicateMatch) {
       return (
         <DuplicatePhotoScreen
@@ -615,7 +617,7 @@ export default function AnalyzeModal({
       return (
         <KidConfirmScreen
           draft={draft}
-          existingMatch={existingMatch}
+          existingMatch={draft.isReidentifying ? null : existingMatch}
           onUpdateDraft={onUpdateDraft}
           onConfirmSave={handlePrepareAndSave}
           saving={isSaving}
@@ -679,10 +681,12 @@ export default function AnalyzeModal({
 
   let statusLabel = 'AI rozpoznáva stroj...';
   let statusBadgeClass = 'bg-black/75 text-white';
-  if (draft.isEditingExisting) {
+  if (draft.isEditingExisting && !draft.isReidentifying) {
     statusLabel = '✎ Úprava údajov stroja';
   } else if (isAnalyzingNow) {
-    statusLabel = 'AI rozpoznáva stroj...';
+    statusLabel = draft.isReidentifying
+      ? 'AI znova rozpoznáva stroj...'
+      : 'AI rozpoznáva stroj...';
   } else if (draft.mode === 'gemini' && draft.isMachine !== false) {
     if (draft.viaServer && activeQuota) {
       statusLabel = activeQuota.unlimited
@@ -732,7 +736,9 @@ export default function AnalyzeModal({
     draft.status !== 'blurry' &&
     draft.isMachine !== false &&
     (typeof draft.confidence !== 'number' || draft.confidence >= 0.45);
-  const canSaveDraft = Boolean(draft.isEditingExisting || isValidMachineResult);
+  const canSaveDraft = Boolean(
+    (draft.isEditingExisting && !draft.isReidentifying) || isValidMachineResult
+  );
 
   return (
     <main className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[18px] pt-3.5 pb-[calc(24px+env(safe-area-inset-bottom,0px))] flex flex-col gap-3.5">
@@ -762,7 +768,8 @@ export default function AnalyzeModal({
         )}
       </div>
 
-      {!draft.isEditingExisting && (hasCustomKey || (isSignedIn && activeQuota)) && (
+      {(!draft.isEditingExisting || draft.isReidentifying) &&
+        (hasCustomKey || (isSignedIn && activeQuota)) && (
         <div
           id="daily-quota-pill"
           className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-[14px] bg-surface text-[0.78rem] font-extrabold text-muted"
@@ -799,7 +806,7 @@ export default function AnalyzeModal({
         className="bg-surface rounded-[28px] p-4 flex flex-col gap-3 min-w-0 max-w-full surface-card-shadow"
       >
         {/* Inline AI alert banners */}
-        {!draft.isEditingExisting && !isAnalyzingNow && (
+        {(!draft.isEditingExisting || draft.isReidentifying) && !isAnalyzingNow && (
           <>
             {draft.mode === 'missing-key' && !canAutoIdentify && (
               <div

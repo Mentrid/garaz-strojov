@@ -28,6 +28,7 @@ import {
   normalizeAiDiagnostics,
   formatLegoInfo,
   normalizeLegoMetadata,
+  getIdentificationMatchStatus,
 } from '../src/categories.js';
 import {
   AI_IMAGE_MAX_DIM,
@@ -37,6 +38,7 @@ import {
   FULL_IMAGE_JPEG_QUALITY,
   THUMB_IMAGE_MAX_DIM,
   THUMB_IMAGE_JPEG_QUALITY,
+  imageUrlToAiBase64,
 } from '../src/exif-gps.js';
 import {
   prepareMachineForFirestore,
@@ -3241,6 +3243,203 @@ test('upgradeMachineMediaInBackground aborts if deleted during upload, uses upda
     resetStorageAvailabilityForTests();
   }
 });
+
+test('getIdentificationMatchStatus returns green/yellow dot accurately for AI confidence, LEGO Rebrickable verification, legacy records, manual edits, and multi-photo entries', () => {
+  // 1. High confidence real machine -> green
+  const highReal = normalizeMachineRecord({
+    id: 'm-high',
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'data:image/jpeg;base64,A',
+    aiDiagnostics: {
+      modelUsed: 'gemini-4-neon',
+      confidence: 'high',
+      visualClues: 'JCB 4CX',
+    },
+  });
+  assert.equal(getIdentificationMatchStatus(highReal).color, 'green');
+  assert.equal(getIdentificationMatchStatus(highReal).status, 'matched');
+
+  // 2. Medium / low confidence -> yellow
+  const medReal = normalizeMachineRecord({
+    id: 'm-med',
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'data:image/jpeg;base64,A',
+    aiDiagnostics: {
+      modelUsed: 'gemini-4-neon',
+      confidence: 'medium',
+      visualClues: 'Bager bez štítku',
+    },
+  });
+  assert.equal(getIdentificationMatchStatus(medReal).color, 'yellow');
+  assert.equal(getIdentificationMatchStatus(medReal).status, 'review');
+
+  // 3. Legacy machine without aiDiagnostics -> yellow
+  const legacyNoDiag = normalizeMachineRecord({
+    id: 'm-legacy',
+    exactName: 'Tatra 815',
+    group: 'nakladiaky',
+    category: 'Sklápače',
+    photo: 'data:image/jpeg;base64,B',
+  });
+  assert.equal(getIdentificationMatchStatus(legacyNoDiag).color, 'yellow');
+  assert.equal(getIdentificationMatchStatus(legacyNoDiag).reason, 'missing_diagnostics');
+
+  // 4. LEGO toy: high confidence + Rebrickable matched (explicit or via diagnosticNotes) -> green
+  const legoMatched = normalizeMachineRecord({
+    id: 'm-lego-ok',
+    exactName: 'LEGO City Yellow Construction Excavator',
+    isToyOrModel: true,
+    toyManufacturer: 'LEGO',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'data:image/jpeg;base64,C',
+    aiDiagnostics: {
+      modelUsed: 'gemini-4-neon',
+      confidence: 'high',
+      visualClues: 'LEGO City 60420',
+      diagnosticNotes: ['Rebrickable katalóg: zhoda 60420-1 (City 2024) (120 ms)'],
+    },
+  });
+  assert.equal(legoMatched.aiDiagnostics.rebrickableStatus, 'matched');
+  assert.equal(getIdentificationMatchStatus(legoMatched).color, 'green');
+  assert.equal(getIdentificationMatchStatus(legoMatched).reason, 'lego_matched');
+
+  // 5. LEGO toy: high confidence + Rebrickable no_match / error -> yellow
+  const legoNoMatch = normalizeMachineRecord({
+    id: 'm-lego-miss',
+    exactName: 'LEGO City Yellow Construction Excavator',
+    isToyOrModel: true,
+    toyManufacturer: 'LEGO',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'data:image/jpeg;base64,C',
+    aiDiagnostics: {
+      modelUsed: 'gemini-4-neon',
+      confidence: 'high',
+      visualClues: 'LEGO bager',
+      diagnosticNotes: ['Rebrickable katalóg: bez jednoznačnej zhody (150 ms)'],
+    },
+  });
+  assert.equal(legoNoMatch.aiDiagnostics.rebrickableStatus, 'no_match');
+  assert.equal(getIdentificationMatchStatus(legoNoMatch).color, 'yellow');
+  assert.equal(getIdentificationMatchStatus(legoNoMatch).reason, 'lego_unverified');
+
+  // 6. LEGO toy: high confidence + Rebrickable skipped (no key) -> green
+  const legoSkipped = normalizeMachineRecord({
+    id: 'm-lego-skip',
+    exactName: 'LEGO Technic Crane',
+    isToyOrModel: true,
+    toyManufacturer: 'LEGO',
+    group: 'stavba',
+    category: 'Žeriavy a plošiny',
+    photo: 'data:image/jpeg;base64,C',
+    aiDiagnostics: {
+      modelUsed: 'gemini-4-neon',
+      confidence: 'high',
+      visualClues: 'LEGO Technic 42146',
+      rebrickableStatus: 'skipped_no_key',
+    },
+  });
+  assert.equal(getIdentificationMatchStatus(legoSkipped).color, 'green');
+
+  // 7. Manually verified overrides yellow -> green and persists through prepareMachineForFirestore
+  const manualOk = normalizeMachineRecord({
+    id: 'm-manual',
+    exactName: 'Tatra 815',
+    group: 'nakladiaky',
+    category: 'Sklápače',
+    photo: 'data:image/jpeg;base64,B',
+    manuallyVerified: true,
+  });
+  assert.equal(getIdentificationMatchStatus(manualOk).color, 'green');
+  assert.equal(getIdentificationMatchStatus(manualOk).reason, 'manual');
+  const prepared = prepareMachineForFirestore(manualOk, 'uid-1');
+  assert.equal(prepared.manuallyVerified, true);
+  assert.equal(prepared.entries[0].manuallyVerified, true);
+
+  // 8. Multi-photo machine evaluates cover on MachineCard and each activeEntry independently in detail
+  const multi = normalizeMachineRecord({
+    id: 'm-multi-match',
+    exactName: 'Komatsu PC138US',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'https://example.com/1.jpg',
+    imageUrl: 'https://example.com/1.jpg',
+    entries: [
+      {
+        id: 'e-green',
+        imageUrl: 'https://example.com/1.jpg',
+        photo: 'https://example.com/1.jpg',
+        aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'high', visualClues: 'PC138US' },
+      },
+      {
+        id: 'e-yellow',
+        imageUrl: 'https://example.com/2.jpg',
+        photo: 'https://example.com/2.jpg',
+        aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'low', visualClues: 'Z diaľky' },
+      },
+    ],
+  });
+  assert.equal(getIdentificationMatchStatus(multi).color, 'green');
+  assert.equal(getIdentificationMatchStatus(multi, multi.entries[0]).color, 'green');
+  assert.equal(getIdentificationMatchStatus(multi, multi.entries[1]).color, 'yellow');
+});
+
+test('imageUrlToAiBase64 decodes inline data URLs and fetched remote blobs, and match dot / re-identify UI is wired across components', async () => {
+  // 1. Inline data URL
+  const inlineRes = await imageUrlToAiBase64('data:image/jpeg;base64,SGVsbG8=');
+  assert.equal(inlineRes.aiBase64, 'SGVsbG8=');
+  assert.equal(inlineRes.mimeType, 'image/jpeg');
+
+  // 2. Remote URL via fetch fallback (no DOM canvas in Node)
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    blob: async () => new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/jpeg' }),
+  });
+  try {
+    const remoteRes = await imageUrlToAiBase64(
+      'https://firebasestorage.googleapis.com/v0/b/demo/o/users%2Fu1%2Fmachines%2Fm1%2Fe1.jpg?alt=media'
+    );
+    assert.equal(remoteRes.aiBase64, 'AQIDBA==');
+    assert.equal(remoteRes.mimeType, 'image/jpeg');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // 3. UI & wiring assertions
+  const cardSrc = fs.readFileSync(path.join(rootDir, 'src/components/MachineCard.jsx'), 'utf8');
+  assert.match(cardSrc, /getIdentificationMatchStatus/);
+  assert.match(cardSrc, /data-match-dot=\{matchStatus\.color\}/);
+  assert.match(cardSrc, /top-2 right-2/);
+  assert.match(cardSrc, /bottom-1\.5 right-1\.5/);
+
+  const detailSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/MachineDetailModal.jsx'),
+    'utf8'
+  );
+  assert.match(detailSrc, /getIdentificationMatchStatus/);
+  assert.match(detailSrc, /data-detail-match-dot=\{matchStatus\.color\}/);
+  assert.match(detailSrc, /data-reidentify-banner="true"/);
+  assert.match(detailSrc, /id="btn-reidentify-machine"/);
+  assert.match(detailSrc, /Identifikovať znova/);
+
+  const analyzeSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AnalyzeModal.jsx'),
+    'utf8'
+  );
+  assert.match(analyzeSrc, /draft\.isReidentifying/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /const handleReidentifyMachine = useCallback/);
+  assert.match(appSrc, /onReidentify=\{\(m, entryIdx = 0\) =>/);
+  assert.match(appSrc, /manuallyVerified: isManualEditSave \? true : false/);
+});
+
 
 
 
