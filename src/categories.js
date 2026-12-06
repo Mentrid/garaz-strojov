@@ -1380,6 +1380,46 @@ export function removeEntryFromMachine(machine, entryIndex) {
 }
 
 /**
+ * Odstráni zo stroja všetky fotografie, ktorých `entry.id` patrí do `entryIdsToRemove`.
+ * Ak nezostane žiadna fotografia, vráti `null` (celý stroj sa má považovať za zmazaný).
+ */
+export function removeEntriesByIdFromMachine(machine, entryIdsToRemove) {
+  if (!machine || typeof machine !== 'object') return null;
+  const idSet =
+    entryIdsToRemove instanceof Set
+      ? entryIdsToRemove
+      : new Set(Array.isArray(entryIdsToRemove) ? entryIdsToRemove : []);
+  if (idSet.size === 0) return machine;
+
+  const entries = getMachineEntries(machine);
+  if (entries.length === 0) return null;
+
+  const remaining = entries.filter((entry) => !idSet.has(entry?.id));
+  if (remaining.length === entries.length) return machine;
+  if (remaining.length === 0) return null;
+
+  const isToy = Boolean(machine.isToyOrModel);
+  const cover = remaining[0];
+  const coverDiag = normalizeAiDiagnostics(cover.aiDiagnostics);
+  const coverImageUrl = cover.imageUrl || cover.photo;
+
+  return normalizeMachineRecord({
+    ...machine,
+    photo: coverImageUrl,
+    imageUrl: coverImageUrl,
+    thumbUrl: cover.thumbUrl || undefined,
+    imageHash: cover.imageHash || undefined,
+    location: isToy ? '' : cover.location || '',
+    lat: isToy ? null : cover.lat ?? null,
+    lng: isToy ? null : cover.lng ?? null,
+    gpsSource: isToy ? '' : cover.gpsSource || '',
+    createdAt: cover.createdAt || machine.createdAt || Date.now(),
+    aiDiagnostics: coverDiag || undefined,
+    entries: remaining,
+  });
+}
+
+/**
  * Normalizuje celý objekt stroja zo staršej verzie DB (Firestore, IndexedDB)
  * bez straty alebo orezania používateľských dát (vrátane názvu exactName, entries, stats a príznakov hračiek/makiet).
  */

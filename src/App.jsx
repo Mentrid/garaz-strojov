@@ -29,7 +29,11 @@ import {
   saveMachineToDB,
   replaceMachinePhotoInDB,
   deleteMachineFromDB,
+  deleteMachineEntryFromDB,
   clearAllMachinesFromDB,
+  flushPendingDeletes,
+  isCloudSyncActive,
+  clearLocalSessionCacheOnLogout,
   syncUserGarage,
   loadUserProfile,
   saveUserNickname,
@@ -201,6 +205,7 @@ export default function App() {
   const toastTimerRef = useRef(null);
   const parkingBatchRunningRef = useRef(parkingBatchRunning);
   const parkingActiveIdRef = useRef(parkingActiveId);
+  const hasSyncedOrMutatedRef = useRef(false);
 
   useEffect(() => {
     machinesRef.current = machines;
@@ -629,6 +634,7 @@ export default function App() {
         }
         return [savedRecord, ...prev];
       })();
+      hasSyncedOrMutatedRef.current = true;
       machinesRef.current = nextMachines;
       setMachines(nextMachines);
 
@@ -702,6 +708,7 @@ export default function App() {
       const nextMachines = machinesRef.current.map((item) =>
         item.id === savedRecord.id ? savedRecord : item
       );
+      hasSyncedOrMutatedRef.current = true;
       machinesRef.current = nextMachines;
       setMachines(nextMachines);
 
@@ -1596,7 +1603,18 @@ export default function App() {
   const handleGoogleLogout = useCallback(async () => {
     triggerHaptic(18);
     setAuthError(null);
+    const activeUid = (auth.currentUser || currentUserRef.current)?.uid || null;
     try {
+      await clearLocalSessionCacheOnLogout(activeUid);
+      hasSyncedOrMutatedRef.current = true;
+      machinesRef.current = [];
+      setMachines([]);
+      setActiveGroup('');
+      setActiveSubcategory('');
+      setActiveMachineId(null);
+      if (screenRef.current !== 'parking') {
+        setScreen('home');
+      }
       await signOutFromGoogle();
       showToast('Odhlásený z Google účtu');
     } catch (err) {
@@ -1613,18 +1631,60 @@ export default function App() {
     Promise.all([initAndLoadMachines(), loadParkedPhotosFromDB()])
       .then(([loadedMachines, loadedParked]) => {
         if (!mounted) return;
-        setMachines(loadedMachines || []);
+        if (!hasSyncedOrMutatedRef.current) {
+          machinesRef.current = loadedMachines || [];
+          setMachines(loadedMachines || []);
+        }
         setParkedPhotos(loadedParked || []);
       })
       .catch(() => {
         if (!mounted) return;
-        setMachines([]);
+        if (!hasSyncedOrMutatedRef.current) {
+          machinesRef.current = [];
+          setMachines([]);
+        }
         setParkedPhotos([]);
       });
 
     const handleOnline = () => {
       setIsOnline(true);
       setWifiStatus(isOnWifi());
+      const activeUser = auth.currentUser || currentUserRef.current;
+      if (activeUser?.uid) {
+        if (!isCloudSyncActive()) {
+          syncUserGarage(activeUser, {
+            onMachines: (syncedMachines) => {
+              if (!mounted) return;
+              hasSyncedOrMutatedRef.current = true;
+              machinesRef.current = syncedMachines || [];
+              setMachines(syncedMachines || []);
+            },
+            onSyncState: (info) => {
+              if (!mounted) return;
+              setSyncInfo(info);
+            },
+          }).catch(() => {});
+        } else {
+          flushPendingDeletes(activeUser.uid)
+            .then((res) => {
+              if (!mounted) return;
+              if (res?.status === 'error') {
+                setSyncInfo({
+                  state: 'error',
+                  message:
+                    res.message || 'Nepodarilo sa zosynchronizovať zmazanie s cloudom.',
+                });
+                showToast(`Chyba cloudu: ${res.message || 'Zmazanie sa nepodarilo zosynchronizovať.'}`);
+              } else if (res?.status === 'synced') {
+                setSyncInfo({
+                  state: 'synced',
+                  message: `☁️ Uložené pod Google účtom (${machinesRef.current.length} strojov)`,
+                });
+              }
+            })
+            .catch(() => {});
+        }
+      }
       if (parkedPhotosRef.current.length > 0) {
         showToast(
           `Si opäť online! Na Parkovisku čaká ${formatParkedCountLabel(
@@ -1803,6 +1863,8 @@ export default function App() {
         syncUserGarage(user, {
           onMachines: (syncedMachines) => {
             if (!mounted) return;
+            hasSyncedOrMutatedRef.current = true;
+            machinesRef.current = syncedMachines || [];
             setMachines(syncedMachines || []);
           },
           onSyncState: (info) => {
@@ -2050,19 +2112,8 @@ export default function App() {
         return;
       }
 
-      try {
-        await deleteMachineFromDB(
-          m.id,
-          (auth.currentUser || currentUserRef.current)?.uid || null
-        );
-      } catch (err) {
-        setSyncInfo({
-          state: 'error',
-          message: err?.message || 'Nepodarilo sa vymazať záznam z cloudu.',
-        });
-      }
-
-      const nextMachines = machines.filter((item) => item.id !== m.id);
+      hasSyncedOrMutatedRef.current = true;
+      const nextMachines = machinesRef.current.filter((item) => item.id !== m.id);
       machinesRef.current = nextMachines;
       setMachines(nextMachines);
       setActiveMachineId(null);
@@ -2083,9 +2134,38 @@ export default function App() {
         setActiveSubcategory(remainingInSub ? subMeta.name : '');
         setScreen(remainingInSub ? 'subcategory' : 'group');
       }
-      showToast('Stroj bol odstránený');
+
+      let deleteResult = null;
+      try {
+        deleteResult = await deleteMachineFromDB(
+          m,
+          (auth.currentUser || currentUserRef.current)?.uid || null
+        );
+      } catch (err) {
+        deleteResult = {
+          status: 'error',
+          message: err?.message || 'Nepodarilo sa vymazať záznam z cloudu.',
+        };
+      }
+
+      if (deleteResult?.status === 'error') {
+        const errMsg =
+          deleteResult.message || 'Nepodarilo sa vymazať záznam z cloudu.';
+        setSyncInfo({ state: 'error', message: errMsg });
+        showToast(`Chyba cloudu: ${errMsg}`);
+      } else if (deleteResult?.status === 'queued') {
+        setSyncInfo({
+          state: 'syncing',
+          message:
+            deleteResult.message ||
+            '⏳ Zmazanie sa zosynchronizuje s účtom po obnovení pripojenia.',
+        });
+        showToast('Stroj odstránený (zosynchronizuje sa po pripojení)');
+      } else {
+        showToast('Stroj bol odstránený');
+      }
     },
-    [machines, showToast]
+    [showToast]
   );
 
   const handleDeleteMachineEntry = useCallback(
@@ -2097,58 +2177,108 @@ export default function App() {
         return;
       }
 
+      hasSyncedOrMutatedRef.current = true;
+      const optimisticMachines = machinesRef.current.map((item) =>
+        item.id === updated.id ? updated : item
+      );
+      machinesRef.current = optimisticMachines;
+      setMachines(optimisticMachines);
+
       const activeUser = auth.currentUser || currentUserRef.current;
-      let saved = updated;
+      let entryResult = null;
       try {
-        saved = await saveMachineToDB(updated, activeUser?.uid || null);
+        entryResult = await deleteMachineEntryFromDB(
+          m,
+          entryIndex,
+          activeUser?.uid || null
+        );
       } catch (err) {
-        setSyncInfo({
-          state: 'error',
+        entryResult = {
+          deletedWholeMachine: false,
+          machine: updated,
+          status: 'error',
           message:
             err?.message ||
             'Fotka bola odstránená lokálne (synchronizácia s cloudom zlyhala).',
-        });
+        };
       }
 
-      const nextMachines = machines.map((item) =>
-        item.id === saved.id ? saved : item
-      );
-      machinesRef.current = nextMachines;
-      setMachines(nextMachines);
-      showToast('Fotka bola odstránená z galérie');
+      if (entryResult?.machine) {
+        const syncedMachines = machinesRef.current.map((item) =>
+          item.id === entryResult.machine.id ? entryResult.machine : item
+        );
+        machinesRef.current = syncedMachines;
+        setMachines(syncedMachines);
+      }
+
+      if (entryResult?.status === 'error') {
+        const errMsg =
+          entryResult.message || 'Nepodarilo sa zosynchronizovať zmazanie fotky.';
+        setSyncInfo({ state: 'error', message: errMsg });
+        showToast(`Chyba cloudu: ${errMsg}`);
+      } else if (entryResult?.status === 'queued') {
+        setSyncInfo({
+          state: 'syncing',
+          message:
+            entryResult.message ||
+            '⏳ Zmazanie fotky sa zosynchronizuje po obnovení pripojenia.',
+        });
+        showToast('Fotka odstránená (zosynchronizuje sa po pripojení)');
+      } else {
+        showToast('Fotka bola odstránená z galérie');
+      }
     },
-    [handleDeleteMachine, machines, showToast]
+    [handleDeleteMachine, showToast]
   );
 
   const handleClearGarage = useCallback(async () => {
+    const currentSnapshot = machinesRef.current;
     if (
-      machines.length > 0 &&
+      currentSnapshot.length > 0 &&
       !window.confirm('Naozaj chceš vymazať všetky stroje z garáže?')
     ) {
       return;
     }
-    try {
-      const updated = await clearAllMachinesFromDB(
-        (auth.currentUser || currentUserRef.current)?.uid || null
-      );
-      machinesRef.current = updated || [];
-      setMachines(updated || []);
-    } catch (err) {
-      setSyncInfo({
-        state: 'error',
-        message:
-          err?.message || 'Vymazanie v cloude zlyhalo, vymazané lokálne.',
-      });
-      machinesRef.current = [];
-      setMachines([]);
-    }
+
+    hasSyncedOrMutatedRef.current = true;
+    machinesRef.current = [];
+    setMachines([]);
     setActiveGroup('');
     setActiveSubcategory('');
     setActiveMachineId(null);
     setSettingsModalOpen(false);
     setScreen('home');
-    showToast('Garáž bola vyprázdnená');
-  }, [machines.length, showToast]);
+
+    let clearResult = null;
+    try {
+      clearResult = await clearAllMachinesFromDB(
+        (auth.currentUser || currentUserRef.current)?.uid || null,
+        currentSnapshot
+      );
+    } catch (err) {
+      clearResult = {
+        status: 'error',
+        message: err?.message || 'Vymazanie v cloude zlyhalo, vymazané lokálne.',
+      };
+    }
+
+    if (clearResult?.status === 'error') {
+      const errMsg =
+        clearResult.message || 'Vymazanie garáže v cloude zlyhalo.';
+      setSyncInfo({ state: 'error', message: errMsg });
+      showToast(`Chyba cloudu: ${errMsg}`);
+    } else if (clearResult?.status === 'queued') {
+      setSyncInfo({
+        state: 'syncing',
+        message:
+          clearResult.message ||
+          '⏳ Vyprázdnenie garáže sa zosynchronizuje po obnovení pripojenia.',
+      });
+      showToast('Garáž vyprázdnená (zosynchronizuje sa po pripojení)');
+    } else {
+      showToast('Garáž bola vyprázdnená');
+    }
+  }, [showToast]);
 
   const handleSettingsClose = useCallback(
     async (saved = false) => {

@@ -19,6 +19,7 @@ import {
   findMatchingExistingMachine,
   buildMergedMachineRecord,
   removeEntryFromMachine,
+  removeEntriesByIdFromMachine,
   SUBCATEGORY_WORK_STAT_SPEC,
   getWorkStatSpecForCategory,
   normalizeMachineStats,
@@ -40,9 +41,22 @@ import {
 import {
   prepareMachineForFirestore,
   uploadMachineMediaToStorage,
+  upgradeMachineMediaInBackground,
   isStorageMarkedUnavailable,
   resetStorageAvailabilityForTests,
   STORAGE_UPLOAD_TIMEOUT_MS,
+  setPendingStorageForTests,
+  getLastSyncedUid,
+  setLastSyncedUid,
+  readPendingSyncOps,
+  queuePendingMachineDelete,
+  queuePendingEntryDelete,
+  queuePendingClearAll,
+  applyPendingDeletesToList,
+  flushPendingDeletes,
+  extractStoragePathFromUrl,
+  extractStoragePathsFromMachine,
+  deleteStoragePathsBestEffort,
 } from '../src/db.js';
 import { ICONS, renderIcon } from '../src/icons.js';
 import {
@@ -2787,6 +2801,447 @@ test('isOnWifi() detects offline, cellular, wifi/ethernet, and unsupported Netwo
   assert.match(modalSrc, /\{canUseMobileData && \(/);
   assert.match(modalSrc, /id="btn-nowifi-continue-ai"/);
 });
+
+function createMockLocalStorage() {
+  const mem = new Map();
+  return {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+}
+
+test('removeEntriesByIdFromMachine strips deleted entries, promotes cover, and returns null when empty', () => {
+  const multi = normalizeMachineRecord({
+    id: 'm-multi-1',
+    exactName: 'CAT 320',
+    group: 'stavba',
+    category: 'Bagre',
+    createdAt: 2000,
+    photo: 'https://example.com/e1.jpg',
+    imageUrl: 'https://example.com/e1.jpg',
+    location: 'Poprad',
+    entries: [
+      {
+        id: 'e-1',
+        imageUrl: 'https://example.com/e1.jpg',
+        photo: 'https://example.com/e1.jpg',
+        location: 'Poprad',
+        createdAt: 2000,
+      },
+      {
+        id: 'e-2',
+        imageUrl: 'https://example.com/e2.jpg',
+        photo: 'https://example.com/e2.jpg',
+        location: 'Kežmarok',
+        createdAt: 1000,
+      },
+    ],
+  });
+
+  const afterRemoveCover = removeEntriesByIdFromMachine(multi, new Set(['e-1']));
+  assert.equal(afterRemoveCover.entries.length, 1);
+  assert.equal(afterRemoveCover.entries[0].id, 'e-2');
+  assert.equal(afterRemoveCover.imageUrl, 'https://example.com/e2.jpg');
+  assert.equal(afterRemoveCover.location, 'Kežmarok');
+
+  // Unmatched ID leaves record untouched
+  const unchanged = removeEntriesByIdFromMachine(multi, new Set(['e-unknown']));
+  assert.equal(unchanged, multi);
+
+  // Removing all entries signals whole-machine deletion (null)
+  assert.equal(removeEntriesByIdFromMachine(multi, new Set(['e-1', 'e-2'])), null);
+});
+
+test('pending delete queue masks deleted machines, single deleted entries, and clearAllBefore per uid without cross-account leakage', () => {
+  const mockStorage = createMockLocalStorage();
+  setPendingStorageForTests(mockStorage);
+
+  try {
+    setLastSyncedUid('uid-a', mockStorage);
+    assert.equal(getLastSyncedUid(mockStorage), 'uid-a');
+
+    const m1 = normalizeMachineRecord({
+      id: 'm-1',
+      exactName: 'JCB 3CX',
+      group: 'stavba',
+      category: 'Bagre',
+      photo: 'data:image/jpeg;base64,AAA',
+      createdAt: 1000,
+    });
+    const m2 = normalizeMachineRecord({
+      id: 'm-2',
+      exactName: 'CAT 320',
+      group: 'stavba',
+      category: 'Bagre',
+      photo: 'https://example.com/a.jpg',
+      createdAt: 2000,
+      entries: [
+        { id: 'e-a', imageUrl: 'https://example.com/a.jpg', photo: 'https://example.com/a.jpg', createdAt: 2000 },
+        { id: 'e-b', imageUrl: 'https://example.com/b.jpg', photo: 'https://example.com/b.jpg', createdAt: 1500 },
+      ],
+    });
+    const m3 = normalizeMachineRecord({
+      id: 'm-3',
+      exactName: 'Tatra Phoenix',
+      group: 'nakladiaky',
+      category: 'Sklápače',
+      photo: 'data:image/jpeg;base64,CCC',
+      createdAt: 5000,
+    });
+
+    queuePendingMachineDelete('uid-a', 'm-1', {
+      storagePaths: ['users/uid-a/machines/m-1/e-1.jpg'],
+    }, mockStorage);
+    queuePendingEntryDelete('uid-a', 'm-2', 'e-a', {
+      storagePaths: ['users/uid-a/machines/m-2/e-a.jpg'],
+    }, mockStorage);
+
+    // Account A sees m-1 hidden and e-a removed from m-2
+    const filteredA = applyPendingDeletesToList('uid-a', [m1, m2, m3], mockStorage);
+    assert.deepEqual(
+      filteredA.map((m) => m.id),
+      ['m-3', 'm-2']
+    );
+    const filteredM2 = filteredA.find((m) => m.id === 'm-2');
+    assert.equal(filteredM2.entries.length, 1);
+    assert.equal(filteredM2.entries[0].id, 'e-b');
+
+    // Account B is completely unaffected by Account A's tombstones
+    const filteredB = applyPendingDeletesToList('uid-b', [m1, m2, m3], mockStorage);
+    assert.equal(filteredB.length, 3);
+    assert.equal(filteredB.find((m) => m.id === 'm-2').entries.length, 2);
+
+    // clearAllBefore hides machines created <= cutoff while preserving newer machines
+    queuePendingClearAll('uid-a', { machineIds: ['m-2'], clearedAt: 3000 }, mockStorage);
+    const afterClear = applyPendingDeletesToList('uid-a', [m1, m2, m3], mockStorage);
+    assert.deepEqual(
+      afterClear.map((m) => m.id),
+      ['m-3']
+    );
+  } finally {
+    setPendingStorageForTests(null);
+  }
+});
+
+test('flushPendingDeletes handles offline queuing, online Firestore sync, multi-device entry merge, clearAllBefore, Storage cleanup, and error classification', async () => {
+  const mockStorage = createMockLocalStorage();
+  setPendingStorageForTests(mockStorage);
+
+  try {
+    const uid = 'uid-flush-test';
+
+    // 1. Queue whole-machine delete + single-entry delete + clearAllBefore
+    queuePendingMachineDelete(
+      uid,
+      'm-del',
+      {
+        storagePaths: [
+          `users/${uid}/machines/m-del/e1.jpg`,
+          `users/${uid}/machines/m-del/e1_thumb.jpg`,
+        ],
+      },
+      mockStorage
+    );
+    queuePendingEntryDelete(
+      uid,
+      'm-multi',
+      'entry-old',
+      {
+        storagePaths: [`users/${uid}/machines/m-multi/entry-old.jpg`],
+      },
+      mockStorage
+    );
+
+    // Offline -> does not call Firestore, stays queued
+    let deleteCalls = [];
+    const offlineRes = await flushPendingDeletes(uid, {
+      storage: mockStorage,
+      online: false,
+      deleteDocFn: async (id) => deleteCalls.push(id),
+    });
+    assert.equal(offlineRes.status, 'queued');
+    assert.equal(offlineRes.remainingCount, 2);
+    assert.equal(deleteCalls.length, 0);
+
+    // Online -> deletes m-del, merges entry-old removal onto latest cloud doc (preserving entry-new added on another device!), cleans Storage
+    deleteCalls = [];
+    const setCalls = [];
+    const deletedStoragePaths = [];
+
+    const onlineRes = await flushPendingDeletes(uid, {
+      storage: mockStorage,
+      online: true,
+      deleteDocFn: async (id) => {
+        deleteCalls.push(id);
+      },
+      getDocFn: async (id) => ({
+        exists: () => id === 'm-multi',
+        data: () => ({
+          exactName: 'Liebherr R920',
+          group: 'stavba',
+          category: 'Bagre',
+          createdAt: 4000,
+          imageUrl: `https://firebasestorage.googleapis.com/v0/b/demo/o/users%2F${uid}%2Fmachines%2Fm-multi%2Fentry-new.jpg?alt=media`,
+          entries: [
+            {
+              id: 'entry-new',
+              imageUrl: `https://firebasestorage.googleapis.com/v0/b/demo/o/users%2F${uid}%2Fmachines%2Fm-multi%2Fentry-new.jpg?alt=media`,
+              createdAt: 4500,
+            },
+            {
+              id: 'entry-old',
+              imageUrl: `https://firebasestorage.googleapis.com/v0/b/demo/o/users%2F${uid}%2Fmachines%2Fm-multi%2Fentry-old.jpg?alt=media`,
+              createdAt: 4000,
+            },
+          ],
+        }),
+      }),
+      setDocFn: async (id, payload) => {
+        setCalls.push({ id, payload });
+      },
+      deleteStorageFn: async (storagePath) => {
+        deletedStoragePaths.push(storagePath);
+      },
+    });
+
+    assert.equal(onlineRes.status, 'synced');
+    assert.equal(onlineRes.remainingCount, 0);
+    assert.deepEqual(deleteCalls, ['m-del']);
+    assert.equal(setCalls.length, 1);
+    assert.equal(setCalls[0].id, 'm-multi');
+    assert.deepEqual(
+      setCalls[0].payload.entries.map((e) => e.id),
+      ['entry-new']
+    );
+    // Allow best-effort microtask to finish
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(
+      deletedStoragePaths.sort(),
+      [
+        `users/${uid}/machines/m-del/e1.jpg`,
+        `users/${uid}/machines/m-del/e1_thumb.jpg`,
+        `users/${uid}/machines/m-multi/entry-old.jpg`,
+      ].sort()
+    );
+
+    // 2. clearAllBefore deletes only docs with createdAt <= cutoff and leaves newer docs intact
+    queuePendingClearAll(uid, { machineIds: ['m-old'], clearedAt: 5000 }, mockStorage);
+    const clearDeleteCalls = [];
+    const clearRes = await flushPendingDeletes(uid, {
+      storage: mockStorage,
+      online: true,
+      getDocsFn: async () => ({
+        docs: [
+          { id: 'm-old', data: () => ({ createdAt: 2000 }) },
+          { id: 'm-other-device', data: () => ({ createdAt: 4999 }) },
+          { id: 'm-brand-new', data: () => ({ createdAt: 6000 }) },
+        ],
+      }),
+      deleteDocFn: async (id) => {
+        clearDeleteCalls.push(id);
+      },
+    });
+    assert.equal(clearRes.status, 'synced');
+    assert.deepEqual(clearDeleteCalls.sort(), ['m-old', 'm-other-device']);
+    assert.equal(readPendingSyncOps(uid, mockStorage).clearAllBefore, null);
+
+    // 3. Permanent error (permission-denied) surfaces error while keeping tombstone queued
+    queuePendingMachineDelete(uid, 'm-denied', {}, mockStorage);
+    const deniedRes = await flushPendingDeletes(uid, {
+      storage: mockStorage,
+      online: true,
+      deleteDocFn: async () => {
+        const err = new Error('Missing permissions');
+        err.code = 'permission-denied';
+        throw err;
+      },
+    });
+    assert.equal(deniedRes.status, 'error');
+    assert.match(deniedRes.message, /Firestore nemá povolený prístup/);
+    assert.ok(readPendingSyncOps(uid, mockStorage).deletedMachines['m-denied']);
+
+    // 4. Transient error (unavailable) returns queued for automatic retry
+    queuePendingMachineDelete(uid, 'm-transient', {}, mockStorage);
+    const transientRes = await flushPendingDeletes(uid, {
+      storage: mockStorage,
+      online: true,
+      deleteDocFn: async (id) => {
+        const err = new Error('Network error');
+        err.code = id === 'm-denied' ? 'permission-denied' : 'unavailable';
+        throw err;
+      },
+    });
+    assert.equal(transientRes.status, 'error'); // because m-denied is permanent
+    // Clear m-denied and verify m-transient alone returns queued
+    const ops = readPendingSyncOps(uid, mockStorage);
+    delete ops.deletedMachines['m-denied'];
+    mockStorage.setItem(
+      'garaz_pending_sync_ops_v1',
+      JSON.stringify({ [uid]: ops })
+    );
+    const onlyTransientRes = await flushPendingDeletes(uid, {
+      storage: mockStorage,
+      online: true,
+      deleteDocFn: async () => {
+        const err = new Error('Offline');
+        err.code = 'unavailable';
+        throw err;
+      },
+    });
+    assert.equal(onlyTransientRes.status, 'queued');
+    assert.equal(onlyTransientRes.remainingCount, 1);
+  } finally {
+    setPendingStorageForTests(null);
+  }
+});
+
+test('extractStoragePathFromUrl and deleteStoragePathsBestEffort scope safely to user machine paths and ignore errors', async () => {
+  const uid = 'user-42';
+  const encodedUrl =
+    'https://firebasestorage.googleapis.com/v0/b/garaz-strojov.appspot.com/o/users%2Fuser-42%2Fmachines%2Fm-1%2Fentry_1.jpg?alt=media&token=abc';
+  assert.equal(
+    extractStoragePathFromUrl(encodedUrl, uid),
+    'users/user-42/machines/m-1/entry_1.jpg'
+  );
+  // Rejects data URLs, other UIDs, and non-machine paths
+  assert.equal(extractStoragePathFromUrl('data:image/jpeg;base64,AAAA', uid), null);
+  assert.equal(extractStoragePathFromUrl(encodedUrl, 'other-uid'), null);
+  assert.equal(extractStoragePathFromUrl('https://example.com/cat.jpg', uid), null);
+
+  const paths = extractStoragePathsFromMachine(
+    {
+      id: 'm-1',
+      imageUrl: encodedUrl,
+      thumbUrl:
+        'https://firebasestorage.googleapis.com/v0/b/garaz-strojov.appspot.com/o/users%2Fuser-42%2Fmachines%2Fm-1%2Fentry_1_thumb.jpg?alt=media',
+      entries: [
+        {
+          id: 'e1',
+          imageUrl: encodedUrl,
+          thumbUrl:
+            'https://firebasestorage.googleapis.com/v0/b/garaz-strojov.appspot.com/o/users%2Fuser-42%2Fmachines%2Fm-1%2Fentry_1_thumb.jpg?alt=media',
+        },
+      ],
+    },
+    uid
+  );
+  assert.deepEqual(paths.sort(), [
+    'users/user-42/machines/m-1/entry_1.jpg',
+    'users/user-42/machines/m-1/entry_1_thumb.jpg',
+  ]);
+
+  // Best-effort deletion never throws even if Storage rejects with object-not-found
+  const attempted = [];
+  await deleteStoragePathsBestEffort(paths, {
+    online: true,
+    deleteFn: async (p) => {
+      attempted.push(p);
+      throw Object.assign(new Error('Not found'), { code: 'storage/object-not-found' });
+    },
+  });
+  assert.equal(attempted.length, 2);
+});
+
+test('upgradeMachineMediaInBackground aborts if deleted during upload, uses updateDoc (never setDoc), and prevents resurrection', async () => {
+  resetStorageAvailabilityForTests();
+  const mockStorage = createMockLocalStorage();
+  setPendingStorageForTests(mockStorage);
+
+  try {
+    const uid = 'uid-bg-race';
+    const machine = normalizeMachineRecord({
+      id: 'm-race-1',
+      exactName: 'Komatsu PC210',
+      group: 'stavba',
+      category: 'Bagre',
+      createdAt: 1000,
+      imageUrl: 'data:image/jpeg;base64,FULL',
+      photo: 'data:image/jpeg;base64,FULL',
+      thumbUrl: 'data:image/jpeg;base64,THUMB',
+      entries: [
+        {
+          id: 'e-race-1',
+          imageUrl: 'data:image/jpeg;base64,FULL',
+          photo: 'data:image/jpeg;base64,FULL',
+          thumbUrl: 'data:image/jpeg;base64,THUMB',
+          createdAt: 1000,
+        },
+      ],
+    });
+
+    // Scenario 1: Machine is deleted WHILE Storage upload is in flight -> MUST NOT write to Firestore and MUST clean up uploaded Storage files
+    let updateCalled = false;
+    const cleanedPaths = [];
+    const res1 = await upgradeMachineMediaInBackground(
+      machine,
+      uid,
+      { imageDataUrl: 'data:image/jpeg;base64,FULL', thumbDataUrl: 'data:image/jpeg;base64,THUMB' },
+      {
+        storage: mockStorage,
+        uploadFn: async (storagePath) => {
+          // Simulate user deleting the machine mid-upload
+          queuePendingMachineDelete(uid, machine.id, {}, mockStorage);
+          return `https://firebasestorage.googleapis.com/v0/b/demo/o/${encodeURIComponent(storagePath)}?alt=media`;
+        },
+        readLocalFn: async () => null,
+        updateDocFn: async () => {
+          updateCalled = true;
+        },
+        deleteStorageFn: async (p) => {
+          cleanedPaths.push(p);
+        },
+      }
+    );
+    assert.equal(res1, false);
+    assert.equal(updateCalled, false);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(cleanedPaths.length > 0, 'Orphaned Storage upload should be cleaned up');
+
+    // Scenario 2: Machine still exists -> updates Firestore via updateDocFn cleanly
+    setPendingStorageForTests(createMockLocalStorage());
+    const activeStorage = createMockLocalStorage();
+    setPendingStorageForTests(activeStorage);
+    let updatedPatch = null;
+    const res2 = await upgradeMachineMediaInBackground(
+      machine,
+      uid,
+      { imageDataUrl: 'data:image/jpeg;base64,FULL', thumbDataUrl: 'data:image/jpeg;base64,THUMB' },
+      {
+        storage: activeStorage,
+        uploadFn: async (storagePath) =>
+          `https://firebasestorage.googleapis.com/v0/b/demo/o/${encodeURIComponent(storagePath)}?alt=media`,
+        readLocalFn: async () => machine,
+        writeLocalFn: async () => {},
+        updateDocFn: async (_id, patch) => {
+          updatedPatch = patch;
+        },
+      }
+    );
+    assert.equal(res2, true);
+    assert.ok(updatedPatch?.imageUrl?.startsWith('https://firebasestorage.googleapis.com/'));
+    assert.ok(updatedPatch?.thumbUrl?.startsWith('https://firebasestorage.googleapis.com/'));
+
+    // Source-level regression guards:
+    // - syncUserGarage must NEVER re-upload local cache items back to cloud
+    // - upgradeMachineMediaInBackground must use updateDoc (not setDoc)
+    // - App.jsx must clear local cache on logout, guard bootstrap, and flush pending deletes on online
+    const dbSrc = fs.readFileSync(path.join(rootDir, 'src/db.js'), 'utf8');
+    assert.doesNotMatch(dbSrc, /unsyncedUserMachines/);
+    assert.doesNotMatch(dbSrc, /uploadMachinesSafely/);
+    assert.match(dbSrc, /updateDoc\(doc\(firestoreDb, 'users', uid, 'machines', id\), patch\)/);
+
+    const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+    assert.match(appSrc, /clearLocalSessionCacheOnLogout/);
+    assert.match(appSrc, /deleteMachineEntryFromDB/);
+    assert.match(appSrc, /flushPendingDeletes/);
+    assert.match(appSrc, /hasSyncedOrMutatedRef/);
+  } finally {
+    setPendingStorageForTests(null);
+    resetStorageAvailabilityForTests();
+  }
+});
+
 
 
 

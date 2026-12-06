@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   setDoc,
+  updateDoc,
   deleteDoc,
   onSnapshot,
   serverTimestamp,
@@ -12,11 +13,14 @@ import {
   ref as storageRef,
   uploadString,
   getDownloadURL,
+  deleteObject,
 } from 'firebase/storage';
 import { db as firestoreDb, storage as firebaseStorage } from './firebase.js';
 import {
   normalizeMachineRecord,
   getMachineEntries,
+  removeEntryFromMachine,
+  removeEntriesByIdFromMachine,
 } from './categories.js';
 import {
   recompressDataUrl,
@@ -28,6 +32,439 @@ const DB_VERSION = 6;
 const STORE_NAME = 'machines';
 const PARKING_STORE_NAME = 'parking_queue';
 const CLEAN_START_FLAG = 'garaz_clean_start_v5';
+const PENDING_SYNC_OPS_KEY = 'garaz_pending_sync_ops_v1';
+const LAST_SYNCED_UID_KEY = 'garaz_last_synced_uid_v1';
+
+let pendingStorageOverride = null;
+let memoryPendingStore = {};
+let memoryLastSyncedUid = null;
+
+function getPendingStorage(storageOverride = null) {
+  if (storageOverride) return storageOverride;
+  if (pendingStorageOverride) return pendingStorageOverride;
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage) {
+      return localStorage;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
+}
+
+export function setPendingStorageForTests(storageObj = null) {
+  pendingStorageOverride = storageObj;
+  memoryPendingStore = {};
+  memoryLastSyncedUid = null;
+}
+
+export function getLastSyncedUid(storageOverride = null) {
+  const storage = getPendingStorage(storageOverride);
+  if (storage) {
+    try {
+      const val = storage.getItem(LAST_SYNCED_UID_KEY);
+      if (val && typeof val === 'string' && val.trim()) {
+        memoryLastSyncedUid = val.trim();
+        return memoryLastSyncedUid;
+      }
+      return null;
+    } catch {
+      // Fallback to memory
+    }
+  }
+  return memoryLastSyncedUid;
+}
+
+export function setLastSyncedUid(uid, storageOverride = null) {
+  const clean = typeof uid === 'string' && uid.trim() ? uid.trim() : null;
+  memoryLastSyncedUid = clean;
+  const storage = getPendingStorage(storageOverride);
+  if (storage) {
+    try {
+      if (clean) {
+        storage.setItem(LAST_SYNCED_UID_KEY, clean);
+      } else {
+        storage.removeItem(LAST_SYNCED_UID_KEY);
+      }
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
+  }
+  return clean;
+}
+
+function emptyPendingOps() {
+  return {
+    deletedMachines: {},
+    deletedEntries: {},
+    clearAllBefore: null,
+  };
+}
+
+function readAllPendingStore(storageOverride = null) {
+  const storage = getPendingStorage(storageOverride);
+  if (storage) {
+    try {
+      const raw = storage.getItem(PENDING_SYNC_OPS_KEY);
+      if (!raw) {
+        memoryPendingStore = {};
+        return {};
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        memoryPendingStore = parsed;
+        return parsed;
+      }
+    } catch {
+      // Fallback to in-memory mirror
+    }
+  }
+  return memoryPendingStore && typeof memoryPendingStore === 'object'
+    ? memoryPendingStore
+    : {};
+}
+
+function writeAllPendingStore(allOps, storageOverride = null) {
+  memoryPendingStore = allOps || {};
+  const storage = getPendingStorage(storageOverride);
+  if (storage) {
+    try {
+      const keys = Object.keys(memoryPendingStore);
+      if (keys.length === 0) {
+        storage.removeItem(PENDING_SYNC_OPS_KEY);
+      } else {
+        storage.setItem(PENDING_SYNC_OPS_KEY, JSON.stringify(memoryPendingStore));
+      }
+    } catch {
+      // Non-fatal; in-memory mirror still protects active session
+    }
+  }
+}
+
+export function readPendingSyncOps(uid, storageOverride = null) {
+  if (!uid) return emptyPendingOps();
+  const all = readAllPendingStore(storageOverride);
+  const raw = all[uid];
+  if (!raw || typeof raw !== 'object') return emptyPendingOps();
+  return {
+    deletedMachines:
+      raw.deletedMachines && typeof raw.deletedMachines === 'object'
+        ? { ...raw.deletedMachines }
+        : {},
+    deletedEntries:
+      raw.deletedEntries && typeof raw.deletedEntries === 'object'
+        ? { ...raw.deletedEntries }
+        : {},
+    clearAllBefore:
+      typeof raw.clearAllBefore === 'number' && Number.isFinite(raw.clearAllBefore)
+        ? raw.clearAllBefore
+        : null,
+  };
+}
+
+export function writePendingSyncOps(uid, ops, storageOverride = null) {
+  if (!uid) return emptyPendingOps();
+  const normalized = {
+    deletedMachines:
+      ops?.deletedMachines && typeof ops.deletedMachines === 'object'
+        ? ops.deletedMachines
+        : {},
+    deletedEntries:
+      ops?.deletedEntries && typeof ops.deletedEntries === 'object'
+        ? ops.deletedEntries
+        : {},
+    clearAllBefore:
+      typeof ops?.clearAllBefore === 'number' && Number.isFinite(ops.clearAllBefore)
+        ? ops.clearAllBefore
+        : null,
+  };
+  const all = { ...readAllPendingStore(storageOverride) };
+  const isEmpty =
+    Object.keys(normalized.deletedMachines).length === 0 &&
+    Object.keys(normalized.deletedEntries).length === 0 &&
+    normalized.clearAllBefore === null;
+  if (isEmpty) {
+    delete all[uid];
+  } else {
+    all[uid] = normalized;
+  }
+  writeAllPendingStore(all, storageOverride);
+  return normalized;
+}
+
+export function countPendingSyncOps(uid, storageOverride = null) {
+  if (!uid) return 0;
+  const ops = readPendingSyncOps(uid, storageOverride);
+  return (
+    Object.keys(ops.deletedMachines).length +
+    Object.keys(ops.deletedEntries).length +
+    (ops.clearAllBefore !== null ? 1 : 0)
+  );
+}
+
+export function hasPendingSyncOps(uid, storageOverride = null) {
+  return countPendingSyncOps(uid, storageOverride) > 0;
+}
+
+function dedupeStrings(arr) {
+  if (!Array.isArray(arr)) return [];
+  return Array.from(
+    new Set(arr.filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim()))
+  );
+}
+
+export function queuePendingMachineDelete(
+  uid,
+  machineId,
+  { storagePaths = [], deletedAt = Date.now() } = {},
+  storageOverride = null
+) {
+  if (!uid || !machineId) return emptyPendingOps();
+  const ops = readPendingSyncOps(uid, storageOverride);
+  const existing = ops.deletedMachines[machineId];
+  ops.deletedMachines[machineId] = {
+    deletedAt: Math.max(Number(existing?.deletedAt) || 0, Number(deletedAt) || Date.now()),
+    storagePaths: dedupeStrings([
+      ...(existing?.storagePaths || []),
+      ...storagePaths,
+    ]),
+  };
+  if (ops.deletedEntries[machineId]) {
+    ops.deletedMachines[machineId].storagePaths = dedupeStrings([
+      ...ops.deletedMachines[machineId].storagePaths,
+      ...(ops.deletedEntries[machineId].storagePaths || []),
+    ]);
+    delete ops.deletedEntries[machineId];
+  }
+  return writePendingSyncOps(uid, ops, storageOverride);
+}
+
+export function clearPendingMachineDelete(uid, machineId, storageOverride = null) {
+  if (!uid || !machineId) return emptyPendingOps();
+  const ops = readPendingSyncOps(uid, storageOverride);
+  if (!ops.deletedMachines[machineId]) return ops;
+  delete ops.deletedMachines[machineId];
+  return writePendingSyncOps(uid, ops, storageOverride);
+}
+
+export function queuePendingEntryDelete(
+  uid,
+  machineId,
+  entryId,
+  { storagePaths = [], updatedAt = Date.now() } = {},
+  storageOverride = null
+) {
+  if (!uid || !machineId || !entryId) return emptyPendingOps();
+  const ops = readPendingSyncOps(uid, storageOverride);
+  if (ops.deletedMachines[machineId]) {
+    return ops;
+  }
+  const existing = ops.deletedEntries[machineId];
+  ops.deletedEntries[machineId] = {
+    entryIds: dedupeStrings([...(existing?.entryIds || []), entryId]),
+    storagePaths: dedupeStrings([
+      ...(existing?.storagePaths || []),
+      ...storagePaths,
+    ]),
+    updatedAt: Math.max(Number(existing?.updatedAt) || 0, Number(updatedAt) || Date.now()),
+  };
+  return writePendingSyncOps(uid, ops, storageOverride);
+}
+
+export function clearPendingEntryIds(
+  uid,
+  machineId,
+  entryIdsToClear = null,
+  storageOverride = null
+) {
+  if (!uid || !machineId) return emptyPendingOps();
+  const ops = readPendingSyncOps(uid, storageOverride);
+  const existing = ops.deletedEntries[machineId];
+  if (!existing) return ops;
+
+  if (!entryIdsToClear) {
+    delete ops.deletedEntries[machineId];
+    return writePendingSyncOps(uid, ops, storageOverride);
+  }
+
+  const clearSet = new Set(Array.isArray(entryIdsToClear) ? entryIdsToClear : [entryIdsToClear]);
+  const remainingIds = (existing.entryIds || []).filter((id) => !clearSet.has(id));
+  if (remainingIds.length === 0) {
+    delete ops.deletedEntries[machineId];
+  } else {
+    ops.deletedEntries[machineId] = {
+      ...existing,
+      entryIds: remainingIds,
+    };
+  }
+  return writePendingSyncOps(uid, ops, storageOverride);
+}
+
+export function queuePendingClearAll(
+  uid,
+  { machineIds = [], storagePathsById = {}, clearedAt = Date.now() } = {},
+  storageOverride = null
+) {
+  if (!uid) return emptyPendingOps();
+  const ops = readPendingSyncOps(uid, storageOverride);
+  const ts = Number(clearedAt) || Date.now();
+  ops.clearAllBefore = Math.max(ops.clearAllBefore || 0, ts);
+  for (const id of machineIds) {
+    if (!id || isLegacySeedId(id)) continue;
+    const existing = ops.deletedMachines[id];
+    ops.deletedMachines[id] = {
+      deletedAt: Math.max(Number(existing?.deletedAt) || 0, ts),
+      storagePaths: dedupeStrings([
+        ...(existing?.storagePaths || []),
+        ...(storagePathsById[id] || []),
+      ]),
+    };
+  }
+  ops.deletedEntries = {};
+  return writePendingSyncOps(uid, ops, storageOverride);
+}
+
+export function clearPendingClearAll(uid, storageOverride = null) {
+  if (!uid) return emptyPendingOps();
+  const ops = readPendingSyncOps(uid, storageOverride);
+  if (ops.clearAllBefore === null) return ops;
+  ops.clearAllBefore = null;
+  return writePendingSyncOps(uid, ops, storageOverride);
+}
+
+export function isMachinePendingDelete(
+  uid,
+  machineId,
+  createdAt = null,
+  storageOverride = null
+) {
+  if (!uid || !machineId) return false;
+  const ops = readPendingSyncOps(uid, storageOverride);
+  if (ops.deletedMachines[machineId]) return true;
+  if (
+    ops.clearAllBefore !== null &&
+    typeof createdAt === 'number' &&
+    Number.isFinite(createdAt) &&
+    createdAt <= ops.clearAllBefore
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function hasPendingEntryDeletes(uid, machineId, storageOverride = null) {
+  if (!uid || !machineId) return false;
+  const ops = readPendingSyncOps(uid, storageOverride);
+  return Boolean(ops.deletedEntries[machineId]?.entryIds?.length);
+}
+
+/**
+ * Odfiltruje z načítaného zoznamu strojov všetky lokálne zmazané stroje,
+ * stroje staršie ako `clearAllBefore` a jednotlivo zmazané fotografie (`entries`),
+ * ktoré ešte čakajú na potvrdenie vo Firestore.
+ */
+export function applyPendingDeletesToList(uid, machines = [], storageOverride = null) {
+  const list = Array.isArray(machines) ? machines : [];
+  if (!uid) {
+    return [...list].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }
+  const ops = readPendingSyncOps(uid, storageOverride);
+  const hasDeletedMachines = Object.keys(ops.deletedMachines).length > 0;
+  const hasDeletedEntries = Object.keys(ops.deletedEntries).length > 0;
+  const hasClearAll = ops.clearAllBefore !== null;
+
+  if (!hasDeletedMachines && !hasDeletedEntries && !hasClearAll) {
+    return [...list].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }
+
+  const out = [];
+  for (const machine of list) {
+    if (!machine?.id) continue;
+    if (ops.deletedMachines[machine.id]) continue;
+    if (hasClearAll && (Number(machine.createdAt) || 0) <= ops.clearAllBefore) {
+      continue;
+    }
+
+    const pendingEntryMeta = ops.deletedEntries[machine.id];
+    if (pendingEntryMeta?.entryIds?.length > 0) {
+      const pruned = removeEntriesByIdFromMachine(
+        machine,
+        new Set(pendingEntryMeta.entryIds)
+      );
+      if (!pruned) continue;
+      out.push(pruned);
+    } else {
+      out.push(machine);
+    }
+  }
+
+  return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+export function extractStoragePathFromUrl(url, uid = null) {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return null;
+
+  let candidatePath = null;
+  if (trimmed.startsWith('users/')) {
+    candidatePath = trimmed;
+  } else {
+    try {
+      const parsed = new URL(trimmed);
+      const firestorageMatch = parsed.pathname.match(/\/o\/(.+)$/);
+      if (firestorageMatch && firestorageMatch[1]) {
+        candidatePath = decodeURIComponent(firestorageMatch[1]);
+      } else if (parsed.protocol === 'gs:') {
+        candidatePath = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  if (!candidatePath || !/^users\/[^/]+\/machines\/.+/.test(candidatePath)) {
+    return null;
+  }
+  if (uid && !candidatePath.startsWith(`users/${uid}/machines/`)) {
+    return null;
+  }
+  return candidatePath;
+}
+
+export function extractStoragePathsFromEntry(entry, uid = null) {
+  if (!entry || typeof entry !== 'object') return [];
+  const raw = [entry.imageUrl, entry.photo, entry.thumbUrl];
+  return dedupeStrings(raw.map((u) => extractStoragePathFromUrl(u, uid)).filter(Boolean));
+}
+
+export function extractStoragePathsFromMachine(machine, uid = null) {
+  if (!machine || typeof machine !== 'object') return [];
+  const paths = [
+    extractStoragePathFromUrl(machine.imageUrl, uid),
+    extractStoragePathFromUrl(machine.photo, uid),
+    extractStoragePathFromUrl(machine.thumbUrl, uid),
+  ].filter(Boolean);
+
+  for (const entry of getMachineEntries(machine)) {
+    paths.push(...extractStoragePathsFromEntry(entry, uid));
+  }
+  return dedupeStrings(paths);
+}
+
+function isDeviceOnline() {
+  return typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+}
+
+export function isPermanentFirestoreError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  return (
+    code === 'permission-denied' ||
+    code === 'unauthenticated' ||
+    code === 'invalid-argument' ||
+    code === 'failed-precondition'
+  );
+}
 
 function isLegacySeedId(id) {
   return typeof id === 'string' && id.startsWith('seed-');
@@ -84,7 +521,10 @@ function formatFirestoreErrorSlovak(err) {
   if (code === 'permission-denied') {
     return 'Firestore nemá povolený prístup (skontroluj Firestore Database a pravidlá v súbore firestore.rules vo Firebase Console). Dáta ostávajú uložené v zariadení.';
   }
-  if (code === 'unavailable') {
+  if (code === 'unauthenticated') {
+    return 'Relácia Google prihlásenia vypršala. Prihlás sa prosím znova v Nastaveniach.';
+  }
+  if (code === 'unavailable' || code === 'firestore/timeout') {
     return 'Offline režim – zmeny sa zosynchronizujú s účtom po obnovení pripojenia.';
   }
   return err?.message || 'Synchronizácia s cloudom zlyhala.';
@@ -122,7 +562,8 @@ function bulkInsert(db, items) {
 
 /**
  * Loads user's local machines from IndexedDB, strips legacy `seed-*` demo records,
- * and seamlessly normalizes any legacy 1-level categories to the new 2-level group + category tree.
+ * normalizes any legacy 1-level categories, and filters out pending deletes so
+ * deleted items never flash on startup before auth/sync finishes.
  */
 export async function initAndLoadMachines() {
   try {
@@ -140,10 +581,15 @@ export async function initAndLoadMachines() {
     const hasTaxonomyUpdates = userRaw.some((item) => needsTaxonomyMigration(item));
     const normalizedMachines = userRaw.map((item) => normalizeMachineRecord(item));
 
+    const lastUid = getLastSyncedUid();
+    const visibleMachines = lastUid
+      ? applyPendingDeletesToList(lastUid, normalizedMachines)
+      : normalizedMachines.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
     if (hasSeedItems || !migrated || hasTaxonomyUpdates) {
       await clearStore(db);
-      if (normalizedMachines.length > 0) {
-        await bulkInsert(db, normalizedMachines);
+      if (visibleMachines.length > 0) {
+        await bulkInsert(db, visibleMachines);
       }
       try {
         localStorage.setItem(CLEAN_START_FLAG, '1');
@@ -152,7 +598,7 @@ export async function initAndLoadMachines() {
       }
     }
 
-    return normalizedMachines.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return visibleMachines;
   } catch {
     return [];
   }
@@ -538,38 +984,338 @@ export async function fitMachineEntriesForFirestore(
 
 let activeUnsubscribe = null;
 let syncRunCounter = 0;
+let localCacheWriteChain = Promise.resolve();
+const activeFlushPromises = new Map();
 
-async function uploadMachinesSafely(uid, items) {
-  for (const rawItem of items) {
-    if (!rawItem?.id || isLegacySeedId(rawItem.id)) continue;
-    const item = await fitMachineEntriesForFirestore(rawItem);
-    try {
-      const ref = doc(firestoreDb, 'users', uid, 'machines', item.id);
-      await withTimeout(
-        setDoc(ref, prepareMachineForFirestore(item, uid)),
-        FIRESTORE_WRITE_TIMEOUT_MS,
-        'firestore/timeout'
-      );
-    } catch {
-      // Skip individual oversized or failed doc instead of aborting entire login sync
-    }
+export function isCloudSyncActive() {
+  return Boolean(activeUnsubscribe);
+}
+
+function enqueueLocalCacheWrite(task) {
+  localCacheWriteChain = localCacheWriteChain
+    .then(() => task())
+    .catch(() => {});
+  return localCacheWriteChain;
+}
+
+export async function deleteStoragePathsBestEffort(paths = [], options = {}) {
+  const uniquePaths = dedupeStrings(paths);
+  if (uniquePaths.length === 0) return;
+  const online =
+    typeof options.online === 'boolean' ? options.online : isDeviceOnline();
+  const deleteFn =
+    options.deleteFn ||
+    ((path) => deleteObject(storageRef(firebaseStorage, path)));
+  if (
+    !online ||
+    (!options.deleteFn && (storageUnavailableForSession || !firebaseStorage))
+  ) {
+    return;
+  }
+
+  const timeoutMs =
+    typeof options.timeoutMs === 'number'
+      ? options.timeoutMs
+      : STORAGE_UPLOAD_TIMEOUT_MS;
+
+  try {
+    await withTimeout(
+      Promise.allSettled(
+        uniquePaths.map(async (path) => {
+          try {
+            await deleteFn(path);
+          } catch {
+            // Ignore object-not-found / storage errors on best-effort cleanup
+          }
+        })
+      ),
+      timeoutMs,
+      'storage/delete-timeout'
+    );
+  } catch {
+    // Non-fatal: Storage cleanup must never block or fail machine deletion
   }
 }
 
 async function deleteDocsSafely(docs) {
   for (const docSnap of docs) {
     try {
-      await deleteDoc(docSnap.ref);
+      await withTimeout(
+        deleteDoc(docSnap.ref),
+        FIRESTORE_WRITE_TIMEOUT_MS,
+        'firestore/timeout'
+      );
     } catch {
-      // Non-fatal
+      // Non-fatal for legacy seed cleanup
     }
   }
 }
 
+async function backfillCloudTaxonomySafely(uid, items) {
+  for (const rawItem of items) {
+    if (!rawItem?.id || isLegacySeedId(rawItem.id)) continue;
+    if (
+      isMachinePendingDelete(uid, rawItem.id, rawItem.createdAt) ||
+      hasPendingEntryDeletes(uid, rawItem.id)
+    ) {
+      continue;
+    }
+    const norm = normalizeMachineRecord(rawItem);
+    try {
+      const ref = doc(firestoreDb, 'users', uid, 'machines', norm.id);
+      await withTimeout(
+        updateDoc(ref, {
+          group: norm.group,
+          category: norm.category,
+          subcategoryIcon: norm.subcategoryIcon,
+          updatedAt: Date.now(),
+        }),
+        FIRESTORE_WRITE_TIMEOUT_MS,
+        'firestore/timeout'
+      );
+    } catch {
+      // Skip if doc was deleted concurrently (not-found) or failed transiently
+    }
+  }
+}
+
+async function runFlushPendingDeletesPass(uid, options = {}) {
+  const storageOverride = options.storage || null;
+  const initialOps = readPendingSyncOps(uid, storageOverride);
+  const initialCount = countPendingSyncOps(uid, storageOverride);
+  if (initialCount === 0) {
+    return { status: 'synced', remainingCount: 0, message: '' };
+  }
+
+  const online =
+    typeof options.online === 'boolean' ? options.online : isDeviceOnline();
+  if (!online) {
+    return {
+      status: 'queued',
+      remainingCount: initialCount,
+      message: 'Offline režim – zmeny sa zosynchronizujú s účtom po obnovení pripojenia.',
+    };
+  }
+
+  const timeoutMs =
+    typeof options.timeoutMs === 'number'
+      ? options.timeoutMs
+      : FIRESTORE_WRITE_TIMEOUT_MS;
+  const getDocsFn =
+    options.getDocsFn || (() => getDocs(userMachinesCol(uid)));
+  const getDocFn =
+    options.getDocFn ||
+    ((machineId) => getDoc(doc(firestoreDb, 'users', uid, 'machines', machineId)));
+  const deleteDocFn =
+    options.deleteDocFn ||
+    ((machineId) => deleteDoc(doc(firestoreDb, 'users', uid, 'machines', machineId)));
+  const setDocFn =
+    options.setDocFn ||
+    ((machineId, payload) =>
+      setDoc(doc(firestoreDb, 'users', uid, 'machines', machineId), payload));
+
+  let permanentError = null;
+  const storagePathsToClean = [];
+
+  // 1. Vymazanie celej garáže (`clearAllBefore`)
+  const opsForClear = readPendingSyncOps(uid, storageOverride);
+  if (opsForClear.clearAllBefore !== null) {
+    const clearCutoff = opsForClear.clearAllBefore;
+    try {
+      const snap = await withTimeout(getDocsFn(), timeoutMs, 'firestore/timeout');
+      const docs = Array.isArray(snap?.docs) ? snap.docs : [];
+      let allCleared = true;
+
+      for (const docSnap of docs) {
+        const docId = docSnap?.id;
+        if (!docId || isLegacySeedId(docId)) continue;
+        const data = typeof docSnap.data === 'function' ? docSnap.data() : docSnap.data || {};
+        const docCreatedAt = Number(data?.createdAt) || 0;
+        if (docCreatedAt > clearCutoff) continue;
+
+        try {
+          await withTimeout(deleteDocFn(docId), timeoutMs, 'firestore/timeout');
+          const queuedMeta = readPendingSyncOps(uid, storageOverride).deletedMachines[docId];
+          if (queuedMeta?.storagePaths?.length) {
+            storagePathsToClean.push(...queuedMeta.storagePaths);
+          }
+          storagePathsToClean.push(
+            ...extractStoragePathsFromMachine({ id: docId, ...data }, uid)
+          );
+          clearPendingMachineDelete(uid, docId, storageOverride);
+        } catch (err) {
+          allCleared = false;
+          queuePendingMachineDelete(
+            uid,
+            docId,
+            {
+              storagePaths: extractStoragePathsFromMachine({ id: docId, ...data }, uid),
+              deletedAt: clearCutoff,
+            },
+            storageOverride
+          );
+          if (isPermanentFirestoreError(err) && !permanentError) {
+            permanentError = err;
+          }
+        }
+      }
+
+      if (allCleared) {
+        clearPendingClearAll(uid, storageOverride);
+      }
+    } catch (err) {
+      if (isPermanentFirestoreError(err) && !permanentError) {
+        permanentError = err;
+      }
+    }
+  }
+
+  // 2. Jednotlivo zmazané celé stroje (`deletedMachines`)
+  const opsForMachines = readPendingSyncOps(uid, storageOverride);
+  for (const [machineId, meta] of Object.entries(opsForMachines.deletedMachines)) {
+    try {
+      await withTimeout(deleteDocFn(machineId), timeoutMs, 'firestore/timeout');
+      clearPendingMachineDelete(uid, machineId, storageOverride);
+      if (Array.isArray(meta?.storagePaths) && meta.storagePaths.length > 0) {
+        storagePathsToClean.push(...meta.storagePaths);
+      }
+    } catch (err) {
+      if (isPermanentFirestoreError(err) && !permanentError) {
+        permanentError = err;
+      }
+    }
+  }
+
+  // 3. Jednotlivo zmazané fotky zo strojov s viacerými fotkami (`deletedEntries`)
+  const opsForEntries = readPendingSyncOps(uid, storageOverride);
+  for (const [machineId, meta] of Object.entries(opsForEntries.deletedEntries)) {
+    if (readPendingSyncOps(uid, storageOverride).deletedMachines[machineId]) {
+      continue;
+    }
+    const entryIds = Array.isArray(meta?.entryIds) ? meta.entryIds : [];
+    if (entryIds.length === 0) {
+      clearPendingEntryIds(uid, machineId, null, storageOverride);
+      continue;
+    }
+
+    try {
+      const docSnap = await withTimeout(getDocFn(machineId), timeoutMs, 'firestore/timeout');
+      const exists =
+        typeof docSnap?.exists === 'function' ? docSnap.exists() : Boolean(docSnap?.exists);
+
+      if (!exists) {
+        clearPendingEntryIds(uid, machineId, entryIds, storageOverride);
+        if (Array.isArray(meta?.storagePaths)) {
+          storagePathsToClean.push(...meta.storagePaths);
+        }
+        continue;
+      }
+
+      const rawCloudData =
+        typeof docSnap.data === 'function' ? docSnap.data() : docSnap.data || {};
+      const cloudMachine = normalizeMachineRecord({ id: machineId, ...rawCloudData });
+      const beforeEntries = getMachineEntries(cloudMachine);
+      const pruned = removeEntriesByIdFromMachine(cloudMachine, new Set(entryIds));
+
+      if (!pruned) {
+        await withTimeout(deleteDocFn(machineId), timeoutMs, 'firestore/timeout');
+        clearPendingEntryIds(uid, machineId, entryIds, storageOverride);
+        storagePathsToClean.push(
+          ...(meta?.storagePaths || []),
+          ...extractStoragePathsFromMachine(cloudMachine, uid)
+        );
+      } else if (getMachineEntries(pruned).length !== beforeEntries.length) {
+        const fitted = await fitMachineEntriesForFirestore(pruned);
+        await withTimeout(
+          setDocFn(machineId, prepareMachineForFirestore(fitted, uid)),
+          timeoutMs,
+          'firestore/timeout'
+        );
+        clearPendingEntryIds(uid, machineId, entryIds, storageOverride);
+        if (Array.isArray(meta?.storagePaths)) {
+          storagePathsToClean.push(...meta.storagePaths);
+        }
+      } else {
+        // Cloud už tieto fotky neobsahuje
+        clearPendingEntryIds(uid, machineId, entryIds, storageOverride);
+        if (Array.isArray(meta?.storagePaths)) {
+          storagePathsToClean.push(...meta.storagePaths);
+        }
+      }
+    } catch (err) {
+      if (isPermanentFirestoreError(err) && !permanentError) {
+        permanentError = err;
+      }
+    }
+  }
+
+  if (storagePathsToClean.length > 0) {
+    void deleteStoragePathsBestEffort(storagePathsToClean, {
+      deleteFn: options.deleteStorageFn,
+      online,
+      timeoutMs: options.storageTimeoutMs,
+    });
+  }
+
+  const remainingCount = countPendingSyncOps(uid, storageOverride);
+  if (permanentError) {
+    return {
+      status: 'error',
+      remainingCount,
+      error: permanentError,
+      message: formatFirestoreErrorSlovak(permanentError),
+    };
+  }
+  if (remainingCount > 0) {
+    return {
+      status: 'queued',
+      remainingCount,
+      message: 'Offline režim – zmeny sa zosynchronizujú s účtom po obnovení pripojenia.',
+    };
+  }
+  return { status: 'synced', remainingCount: 0, message: '' };
+}
+
+/**
+ * Odošle do Cloud Firestore všetky lokálne zaevidované zmazania (celé stroje,
+ * jednotlivé fotky aj „Vymazať všetky stroje“), ktoré čakali na pripojenie/prihlásenie.
+ */
+export async function flushPendingDeletes(uid, options = {}) {
+  if (!uid) return { status: 'synced', remainingCount: 0, message: '' };
+
+  // V testoch s vlastnými mockmi bežíme priamo bez zdieľaného zámku
+  if (
+    options.getDocsFn ||
+    options.getDocFn ||
+    options.deleteDocFn ||
+    options.setDocFn ||
+    options.storage
+  ) {
+    return runFlushPendingDeletesPass(uid, options);
+  }
+
+  if (activeFlushPromises.has(uid)) {
+    return activeFlushPromises.get(uid);
+  }
+
+  const promise = (async () => {
+    try {
+      return await runFlushPendingDeletesPass(uid, options);
+    } finally {
+      activeFlushPromises.delete(uid);
+    }
+  })();
+
+  activeFlushPromises.set(uid, promise);
+  return promise;
+}
+
 /**
  * Synchronizes machines under `users/{uid}/machines` in Cloud Firestore when a user
- * signs in with Google, migrating local machines and normalizing legacy categories
- * cleanly into `group` + `category` without data loss.
+ * signs in with Google. Cloud Firestore is the single source of truth: local cached
+ * records are NEVER re-uploaded on login/refresh so deleted machines cannot resurrect.
+ * Pending deletes queued locally (offline / pre-auth) are flushed first and masked
+ * from incoming snapshots until confirmed in Firestore.
  */
 export async function syncUserGarage(user, { onMachines, onSyncState } = {}) {
   const runId = ++syncRunCounter;
@@ -595,6 +1341,7 @@ export async function syncUserGarage(user, { onMachines, onSyncState } = {}) {
   }
 
   const uid = user.uid;
+  setLastSyncedUid(uid);
   onSyncState?.({
     state: 'syncing',
     message: '⏳ Synchronizujem stroje s tvojím Google účtom...',
@@ -603,20 +1350,16 @@ export async function syncUserGarage(user, { onMachines, onSyncState } = {}) {
   upsertUserProfile(user);
 
   try {
-    let localItems = [];
-    try {
-      const localDb = await openDB();
-      localItems = (await readAllFromDB(localDb))
-        .filter((item) => item?.id && !isLegacySeedId(item.id))
-        .map((item) => normalizeMachineRecord(item));
-    } catch {
-      localItems = [];
-    }
-
+    // 1. Najprv dotiahni prípadné čakajúce zmazania z offline / pre-auth režimu
+    const initialFlush = await flushPendingDeletes(uid);
     if (runId !== syncRunCounter) return () => {};
 
     const colRef = userMachinesCol(uid);
-    const snap = await getDocs(colRef);
+    const snap = await withTimeout(
+      getDocs(colRef),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'firestore/timeout'
+    );
 
     if (runId !== syncRunCounter) return () => {};
 
@@ -626,37 +1369,79 @@ export async function syncUserGarage(user, { onMachines, onSyncState } = {}) {
     }
 
     const nonSeedDocs = snap.docs.filter((d) => !isLegacySeedId(d.id));
-    const cloudIds = new Set(nonSeedDocs.map((d) => d.id));
-    const unsyncedUserMachines = localItems.filter((item) => !cloudIds.has(item.id));
-    if (unsyncedUserMachines.length > 0) {
-      await uploadMachinesSafely(uid, unsyncedUserMachines);
-    }
 
     // Backfill normalized group + category in Firestore for legacy cloud records once per login
+    // (only for docs that are NOT pending deletion, using updateDoc so deleted docs never resurrect)
     const cloudDocsNeedingUpgrade = nonSeedDocs
       .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((item) => needsTaxonomyMigration(item));
+      .filter(
+        (item) =>
+          !isMachinePendingDelete(uid, item.id, item.createdAt) &&
+          !hasPendingEntryDeletes(uid, item.id) &&
+          needsTaxonomyMigration(item)
+      );
     if (cloudDocsNeedingUpgrade.length > 0) {
-      await uploadMachinesSafely(uid, cloudDocsNeedingUpgrade);
+      await backfillCloudTaxonomySafely(uid, cloudDocsNeedingUpgrade);
     }
 
     if (runId !== syncRunCounter) return () => {};
 
+    let snapshotSeq = 0;
+    let hadPermanentFlushError = initialFlush?.status === 'error';
     activeUnsubscribe = onSnapshot(
       colRef,
-      async (querySnap) => {
+      (querySnap) => {
         if (runId !== syncRunCounter) return;
-        const cloudList = querySnap.docs
+        const seq = ++snapshotSeq;
+        const rawCloudList = querySnap.docs
           .filter((d) => !isLegacySeedId(d.id))
           .map((d) => normalizeMachineRecord({ id: d.id, ...d.data() }))
           .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-        await replaceLocalCache(cloudList);
-        if (runId !== syncRunCounter) return;
-        onMachines?.(cloudList);
-        onSyncState?.({
-          state: 'synced',
-          message: `☁️ Uložené pod Google účtom (${cloudList.length} strojov)`,
+        const filteredList = applyPendingDeletesToList(uid, rawCloudList);
+        onMachines?.(filteredList);
+
+        const pendingNow = hasPendingSyncOps(uid);
+        if (!pendingNow) {
+          hadPermanentFlushError = false;
+        }
+        if (hadPermanentFlushError && pendingNow) {
+          onSyncState?.({
+            state: 'error',
+            message:
+              initialFlush?.message ||
+              'Nepodarilo sa zosynchronizovať zmazanie s cloudom.',
+          });
+        } else if (pendingNow) {
+          onSyncState?.({
+            state: 'syncing',
+            message: `⏳ Čaká na dosynchronizovanie zmazaní (${filteredList.length} strojov)`,
+          });
+        } else {
+          onSyncState?.({
+            state: 'synced',
+            message: `☁️ Uložené pod Google účtom (${filteredList.length} strojov)`,
+          });
+        }
+
+        if (pendingNow && isDeviceOnline() && !hadPermanentFlushError) {
+          void flushPendingDeletes(uid).then((res) => {
+            if (runId !== syncRunCounter) return;
+            if (res?.status === 'error') {
+              hadPermanentFlushError = true;
+              onSyncState?.({
+                state: 'error',
+                message:
+                  res.message || 'Nepodarilo sa zosynchronizovať zmazanie s cloudom.',
+              });
+            }
+          });
+        }
+
+        enqueueLocalCacheWrite(async () => {
+          if (runId !== syncRunCounter || seq !== snapshotSeq) return;
+          const latestFiltered = applyPendingDeletesToList(uid, rawCloudList);
+          await replaceLocalCache(latestFiltered);
         });
       },
       (err) => {
@@ -699,64 +1484,157 @@ async function readMachineByIdFromDB(db, id) {
   });
 }
 
-async function upgradeMachineMediaInBackground(fullQualityMachine, uid, media) {
+export async function upgradeMachineMediaInBackground(
+  fullQualityMachine,
+  uid,
+  media,
+  options = {}
+) {
+  const storageOverride = options.storage || null;
   try {
+    if (
+      !fullQualityMachine?.id ||
+      !uid ||
+      isMachinePendingDelete(
+        uid,
+        fullQualityMachine.id,
+        fullQualityMachine.createdAt,
+        storageOverride
+      ) ||
+      hasPendingEntryDeletes(uid, fullQualityMachine.id, storageOverride)
+    ) {
+      return false;
+    }
+
     const upgraded = await uploadMachineMediaToStorage(
       fullQualityMachine,
       uid,
-      media
+      media,
+      options.uploadFn ? { uploadFn: options.uploadFn, timeoutMs: options.timeoutMs } : {}
     );
-    if (!upgraded || upgraded === fullQualityMachine) return;
+    if (!upgraded || upgraded === fullQualityMachine) return false;
     if (
       upgraded.imageUrl === fullQualityMachine.imageUrl &&
       upgraded.thumbUrl === fullQualityMachine.thumbUrl
     ) {
-      return;
+      return false;
     }
 
-    // Over, že stroj medzitým nebol zmazaný ani upravený pridaním ďalšej fotky
-    const expectedEntriesCount = getMachineEntries(fullQualityMachine).length;
-    try {
-      const db = await openDB();
-      const currentLocal = await readMachineByIdFromDB(db, upgraded.id);
-      if (
-        !currentLocal ||
-        getMachineEntries(currentLocal).length !== expectedEntriesCount
-      ) {
-        return;
-      }
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put(upgraded);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    } catch {
-      // Non-fatal if IndexedDB is busy
+    // Znova over po dokončení uploadu, že stroj medzitým nebol zmazaný ani upravený
+    if (
+      isMachinePendingDelete(
+        uid,
+        upgraded.id,
+        upgraded.createdAt,
+        storageOverride
+      ) ||
+      hasPendingEntryDeletes(uid, upgraded.id, storageOverride)
+    ) {
+      void deleteStoragePathsBestEffort(
+        extractStoragePathsFromMachine(upgraded, uid),
+        { deleteFn: options.deleteStorageFn }
+      );
+      return false;
     }
+
+    const expectedEntryIds = getMachineEntries(fullQualityMachine)
+      .map((e) => e?.id)
+      .filter(Boolean);
+
+    if (options.readLocalFn) {
+      const currentLocal = await options.readLocalFn(upgraded.id);
+      if (!currentLocal) return false;
+      const currentEntryIds = getMachineEntries(currentLocal)
+        .map((e) => e?.id)
+        .filter(Boolean);
+      if (
+        currentEntryIds.length !== expectedEntryIds.length ||
+        currentEntryIds.some((id, idx) => id !== expectedEntryIds[idx])
+      ) {
+        return false;
+      }
+      if (options.writeLocalFn) {
+        await options.writeLocalFn(upgraded);
+      }
+    } else {
+      let currentLocal = null;
+      try {
+        const db = await openDB();
+        currentLocal = await readMachineByIdFromDB(db, upgraded.id);
+        if (!currentLocal) return false;
+        const currentEntryIds = getMachineEntries(currentLocal)
+          .map((e) => e?.id)
+          .filter(Boolean);
+        if (
+          currentEntryIds.length !== expectedEntryIds.length ||
+          currentEntryIds.some((id, idx) => id !== expectedEntryIds[idx])
+        ) {
+          return false;
+        }
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put(upgraded);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch {
+        // Ak sa nepodarilo overiť lokálny stav, radšej nezapisuj do cloudu (predíde vzkrieseniu zmazaného stroja)
+        return false;
+      }
+    }
+
+    // Použi `updateDoc` namiesto `setDoc`: ak bol dokument medzitým zmazaný na ktoromkoľvek zariadení,
+    // Firestore vráti `not-found` a zmazaný stroj nikdy nevzkriesi.
+    const prepared = prepareMachineForFirestore(upgraded, uid);
+    const mediaPatch = sanitizeForFirestore({
+      imageUrl: prepared.imageUrl,
+      photo: prepared.photo,
+      ...(prepared.thumbUrl ? { thumbUrl: prepared.thumbUrl } : {}),
+      entries: prepared.entries,
+      updatedAt: Date.now(),
+    });
+
+    const updateDocFn =
+      options.updateDocFn ||
+      ((id, patch) => updateDoc(doc(firestoreDb, 'users', uid, 'machines', id), patch));
 
     await withTimeout(
-      setDoc(
-        doc(firestoreDb, 'users', uid, 'machines', upgraded.id),
-        prepareMachineForFirestore(upgraded, uid)
-      ),
-      FIRESTORE_WRITE_TIMEOUT_MS,
+      updateDocFn(upgraded.id, mediaPatch),
+      typeof options.firestoreTimeoutMs === 'number'
+        ? options.firestoreTimeoutMs
+        : FIRESTORE_WRITE_TIMEOUT_MS,
       'firestore/timeout'
     );
+    return true;
   } catch {
     // Background Storage upgrade je čisto voliteľné zrýchlenie; záznam je už bezpečne uložený
+    return false;
   }
 }
 
 export async function saveMachineToDB(rawMachine, uid = null, media = null) {
+  const effectiveUid = uid || getLastSyncedUid();
+  let safeCreatedAt = Number(rawMachine?.createdAt) || Date.now();
+  if (effectiveUid) {
+    const ops = readPendingSyncOps(effectiveUid);
+    if (ops.clearAllBefore !== null && safeCreatedAt <= ops.clearAllBefore) {
+      safeCreatedAt = ops.clearAllBefore + 1;
+    }
+  }
+
   const fullQualityMachine = normalizeMachineRecord({
     ...rawMachine,
+    createdAt: safeCreatedAt,
     ...(media?.imageDataUrl
       ? { imageUrl: media.imageDataUrl, photo: media.imageDataUrl }
       : {}),
     ...(media?.thumbDataUrl ? { thumbUrl: media.thumbDataUrl } : {}),
     ...(media?.imageHash ? { imageHash: media.imageHash } : {}),
   });
+
+  if (effectiveUid && fullQualityMachine?.id) {
+    clearPendingMachineDelete(effectiveUid, fullQualityMachine.id);
+  }
 
   // Okamžité prispôsobenie pre lokálne uloženie aj Firestore (bez čakania na Firebase Storage)
   const machine = await fitMachineEntriesForFirestore(fullQualityMachine);
@@ -865,23 +1743,233 @@ export async function replaceMachinePhotoInDB(
   });
 }
 
-export async function deleteMachineFromDB(id, uid = null) {
-  const db = await openDB();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+export async function deleteMachineFromDB(machineOrId, uid = null) {
+  const id = typeof machineOrId === 'string' ? machineOrId : machineOrId?.id;
+  if (!id) return { status: 'local', message: '' };
 
-  if (uid) {
-    await deleteDoc(doc(firestoreDb, 'users', uid, 'machines', id));
+  const effectiveUid = uid || getLastSyncedUid();
+  let storagePaths =
+    typeof machineOrId === 'object' && machineOrId
+      ? extractStoragePathsFromMachine(machineOrId, effectiveUid)
+      : [];
+
+  // Synchrónne zapíš tombstone ešte pred prvým `await`, aby žiadny súbežný snapshot stroj nevzkriesil
+  if (effectiveUid) {
+    queuePendingMachineDelete(effectiveUid, id, { storagePaths });
+  }
+
+  try {
+    const db = await openDB();
+    if (storagePaths.length === 0 && effectiveUid) {
+      const existingLocal = await readMachineByIdFromDB(db, id);
+      if (existingLocal) {
+        storagePaths = extractStoragePathsFromMachine(existingLocal, effectiveUid);
+        if (storagePaths.length > 0) {
+          queuePendingMachineDelete(effectiveUid, id, { storagePaths });
+        }
+      }
+    }
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Non-fatal if IndexedDB is temporarily locked; pending tombstone still masks the machine
+  }
+
+  if (!uid) {
+    if (effectiveUid) {
+      return {
+        status: 'queued',
+        message: 'Zmazanie čaká na dokončenie prihlásenia a potom sa odošle do cloudu.',
+      };
+    }
+    return { status: 'local', message: '' };
+  }
+
+  if (!isDeviceOnline()) {
+    return {
+      status: 'queued',
+      message: 'Offline režim – zmazanie sa zosynchronizuje po obnovení pripojenia.',
+    };
+  }
+
+  try {
+    await withTimeout(
+      deleteDoc(doc(firestoreDb, 'users', uid, 'machines', id)),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'firestore/timeout'
+    );
+    clearPendingMachineDelete(uid, id);
+    if (storagePaths.length > 0) {
+      void deleteStoragePathsBestEffort(storagePaths);
+    }
+    return { status: 'synced', message: '' };
+  } catch (err) {
+    const message = formatFirestoreErrorSlovak(err);
+    if (isPermanentFirestoreError(err)) {
+      return { status: 'error', error: err, message };
+    }
+    return { status: 'queued', error: err, message };
   }
 }
 
-export async function clearAllMachinesFromDB(uid = null) {
+export async function deleteMachineEntryFromDB(machine, entryIndex, uid = null) {
+  if (!machine?.id) {
+    return { deletedWholeMachine: false, machine: null, status: 'local', message: '' };
+  }
+
+  const entries = getMachineEntries(machine);
+  const safeIdx = Math.max(
+    0,
+    Math.min(Number(entryIndex) || 0, Math.max(0, entries.length - 1))
+  );
+  const removedEntry = entries[safeIdx] || null;
+  const updated = removeEntryFromMachine(machine, safeIdx);
+
+  if (!updated) {
+    const deleteRes = await deleteMachineFromDB(machine, uid);
+    return {
+      deletedWholeMachine: true,
+      machine: null,
+      ...deleteRes,
+    };
+  }
+
+  const effectiveUid = uid || getLastSyncedUid();
+  const removedStoragePaths = extractStoragePathsFromEntry(removedEntry, effectiveUid);
+
+  // Synchrónne zapíš odstránenie konkrétnej fotky pred prvým `await`
+  if (effectiveUid && removedEntry?.id) {
+    queuePendingEntryDelete(effectiveUid, machine.id, removedEntry.id, {
+      storagePaths: removedStoragePaths,
+    });
+  }
+
+  const fitted = await fitMachineEntriesForFirestore(updated);
+
   try {
     const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(fitted);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Non-fatal; pending entry tombstone still hides removed entry
+  }
+
+  if (!uid) {
+    if (effectiveUid) {
+      return {
+        deletedWholeMachine: false,
+        machine: fitted,
+        status: 'queued',
+        message: 'Zmena čaká na dokončenie prihlásenia a potom sa odošle do cloudu.',
+      };
+    }
+    return {
+      deletedWholeMachine: false,
+      machine: fitted,
+      status: 'local',
+      message: '',
+    };
+  }
+
+  if (!isDeviceOnline()) {
+    return {
+      deletedWholeMachine: false,
+      machine: fitted,
+      status: 'queued',
+      message: 'Offline režim – zmena sa zosynchronizuje po obnovení pripojenia.',
+    };
+  }
+
+  try {
+    await withTimeout(
+      setDoc(
+        doc(firestoreDb, 'users', uid, 'machines', fitted.id),
+        prepareMachineForFirestore(fitted, uid)
+      ),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'firestore/timeout'
+    );
+    if (removedEntry?.id) {
+      clearPendingEntryIds(uid, machine.id, [removedEntry.id]);
+    }
+    if (removedStoragePaths.length > 0) {
+      void deleteStoragePathsBestEffort(removedStoragePaths);
+    }
+    return {
+      deletedWholeMachine: false,
+      machine: fitted,
+      status: 'synced',
+      message: '',
+    };
+  } catch (err) {
+    const message = formatFirestoreErrorSlovak(err);
+    if (isPermanentFirestoreError(err)) {
+      return {
+        deletedWholeMachine: false,
+        machine: fitted,
+        status: 'error',
+        error: err,
+        message,
+      };
+    }
+    return {
+      deletedWholeMachine: false,
+      machine: fitted,
+      status: 'queued',
+      error: err,
+      message,
+    };
+  }
+}
+
+export async function clearAllMachinesFromDB(uid = null, knownMachines = []) {
+  const effectiveUid = uid || getLastSyncedUid();
+  const clearedAt = Date.now();
+  const machineIds = [];
+  const storagePathsById = {};
+
+  for (const m of Array.isArray(knownMachines) ? knownMachines : []) {
+    if (!m?.id || isLegacySeedId(m.id)) continue;
+    machineIds.push(m.id);
+    storagePathsById[m.id] = extractStoragePathsFromMachine(m, effectiveUid);
+  }
+
+  // Synchrónne zapíš tombstone pre celú garáž ešte pred prvým `await`
+  if (effectiveUid) {
+    queuePendingClearAll(effectiveUid, {
+      machineIds,
+      storagePathsById,
+      clearedAt,
+    });
+  }
+
+  try {
+    const db = await openDB();
+    if (effectiveUid) {
+      const cached = await readAllFromDB(db);
+      const extraIds = [];
+      const extraPathsById = {};
+      for (const m of cached) {
+        if (!m?.id || isLegacySeedId(m.id)) continue;
+        extraIds.push(m.id);
+        extraPathsById[m.id] = extractStoragePathsFromMachine(m, effectiveUid);
+      }
+      if (extraIds.length > 0) {
+        queuePendingClearAll(effectiveUid, {
+          machineIds: extraIds,
+          storagePathsById: extraPathsById,
+          clearedAt,
+        });
+      }
+    }
     await clearStore(db);
     try {
       localStorage.setItem(CLEAN_START_FLAG, '1');
@@ -892,13 +1980,57 @@ export async function clearAllMachinesFromDB(uid = null) {
     // Non-fatal
   }
 
-  if (uid) {
-    const colRef = userMachinesCol(uid);
-    const existingSnap = await getDocs(colRef);
-    await deleteDocsSafely(existingSnap.docs);
+  if (!uid) {
+    return {
+      machines: [],
+      status: effectiveUid ? 'queued' : 'local',
+      message: effectiveUid
+        ? 'Vymazanie čaká na dokončenie prihlásenia a potom sa odošle do cloudu.'
+        : '',
+    };
   }
 
-  return [];
+  const flushRes = await flushPendingDeletes(uid);
+  return {
+    machines: [],
+    ...flushRes,
+  };
+}
+
+/**
+ * Vyčistí lokálnu cloudovú cache strojov v IndexedDB pri explicitnom odhlásení z Google účtu.
+ * Parkovisko (`parking_queue`) ostáva nedotknuté. Prípadné neodoslané zmazania ostávajú
+ * uložené pod pôvodným `uid`, takže iný účet neovplyvnia a pri opätovnom prihlásení sa dokončia.
+ */
+export async function clearLocalSessionCacheOnLogout(uid = null) {
+  if (uid && isDeviceOnline() && hasPendingSyncOps(uid)) {
+    try {
+      await flushPendingDeletes(uid);
+    } catch {
+      // Non-fatal: logout must always proceed even if cloud flush fails
+    }
+  }
+
+  ++syncRunCounter;
+  if (activeUnsubscribe) {
+    try {
+      activeUnsubscribe();
+    } catch {
+      // Ignore unsubscribe errors
+    }
+    activeUnsubscribe = null;
+  }
+
+  setLastSyncedUid(null);
+
+  await enqueueLocalCacheWrite(async () => {
+    try {
+      const db = await openDB();
+      await clearStore(db);
+    } catch {
+      // Non-fatal if IndexedDB is busy
+    }
+  });
 }
 
 /* =========================================================
