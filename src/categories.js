@@ -868,8 +868,39 @@ function normalizeRebrickableStatus(rawStatus, diagnosticNotes = []) {
   return null;
 }
 
+function normalizeInputImagesDiagnostics(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const mainImageKb = Number(raw.mainImageKb);
+  const hasMain = Number.isFinite(mainImageKb) && mainImageKb >= 0;
+  const cropImageKbRaw =
+    raw.cropImageKb !== null && raw.cropImageKb !== undefined
+      ? Number(raw.cropImageKb)
+      : null;
+  const cropImageKb =
+    cropImageKbRaw !== null && Number.isFinite(cropImageKbRaw) && cropImageKbRaw >= 0
+      ? cropImageKbRaw
+      : null;
+  const focusCropUsed = Boolean(raw.focusCropUsed || cropImageKb !== null);
+  const totalRaw = Number(raw.totalImageKb);
+  const totalImageKb =
+    Number.isFinite(totalRaw) && totalRaw >= 0
+      ? totalRaw
+      : hasMain
+      ? Number((mainImageKb + (cropImageKb || 0)).toFixed(1))
+      : null;
+  if (!hasMain && cropImageKb === null && raw.focusCropUsed === undefined) {
+    return null;
+  }
+  return {
+    focusCropUsed,
+    ...(hasMain ? { mainImageKb } : {}),
+    ...(cropImageKb !== null ? { cropImageKb } : {}),
+    ...(totalImageKb !== null ? { totalImageKb } : {}),
+  };
+}
+
 /**
- * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `visualClues`, `rebrickableStatus`)
+ * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `visualClues`, `rebrickableStatus`, `inputImages`)
  * z objektu odpovede API, draftu alebo uloženého stroja/fotografie.
  * Ak záznam nemá diagnostické údaje (napr. staršie stroje pred pridaním funkcie), vráti `null`.
  */
@@ -913,6 +944,10 @@ export function normalizeAiDiagnostics(source) {
     diagnosticNotes
   );
 
+  const inputImages = normalizeInputImagesDiagnostics(
+    base.inputImages ?? source.inputImages ?? source.pipeline?.inputImages
+  );
+
   return {
     modelUsed: modelUsed || 'neznámy model',
     escalated: Boolean(base.escalated ?? source.escalated),
@@ -921,6 +956,7 @@ export function normalizeAiDiagnostics(source) {
     ...(visualCluesDetails ? { visualCluesDetails } : {}),
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     ...(rebrickableStatus ? { rebrickableStatus } : {}),
+    ...(inputImages ? { inputImages } : {}),
   };
 }
 

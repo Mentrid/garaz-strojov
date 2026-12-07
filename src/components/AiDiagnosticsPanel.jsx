@@ -136,6 +136,35 @@ export default function AiDiagnosticsPanel({
             </span>
           </div>
 
+          {diag.inputImages && (
+            <div
+              data-ai-focus-crop={diag.inputImages.focusCropUsed ? 'true' : 'false'}
+              className="flex items-center justify-between gap-2 flex-wrap"
+            >
+              <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                Vstup (Focus Crop)
+              </span>
+              <span className="text-[0.72rem] font-extrabold text-ink text-right">
+                {diag.inputImages.focusCropUsed ? (
+                  <>
+                    <span className="text-emerald-500">Focus Crop ✓</span>
+                    {typeof diag.inputImages.mainImageKb === 'number' &&
+                    typeof diag.inputImages.cropImageKb === 'number'
+                      ? ` • ${diag.inputImages.mainImageKb} KB + ${diag.inputImages.cropImageKb} KB`
+                      : ''}
+                  </>
+                ) : (
+                  <>
+                    <span className="text-muted">Bez výrezu</span>
+                    {typeof diag.inputImages.mainImageKb === 'number'
+                      ? ` • ${diag.inputImages.mainImageKb} KB`
+                      : ''}
+                  </>
+                )}
+              </span>
+            </div>
+          )}
+
           {(clueEntries.length > 0 || diag.visualClues) && (
             <div className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1.5">
               <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">

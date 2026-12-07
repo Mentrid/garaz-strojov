@@ -8,7 +8,7 @@
  *   4. Overenie kategorizácie oproti 2-úrovňovej taxonómii v src/categories.js
  *
  * Použitie:
- *   node scripts/test-identify.mjs <cesta-k-fotke> [druha-fotka-na-porovnanie-dHash]
+ *   node scripts/test-identify.mjs <cesta-k-fotke> [druha-fotka-na-porovnanie-dHash] [--no-crop]
  *   GEMINI_API_KEY=... node scripts/test-identify.mjs ./test-foto.jpg
  */
 
@@ -25,6 +25,15 @@ import {
   getGroupById,
   getSubcategoryMeta,
 } from '../src/categories.js';
+import {
+  AI_IMAGE_MAX_DIM,
+  AI_IMAGE_JPEG_QUALITY,
+  AI_FOCUS_CROP_MAX_DIM,
+  AI_FOCUS_CROP_JPEG_QUALITY,
+  AI_FOCUS_CROP_RATIO,
+  AI_FOCUS_CROP_MIN_SOURCE_DIM,
+  AI_MAX_JSON_PAYLOAD_BYTES,
+} from '../src/exif-gps.js';
 import {
   DHASH_WIDTH,
   DHASH_HEIGHT,
@@ -232,9 +241,9 @@ function evaluateImageQualityFromRgba(rgba, width, height) {
  * - zistí originálne rozmery,
  * - vygeneruje 256px RGBA pre presnú kontrolu kvality podľa src/image-quality.js,
  * - vygeneruje 9×8 RGBA pre presný dHash podľa src/utils/imageHash.js,
- * - pripraví max 1600px JPEG @ 0.85 pre Gemini API podľa src/exif-gps.js.
+ * - pripraví max 1280px JPEG @ 0.82 + stredový Focus Crop (58 %, max 1024px @ 0.85) podľa src/exif-gps.js.
  */
-function inspectAndPrepareImageWithPillow(imagePath) {
+function inspectAndPrepareImageWithPillow(imagePath, { enableCrop = true } = {}) {
   const pyCode = `
 import base64, io, json, sys
 from PIL import Image, ImageOps
@@ -243,6 +252,14 @@ path = sys.argv[1]
 max_q = int(sys.argv[2])
 dhash_w = int(sys.argv[3])
 dhash_h = int(sys.argv[4])
+main_max = int(sys.argv[5])
+main_q_init = int(sys.argv[6])
+crop_max = int(sys.argv[7])
+crop_q_init = int(sys.argv[8])
+crop_ratio = float(sys.argv[9])
+crop_min_dim = int(sys.argv[10])
+max_payload_bytes = int(sys.argv[11])
+enable_crop = sys.argv[12] == "1"
 
 img = ImageOps.exif_transpose(Image.open(path))
 orig_w, orig_h = img.size
@@ -259,21 +276,55 @@ q_rgba = rgb.resize((qw, qh), Image.Resampling.BILINEAR).convert("RGBA").tobytes
 # 2. dHash 9x8 RGBA
 d_rgba = rgb.resize((dhash_w, dhash_h), Image.Resampling.LANCZOS).convert("RGBA").tobytes()
 
-# 3. AI payload max 1600px JPEG @ 0.85 (stepping to 1280px if > 2.4MB base64)
-def encode_jpeg(target_max):
-    aw, ah = orig_w, orig_h
-    if aw > target_max or ah > target_max:
-        ratio = min(target_max / aw, target_max / ah)
-        aw = max(16, round(aw * ratio))
-        ah = max(16, round(ah * ratio))
-    resized = rgb.resize((aw, ah), Image.Resampling.LANCZOS) if (aw != orig_w or ah != orig_h) else rgb
+# 3. AI payload: main (max 1280px @ 82) + optional center Focus Crop (58%, max 1024px @ 85)
+def encode_resized(pil_img, target_max, quality):
+    w, h = pil_img.size
+    if w > target_max or h > target_max:
+        ratio = min(target_max / w, target_max / h)
+        w = max(16, round(w * ratio))
+        h = max(16, round(h * ratio))
+    resized = pil_img.resize((w, h), Image.Resampling.LANCZOS) if (w != pil_img.size[0] or h != pil_img.size[1]) else pil_img
     buf = io.BytesIO()
-    resized.save(buf, format="JPEG", quality=85, optimize=True)
-    return aw, ah, base64.b64encode(buf.getvalue()).decode("ascii")
+    resized.save(buf, format="JPEG", quality=quality, optimize=True)
+    return w, h, base64.b64encode(buf.getvalue()).decode("ascii")
 
-ai_w, ai_h, ai_b64 = encode_jpeg(1600)
-if len(ai_b64) > 2_400_000:
-    ai_w, ai_h, ai_b64 = encode_jpeg(1280)
+should_crop = enable_crop and (orig_w >= crop_min_dim or orig_h >= crop_min_dim)
+cropped_pil = None
+if should_crop:
+    sw = max(1, min(orig_w, round(orig_w * crop_ratio)))
+    sh = max(1, min(orig_h, round(orig_h * crop_ratio)))
+    sx = max(0, (orig_w - sw) // 2)
+    sy = max(0, (orig_h - sh) // 2)
+    cropped_pil = rgb.crop((sx, sy, sx + sw, sy + sh))
+
+safe_b64_limit = max_payload_bytes - 65536
+quality_steps = [
+    (main_q_init, crop_q_init),
+    (76, 78),
+    (70, 72),
+    (64, 66),
+    (56, 58),
+]
+
+ai_w = ai_h = 0
+ai_b64 = ""
+crop_w = crop_h = None
+crop_b64 = None
+
+for mq, cq in quality_steps:
+    ai_w, ai_h, ai_b64 = encode_resized(rgb, main_max, mq)
+    if cropped_pil is not None:
+        crop_w, crop_h, crop_b64 = encode_resized(cropped_pil, crop_max, cq)
+    else:
+        crop_w = crop_h = None
+        crop_b64 = None
+    total_len = len(ai_b64) + (len(crop_b64) if crop_b64 else 0)
+    if total_len <= safe_b64_limit:
+        break
+
+if crop_b64 and (len(ai_b64) + len(crop_b64) > safe_b64_limit):
+    crop_w = crop_h = None
+    crop_b64 = None
 
 print(json.dumps({
     "origWidth": orig_w,
@@ -286,13 +337,32 @@ print(json.dumps({
     "aiHeight": ai_h,
     "aiBase64": ai_b64,
     "aiMimeType": "image/jpeg",
+    "cropWidth": crop_w,
+    "cropHeight": crop_h,
+    "cropImageBase64": crop_b64,
+    "cropMimeType": "image/jpeg" if crop_b64 else None,
 }))
 `;
 
   try {
     const out = execFileSync(
       'python3',
-      ['-c', pyCode, imagePath, String(MAX_ANALYSIS_DIM), String(DHASH_WIDTH), String(DHASH_HEIGHT)],
+      [
+        '-c',
+        pyCode,
+        imagePath,
+        String(MAX_ANALYSIS_DIM),
+        String(DHASH_WIDTH),
+        String(DHASH_HEIGHT),
+        String(AI_IMAGE_MAX_DIM),
+        String(Math.round(AI_IMAGE_JPEG_QUALITY * 100)),
+        String(AI_FOCUS_CROP_MAX_DIM),
+        String(Math.round(AI_FOCUS_CROP_JPEG_QUALITY * 100)),
+        String(AI_FOCUS_CROP_RATIO),
+        String(AI_FOCUS_CROP_MIN_SOURCE_DIM),
+        String(AI_MAX_JSON_PAYLOAD_BYTES),
+        enableCrop ? '1' : '0',
+      ],
       { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }
     );
     const data = JSON.parse(out);
@@ -308,6 +378,10 @@ print(json.dumps({
       aiHeight: data.aiHeight,
       aiBase64: data.aiBase64,
       aiMimeType: data.aiMimeType,
+      cropWidth: data.cropWidth,
+      cropHeight: data.cropHeight,
+      cropImageBase64: data.cropImageBase64 || null,
+      cropMimeType: data.cropMimeType || null,
     };
   } catch {
     return null;
@@ -354,13 +428,15 @@ function printDivider(title) {
 }
 
 async function main() {
-  const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+  const rawArgs = process.argv.slice(2);
+  const disableCrop = rawArgs.includes('--no-crop');
+  const args = rawArgs.filter((a) => !a.startsWith('--'));
   const photoArg = args[0];
   const comparePhotoArg = args[1] || '';
 
   if (!photoArg) {
     console.error(
-      'Použitie: node scripts/test-identify.mjs <cesta-k-fotke> [druha-fotka-pre-dHash]'
+      'Použitie: node scripts/test-identify.mjs <cesta-k-fotke> [druha-fotka-pre-dHash] [--no-crop]'
     );
     process.exit(1);
   }
@@ -388,33 +464,55 @@ async function main() {
     `REBRICKABLE_KEY:  ${process.env.REBRICKABLE_API_KEY ? 'nastavený ✓ (overovanie LEGO katalógu aktívne)' : 'nenastavený (voliteľný pre LEGO katalóg)'}`
   );
   console.log(`AI model:         ${PRIMARY_MODEL} (z api/identify.js)`);
+  console.log(
+    `Focus Crop režim: ${disableCrop ? 'vypnutý (--no-crop, spätná kompatibilita 1 obrázok)' : `aktívny (stredových ${Math.round(AI_FOCUS_CROP_RATIO * 100)} %, max ${AI_FOCUS_CROP_MAX_DIM} px)`}`
+  );
 
   // -------------------------------------------------------------------------
   // KROK 1: Kontrola kvality a príprava obrázka
   // -------------------------------------------------------------------------
   printDivider('1. KONTROLA KVALITY A PRÍPRAVA OBRÁZKA (src/image-quality.js)');
-  const prepared = inspectAndPrepareImageWithPillow(imagePath);
+  const prepared = inspectAndPrepareImageWithPillow(imagePath, {
+    enableCrop: !disableCrop,
+  });
 
   let aiBase64 = rawBuffer.toString('base64');
   let aiMimeType = rawMimeType;
+  let cropImageBase64 = null;
+  let cropMimeType = null;
   let primaryHash = '';
 
   if (prepared) {
     aiBase64 = prepared.aiBase64;
     aiMimeType = prepared.aiMimeType;
+    cropImageBase64 = prepared.cropImageBase64 || null;
+    cropMimeType = prepared.cropMimeType || null;
     const quality = evaluateImageQualityFromRgba(
       prepared.qualityRgba,
       prepared.qualityWidth,
       prepared.qualityHeight
     );
+    const mainKb = ((aiBase64.length * 3) / 4 / 1024).toFixed(1);
+    const cropKb = cropImageBase64
+      ? ((cropImageBase64.length * 3) / 4 / 1024).toFixed(1)
+      : null;
     console.log(`Originálne rozmery: ${prepared.origWidth} × ${prepared.origHeight} px`);
     console.log(
-      `AI payload (JPEG):  ${prepared.aiWidth} × ${prepared.aiHeight} px (${(
-        (aiBase64.length * 3) /
-        4 /
-        1024
-      ).toFixed(1)} kB)`
+      `AI hlavný (JPEG):   ${prepared.aiWidth} × ${prepared.aiHeight} px (${mainKb} kB)`
     );
+    if (cropImageBase64) {
+      console.log(
+        `AI Focus Crop:      ${prepared.cropWidth} × ${prepared.cropHeight} px (${cropKb} kB)`
+      );
+    } else {
+      console.log(
+        `AI Focus Crop:      nevytvorený (${
+          disableCrop
+            ? 'vypnuté prepínačom --no-crop'
+            : `obrázok menší ako ${AI_FOCUS_CROP_MIN_SOURCE_DIM} px alebo prekročený limit`
+        })`
+      );
+    }
     console.log(
       `Metriky kvality:    jas=${quality.metrics.meanBrightness}, stddev=${quality.metrics.brightnessStdDev}, ostrosť(Laplacian)=${quality.metrics.sharpness}`
     );
@@ -448,7 +546,9 @@ async function main() {
       if (!fs.existsSync(comparePath)) {
         console.log(`Druhá fotka neexistuje: ${comparePath}`);
       } else {
-        const prepared2 = inspectAndPrepareImageWithPillow(comparePath);
+        const prepared2 = inspectAndPrepareImageWithPillow(comparePath, {
+          enableCrop: false,
+        });
         if (prepared2?.dhashRgba) {
           const secondHash = computeDHashFromRgba(
             prepared2.dhashRgba,
@@ -525,13 +625,16 @@ async function main() {
     }
 
     if (u.includes('generativelanguage.googleapis.com')) {
-      let hasImage = false;
+      let imageCount = 0;
       try {
         const reqJson = JSON.parse(init?.body || '{}');
-        hasImage = (reqJson?.contents?.[0]?.parts || []).some((p) => Boolean(p?.inlineData));
+        imageCount = (reqJson?.contents?.[0]?.parts || []).filter((p) =>
+          Boolean(p?.inlineData)
+        ).length;
       } catch {
-        hasImage = false;
+        imageCount = 0;
       }
+      const hasImage = imageCount > 0;
       const t0 = performance.now();
       const res = await origFetch(url, init);
       const bodyText = await res.text();
@@ -552,6 +655,7 @@ async function main() {
       geminiCalls.push({
         index: geminiCalls.length + 1,
         hasImage,
+        imageCount,
         status: res.status,
         latencyMs,
         candidateText,
@@ -586,13 +690,24 @@ async function main() {
     },
   };
 
+  const requestBody = {
+    imageBase64: aiBase64,
+    mimeType: aiMimeType,
+    ...(cropImageBase64
+      ? {
+          cropImageBase64,
+          cropMimeType: cropMimeType || 'image/jpeg',
+        }
+      : {}),
+  };
+
   const totalStart = performance.now();
   try {
     await identifyHandler(
       {
         method: 'POST',
         headers: { authorization: 'Bearer local-cli-bypass-token' },
-        body: { imageBase64: aiBase64, mimeType: aiMimeType },
+        body: requestBody,
       },
       mockRes
     );
@@ -604,12 +719,25 @@ async function main() {
   const apiPayload = mockResState.body;
   const usedModel = apiPayload?.modelUsed || apiPayload?.usedModel || PRIMARY_MODEL;
   const pipe = apiPayload?.pipeline || null;
+  const inputImagesDiag = apiPayload?.inputImages || pipe?.inputImages || null;
 
   console.log(`Použitý model:       ${usedModel}`);
+  if (inputImagesDiag) {
+    console.log(
+      `Vstupné obrázky:     ${
+        inputImagesDiag.focusCropUsed
+          ? `Focus Crop ✓ (hlavný ${inputImagesDiag.mainImageKb} KB + výrez ${inputImagesDiag.cropImageKb} KB = ${inputImagesDiag.totalImageKb} KB)`
+          : `Bez výrezu (hlavný ${inputImagesDiag.mainImageKb} KB)`
+      }`
+    );
+  }
   console.log(`Počet Gemini volaní: ${geminiCalls.length}`);
   for (const call of geminiCalls) {
+    const imgLabel = call.hasImage
+      ? `Krok 1 – ${call.imageCount} ${call.imageCount === 1 ? 'obrázok' : 'obrázky (celý + Focus Crop)'}`
+      : 'Krok 2 – iba text';
     console.log(
-      `  • Volanie #${call.index} (${call.hasImage ? 'Krok 1 – s obrázkom' : 'Krok 2 – iba text'}): ${call.latencyMs} ms, HTTP ${call.status}`
+      `  • Volanie #${call.index} (${imgLabel}): ${call.latencyMs} ms, HTTP ${call.status}`
     );
   }
   if (pipe?.rebrickable) {

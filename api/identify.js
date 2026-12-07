@@ -432,9 +432,21 @@ const SCHEMA_CATEGORY_ENUM = (
   .map((v) => String(v || '').trim())
   .filter(Boolean);
 
-function buildStep1VisionPrompt() {
-  return `Si expert na presnú vizuálnu identifikáciu stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských a zimných pracovných strojov (a ich fyzických 3D hračiek/makiet ako Bruder, SIKU, LEGO Technic).
+export function estimateBase64Kb(base64Str) {
+  const clean = typeof base64Str === 'string' ? base64Str.replace(/\s+/g, '') : '';
+  if (!clean) return 0;
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const bytes = Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+  return Number((bytes / 1024).toFixed(1));
+}
 
+export function buildStep1VisionPrompt({ hasFocusCrop = false } = {}) {
+  const focusCropBlock = hasFocusCrop
+    ? `\nVSTUPNÉ OBRÁZKY (2 zábery z jednej fotografie):\n- Obrázok 1 (celý záber): slúži na určenie celkového typu stroja, podvozku, pracovnej nadstavby, mierky a prostredia (skutočný stroj vs. hračka).\n- Obrázok 2 (Focus Crop – priblížený detail stredu tej istej fotky): použi ho na presné prečítanie loga výrobcu, značky, čísla modelu a typových štítkov/nápisov na stroji. Oba obrázky zobrazujú ten istý stroj.\n`
+    : '';
+
+  return `Si expert na presnú vizuálnu identifikáciu stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských a zimných pracovných strojov (a ich fyzických 3D hračiek/makiet ako Bruder, SIKU, LEGO Technic).
+${focusCropBlock}
 Tvoja JEDINÁ úloha v tomto kroku je maximálne presne určiť, či je na fotke pracovný stroj, či ide o hračku/model, a identifikovať PÔVODNÉHO VÝROBCU (brand), PRESNÝ MODEL (model) a TYP STROJA (machineType).
 
 PRÍSNE PRAVIDLÁ:
@@ -1295,10 +1307,26 @@ export default async function handler(req, res) {
 
   const imageBase64 = (body?.imageBase64 || '').trim();
   const mimeType = (body?.mimeType || 'image/jpeg').trim();
+  const cropImageBase64 =
+    typeof body?.cropImageBase64 === 'string' ? body.cropImageBase64.trim() : '';
+  const cropMimeType =
+    (typeof body?.cropMimeType === 'string' && body.cropMimeType.trim()) ||
+    'image/jpeg';
 
   if (!imageBase64) {
     return res.status(400).json({ error: 'Chýba obrázok stroja (imageBase64).' });
   }
+
+  const hasFocusCrop = Boolean(cropImageBase64);
+  const mainImageKb = estimateBase64Kb(imageBase64);
+  const cropImageKb = hasFocusCrop ? estimateBase64Kb(cropImageBase64) : null;
+  const totalImageKb = Number((mainImageKb + (cropImageKb || 0)).toFixed(1));
+  const inputImages = {
+    focusCropUsed: hasFocusCrop,
+    mainImageKb,
+    cropImageKb,
+    totalImageKb,
+  };
 
   // 5. Two-step Gemini REST API pipeline (Step 1: focused vision with image -> Step 2: text-only taxonomy & copy)
   let parsedResult = null;
@@ -1311,7 +1339,11 @@ export default async function handler(req, res) {
   let step2Ms = 0;
   let step1Normalized = null;
   let rebrickableSummary = null;
-  const diagnosticNotes = [];
+  const diagnosticNotes = [
+    hasFocusCrop
+      ? `Focus Crop: áno (hlavný: ${mainImageKb} KB, výrez: ${cropImageKb} KB, spolu: ${totalImageKb} KB)`
+      : `Focus Crop: nie (hlavný: ${mainImageKb} KB)`,
+  ];
 
   const buildGeminiRequestBody = ({
     promptText,
@@ -1335,6 +1367,14 @@ export default async function handler(req, res) {
           data: imageBase64,
         },
       });
+      if (hasFocusCrop) {
+        parts.push({
+          inlineData: {
+            mimeType: cropMimeType,
+            data: cropImageBase64,
+          },
+        });
+      }
     }
     return JSON.stringify({
       contents: [
@@ -1587,10 +1627,10 @@ export default async function handler(req, res) {
     return { parsed: stepParsed, modelUsed: stepModel, durationMs, fatalErrorResponse };
   };
 
-  // STEP 1: Focused visual identification WITH image (gemini-4-neon, thinkingLevel: 'low', temperature: 0.1)
+  // STEP 1: Focused visual identification WITH image(s) (gemini-4-neon, thinkingLevel: 'low', temperature: 0.1)
   const step1Run = await runGeminiStep({
     stepLabel: 'Krok 1 (vízia)',
-    promptText: buildStep1VisionPrompt(),
+    promptText: buildStep1VisionPrompt({ hasFocusCrop }),
     responseSchema: STEP1_VISION_SCHEMA,
     includeImage: true,
     thinkingLevel: 'low',
@@ -2118,6 +2158,7 @@ export default async function handler(req, res) {
     escalated,
     confidence: finalConfidence,
     visualClues: visualCluesText,
+    inputImages,
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     pipeline: {
       twoStep: true,
@@ -2127,6 +2168,7 @@ export default async function handler(req, res) {
       totalMs: step1Ms + rebrickableMs + step2Ms,
       step1: step1Normalized,
       rebrickable: rebrickableSummary,
+      inputImages,
     },
     unlimited: isUnlimited,
     remaining,

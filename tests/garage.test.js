@@ -35,10 +35,16 @@ import {
   AI_IMAGE_MAX_DIM,
   AI_IMAGE_MIN_DIM,
   AI_IMAGE_JPEG_QUALITY,
+  AI_FOCUS_CROP_MAX_DIM,
+  AI_FOCUS_CROP_JPEG_QUALITY,
+  AI_FOCUS_CROP_RATIO,
+  AI_FOCUS_CROP_MIN_SOURCE_DIM,
+  AI_MAX_JSON_PAYLOAD_BYTES,
   FULL_IMAGE_MAX_DIM,
   FULL_IMAGE_JPEG_QUALITY,
   THUMB_IMAGE_MAX_DIM,
   THUMB_IMAGE_JPEG_QUALITY,
+  computeFocusCropRect,
   imageUrlToAiBase64,
 } from '../src/exif-gps.js';
 import {
@@ -106,6 +112,8 @@ import identifyHandler, {
   parseJsonSafely,
   resetRebrickableThemeCacheForTests,
   sanitizeRebrickableApiKey,
+  estimateBase64Kb,
+  buildStep1VisionPrompt,
 } from '../api/identify.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -494,10 +502,15 @@ test('3 comparative machine stats cover all 20 subcategories, clamp stars 1-5, e
   assert.ok(geminiSrc.includes('stats: {') && geminiSrc.includes('Objem lyžice'));
 });
 
-test('AI image payload resolution (1600px @ 0.85), temperature 0.15, forced visualClues->brand->model->name order, Shape-over-Color rule, and edge-case guards', () => {
-  assert.equal(AI_IMAGE_MAX_DIM, 1600);
-  assert.ok(AI_IMAGE_MIN_DIM >= 1280);
-  assert.equal(AI_IMAGE_JPEG_QUALITY, 0.85);
+test('AI image payload resolution (1280px @ 0.82 + 1024px @ 0.85 Focus Crop), temperature 0.1, forced visualClues->brand->model->name order, Shape-over-Color rule, and edge-case guards', () => {
+  assert.equal(AI_IMAGE_MAX_DIM, 1280);
+  assert.ok(AI_IMAGE_MIN_DIM >= 1024);
+  assert.equal(AI_IMAGE_JPEG_QUALITY, 0.82);
+  assert.equal(AI_FOCUS_CROP_MAX_DIM, 1024);
+  assert.equal(AI_FOCUS_CROP_JPEG_QUALITY, 0.85);
+  assert.ok(AI_FOCUS_CROP_RATIO >= 0.55 && AI_FOCUS_CROP_RATIO <= 0.6);
+  assert.equal(AI_FOCUS_CROP_MIN_SOURCE_DIM, 800);
+  assert.equal(AI_MAX_JSON_PAYLOAD_BYTES, 3 * 1024 * 1024);
 
   // 1. Traktor bager (JCB 4CX / CAT 428) misclassified as Traktory or Nakladače -> Bagre
   const jcbGuarded = applyEdgeCaseMachineGuards({
@@ -3696,6 +3709,309 @@ test('captureSource assignment, test-mode gallery blocking, ImageCapture.takePho
   assert.match(detailSrc, /e\.key === 'Escape'/);
   assert.match(detailSrc, /Stiahnuť originál/);
 });
+
+test('computeFocusCropRect computes centered 55-60% crop scaled to max 1024px and skips small photos (< 800px)', () => {
+  // 1. Landscape 4032x3024 -> 58% center crop (2339x1754) scaled down to 1024x768
+  const landscape = computeFocusCropRect(4032, 3024);
+  assert.ok(landscape);
+  assert.equal(landscape.sw, Math.round(4032 * AI_FOCUS_CROP_RATIO));
+  assert.equal(landscape.sh, Math.round(3024 * AI_FOCUS_CROP_RATIO));
+  assert.equal(landscape.sx, Math.floor((4032 - landscape.sw) / 2));
+  assert.equal(landscape.sy, Math.floor((3024 - landscape.sh) / 2));
+  assert.equal(landscape.outWidth, 1024);
+  assert.ok(landscape.outHeight <= 1024 && landscape.outHeight >= 760);
+
+  // 2. Portrait 3000x4000 -> height constrained to 1024px
+  const portrait = computeFocusCropRect(3000, 4000);
+  assert.ok(portrait);
+  assert.equal(portrait.outHeight, 1024);
+  assert.ok(portrait.outWidth <= 1024 && portrait.outWidth >= 760);
+  assert.equal(portrait.sx, Math.floor((3000 - portrait.sw) / 2));
+  assert.equal(portrait.sy, Math.floor((4000 - portrait.sh) / 2));
+
+  // 3. Medium photo 1200x900 -> 58% crop is 696x522 (< 1024), must NOT upscale
+  const medium = computeFocusCropRect(1200, 900);
+  assert.ok(medium);
+  assert.equal(medium.sw, 696);
+  assert.equal(medium.sh, 522);
+  assert.equal(medium.outWidth, 696);
+  assert.equal(medium.outHeight, 522);
+
+  // 4. Boundary: one side == 800 px -> still eligible for Focus Crop
+  const edgeLandscape = computeFocusCropRect(800, 600);
+  assert.ok(edgeLandscape);
+  assert.equal(edgeLandscape.outWidth, edgeLandscape.sw);
+
+  const edgePortrait = computeFocusCropRect(600, 800);
+  assert.ok(edgePortrait);
+  assert.equal(edgePortrait.outHeight, edgePortrait.sh);
+
+  // 5. Small photos (both width and height < 800 px) or invalid dimensions -> null (skip crop)
+  assert.equal(computeFocusCropRect(799, 799), null);
+  assert.equal(computeFocusCropRect(640, 480), null);
+  assert.equal(computeFocusCropRect(320, 240), null);
+  assert.equal(computeFocusCropRect(0, 1200), null);
+  assert.equal(computeFocusCropRect(1200, -10), null);
+
+  // 6. Ratio clamping to [0.55, 0.60]
+  const clampedLow = computeFocusCropRect(2000, 2000, { ratio: 0.2 });
+  assert.equal(clampedLow.sw, 1100); // 55%
+  const clampedHigh = computeFocusCropRect(2000, 2000, { ratio: 0.9 });
+  assert.equal(clampedHigh.sw, 1200); // 60%
+});
+
+test('api/identify.js handles optional cropImageBase64 in Step 1, stays 100% backwards-compatible without it, and reports Focus Crop diagnostics', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-focus-crop-key-123456';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader: (k, v) => {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  // ~6 KB main image base64, ~4.5 KB crop image base64
+  const mainB64 = Buffer.alloc(6144, 0x61).toString('base64');
+  const cropB64 = Buffer.alloc(4608, 0x62).toString('base64');
+  assert.equal(estimateBase64Kb(mainB64), 6);
+  assert.equal(estimateBase64Kb(cropB64), 4.5);
+
+  const step1Json = {
+    visualNotes: 'Na detailnom výreze je jasne čitateľný štítok Yanmar ViO57-6 na ramene.',
+    isMachine: true,
+    isToyOrModel: false,
+    brand: 'Yanmar',
+    model: 'ViO57-6',
+    exactName: 'Yanmar ViO57-6',
+    machineType: 'pásové rýpadlo',
+    confidence: 'high',
+    legoSeries: null,
+    legoSetNumber: null,
+    legoReleaseYear: null,
+    legoSearchQuery: null,
+  };
+
+  const step2Json = {
+    visualClues: {
+      markingsAndLogos: 'Yanmar ViO57-6 na ramene',
+      colorSchemeAndDesign: 'Žltá kabína Yanmar',
+      chassisAndWorkPart: 'Gumené pásy a podkopové rameno',
+      environmentAndScale: 'Vonku na stavenisku',
+    },
+    brand: 'Yanmar',
+    model: 'ViO57-6',
+    name: 'Yanmar ViO57-6',
+    exactName: 'Yanmar ViO57-6',
+    status: 'ok',
+    confidence: 'high',
+    retryHint: '',
+    isMachine: true,
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: false,
+    isExactReplica: false,
+    originalMachineName: '',
+    toyManufacturer: '',
+    toyDimensions: '',
+    legoSeries: null,
+    legoSetNumber: null,
+    legoReleaseYear: null,
+    legoInfo: null,
+    detectedObjectLabel: 'pásové rýpadlo',
+    categoryEmoji: '🚜',
+    colorName: 'žltá',
+    colorHex: '#FFB800',
+    shortDescription: 'Obratný pásový minibager Yanmar ViO57-6 na presné výkopy.',
+    detailedDescription: 'Otočí sa takmer na mieste bez presahu zadnej časti!',
+    chassis: 'Pásový',
+    weight: '5,5 t',
+    capacityOrReach: '3,8 m',
+    stats: [
+      { label: 'Hmotnosť', value: '5,5 t' },
+      { label: 'Výkon motora', value: '35 kW' },
+      { label: 'Hĺbka výkopu', value: '3,8 m' },
+    ],
+  };
+
+  const recordedGeminiPayloads = [];
+  let geminiCallIdx = 0;
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'focus-crop-tester', email: 'ipistej@gmail.com' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      const parsedBody = JSON.parse(init?.body || '{}');
+      recordedGeminiPayloads.push({ url: u, body: parsedBody });
+      const payload = geminiCallIdx % 2 === 0 ? step1Json : step2Json;
+      geminiCallIdx += 1;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify(payload) }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${u}`);
+  };
+
+  try {
+    // Case A: Dual-image request WITH Focus Crop
+    const resWithCrop = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: {
+          imageBase64: mainB64,
+          mimeType: 'image/jpeg',
+          cropImageBase64: cropB64,
+          cropMimeType: 'image/jpeg',
+        },
+      },
+      resWithCrop
+    );
+
+    assert.equal(resWithCrop.out.statusCode, 200);
+    assert.equal(recordedGeminiPayloads.length, 2);
+
+    // Step 1 uses gemini-4-neon with thinkingLevel: 'low', temperature: 0.1, and 2 inlineData parts
+    const step1Call = recordedGeminiPayloads[0];
+    assert.match(step1Call.url, /gemini-4-neon/);
+    assert.equal(step1Call.body.generationConfig?.thinkingConfig?.thinkingLevel, 'low');
+    assert.equal(step1Call.body.generationConfig?.temperature, 0.1);
+    const step1Parts = step1Call.body.contents?.[0]?.parts || [];
+    const step1Images = step1Parts.filter((p) => Boolean(p.inlineData));
+    assert.equal(step1Images.length, 2);
+    assert.equal(step1Images[0].inlineData.data, mainB64);
+    assert.equal(step1Images[1].inlineData.data, cropB64);
+    assert.match(step1Parts[0].text, /Obrázok 1 \(celý záber\)/);
+    assert.match(step1Parts[0].text, /Obrázok 2 \(Focus Crop/);
+
+    // Step 2 stays purely text-only (0 images)
+    const step2Parts = recordedGeminiPayloads[1].body.contents?.[0]?.parts || [];
+    assert.equal(step2Parts.filter((p) => Boolean(p.inlineData)).length, 0);
+
+    // Response exposes Focus Crop diagnostics & KB sizes
+    assert.deepEqual(resWithCrop.out.body.inputImages, {
+      focusCropUsed: true,
+      mainImageKb: 6,
+      cropImageKb: 4.5,
+      totalImageKb: 10.5,
+    });
+    assert.deepEqual(resWithCrop.out.body.pipeline.inputImages, resWithCrop.out.body.inputImages);
+    assert.ok(
+      (resWithCrop.out.body.diagnosticNotes || []).some((n) =>
+        /Focus Crop: áno \(hlavný: 6 KB, výrez: 4\.5 KB, spolu: 10\.5 KB\)/.test(n)
+      )
+    );
+
+    // Case B: Backwards-compatible request WITHOUT cropImageBase64
+    recordedGeminiPayloads.length = 0;
+    const resWithoutCrop = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: {
+          imageBase64: mainB64,
+          mimeType: 'image/jpeg',
+        },
+      },
+      resWithoutCrop
+    );
+
+    assert.equal(resWithoutCrop.out.statusCode, 200);
+    assert.equal(recordedGeminiPayloads.length, 2);
+    const singleStep1Parts = recordedGeminiPayloads[0].body.contents?.[0]?.parts || [];
+    const singleStep1Images = singleStep1Parts.filter((p) => Boolean(p.inlineData));
+    assert.equal(singleStep1Images.length, 1);
+    assert.equal(singleStep1Images[0].inlineData.data, mainB64);
+    assert.doesNotMatch(singleStep1Parts[0].text, /Obrázok 2 \(Focus Crop/);
+    assert.deepEqual(resWithoutCrop.out.body.inputImages, {
+      focusCropUsed: false,
+      mainImageKb: 6,
+      cropImageKb: null,
+      totalImageKb: 6,
+    });
+    assert.ok(
+      (resWithoutCrop.out.body.diagnosticNotes || []).some((n) =>
+        /Focus Crop: nie \(hlavný: 6 KB\)/.test(n)
+      )
+    );
+
+    // Diagnostics normalization & UI rendering checks
+    const normDiag = normalizeAiDiagnostics({
+      modelUsed: 'gemini-4-neon',
+      confidence: 'high',
+      inputImages: resWithCrop.out.body.inputImages,
+    });
+    assert.deepEqual(normDiag.inputImages, {
+      focusCropUsed: true,
+      mainImageKb: 6,
+      cropImageKb: 4.5,
+      totalImageKb: 10.5,
+    });
+
+    const promptNoCrop = buildStep1VisionPrompt({ hasFocusCrop: false });
+    const promptWithCrop = buildStep1VisionPrompt({ hasFocusCrop: true });
+    assert.doesNotMatch(promptNoCrop, /Obrázok 2 \(Focus Crop/);
+    assert.match(promptWithCrop, /Obrázok 2 \(Focus Crop/);
+
+    const diagPanelSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+      'utf8'
+    );
+    assert.match(diagPanelSrc, /data-ai-focus-crop/);
+    assert.match(diagPanelSrc, /Focus Crop/);
+
+    const geminiSrc = fs.readFileSync(path.join(rootDir, 'src/gemini.js'), 'utf8');
+    assert.match(geminiSrc, /cropImageBase64/);
+    assert.match(geminiSrc, /MAX_IDENTIFY_REQUEST_BYTES/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+  }
+});
+
 
 
 

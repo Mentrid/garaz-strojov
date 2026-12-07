@@ -334,6 +334,8 @@ export default function App() {
       photoDataUrl,
       aiBase64,
       mimeType,
+      cropImageBase64 = null,
+      cropMimeType = null,
       locInfo,
       captureSource = 'camera',
       originalFile = null,
@@ -352,6 +354,9 @@ export default function App() {
         photoDataUrl,
         aiBase64,
         mimeType: mimeType || 'image/jpeg',
+        ...(cropImageBase64
+          ? { cropImageBase64, cropMimeType: cropMimeType || 'image/jpeg' }
+          : {}),
         captureSource: normalizedSource,
         ...(resolvedOrigBlob ? { originalBlob: resolvedOrigBlob } : {}),
         ...(resolvedOrigSize ? { originalFileSize: resolvedOrigSize } : {}),
@@ -398,6 +403,8 @@ export default function App() {
         photoDataUrl: source.photoDataUrl,
         aiBase64: source.aiBase64,
         mimeType: source.mimeType || 'image/jpeg',
+        cropImageBase64: source.cropImageBase64 || null,
+        cropMimeType: source.cropMimeType || null,
         captureSource: source.captureSource || 'camera',
         originalFile: source.originalFile || null,
         originalFileSize:
@@ -935,7 +942,13 @@ export default function App() {
     const aiResult = await analyzeMachineWithGemini(
       analyzingDraft.aiBase64,
       analyzingDraft.mimeType,
-      auth.currentUser || currentUserRef.current
+      auth.currentUser || currentUserRef.current,
+      analyzingDraft.cropImageBase64
+        ? {
+            cropImageBase64: analyzingDraft.cropImageBase64,
+            cropMimeType: analyzingDraft.cropMimeType || 'image/jpeg',
+          }
+        : null
     );
     applyQuotaFromAiResult(aiResult);
 
@@ -953,6 +966,8 @@ export default function App() {
         photoDataUrl: analyzingDraft.photoDataUrl,
         aiBase64: analyzingDraft.aiBase64,
         mimeType: analyzingDraft.mimeType,
+        cropImageBase64: analyzingDraft.cropImageBase64 || null,
+        cropMimeType: analyzingDraft.cropMimeType || null,
         captureSource: analyzingDraft.captureSource || 'camera',
         originalFile: analyzingDraft.originalFile || null,
         originalFileSize:
@@ -1069,6 +1084,8 @@ export default function App() {
         imageHash: activeEntry.imageHash || m.imageHash || '',
         aiBase64: preparedPayload.aiBase64,
         mimeType: preparedPayload.mimeType || 'image/jpeg',
+        cropImageBase64: preparedPayload.cropImageBase64 || null,
+        cropMimeType: preparedPayload.cropMimeType || null,
         analyzing: true,
         reviewMode: null,
         status: 'ok',
@@ -1114,7 +1131,13 @@ export default function App() {
       const aiResult = await analyzeMachineWithGemini(
         reidentifyDraft.aiBase64,
         reidentifyDraft.mimeType,
-        auth.currentUser || currentUserRef.current
+        auth.currentUser || currentUserRef.current,
+        reidentifyDraft.cropImageBase64
+          ? {
+              cropImageBase64: reidentifyDraft.cropImageBase64,
+              cropMimeType: reidentifyDraft.cropMimeType || 'image/jpeg',
+            }
+          : null
       );
       applyQuotaFromAiResult(aiResult);
 
@@ -1170,13 +1193,20 @@ export default function App() {
           : null;
       const originalFileSize = Number(originalFile?.size) || null;
 
-      // 1. Lokálna kontrola ostrosti a jasu (src/image-quality.js)
+      // 1. Lokálna kontrola ostrosti a jasu (src/image-quality.js) + príprava celého záberu aj Focus Crop výrezu
       const [qualityCheck, compressed] = await Promise.all([
         checkImageQuality(fileOrBlob),
         compressImageFile(fileOrBlob),
       ]);
-      const { photoDataUrl, thumbDataUrl, imageHash, aiBase64, mimeType } =
-        compressed;
+      const {
+        photoDataUrl,
+        thumbDataUrl,
+        imageHash,
+        aiBase64,
+        mimeType,
+        cropImageBase64 = null,
+        cropMimeType = null,
+      } = compressed;
       const resolvedImageHash =
         imageHash || (await computeDHashFromDataUrl(photoDataUrl)) || '';
       const sessionToken = `${Date.now()}-${Math.random()}`;
@@ -1192,6 +1222,8 @@ export default function App() {
           captureSource: normalizedSource,
           aiBase64: '',
           mimeType,
+          cropImageBase64: null,
+          cropMimeType: null,
           analyzing: false,
           mode: 'local-quality',
           reviewMode: 'retry',
@@ -1225,6 +1257,8 @@ export default function App() {
           captureSource: normalizedSource,
           aiBase64,
           mimeType,
+          cropImageBase64,
+          cropMimeType,
           analyzing: false,
           mode: 'duplicate-check',
           reviewMode: 'duplicate',
@@ -1251,6 +1285,8 @@ export default function App() {
         captureSource: normalizedSource,
         aiBase64,
         mimeType,
+        cropImageBase64,
+        cropMimeType,
         analyzing: true,
         reviewMode: null,
         status: 'ok',
@@ -1315,7 +1351,7 @@ export default function App() {
         return;
       }
 
-      // 4. Online režim -> Gemini API; pri výpadku signálu automaticky zaparkovať
+      // 4. Online režim -> Gemini API (celý záber + Focus Crop); pri výpadku signálu automaticky zaparkovať
       const pendingDraft = { ...initialDraft, mode: 'pending' };
       draftRef.current = pendingDraft;
       setDraft(pendingDraft);
@@ -1325,7 +1361,10 @@ export default function App() {
         analyzeMachineWithGemini(
           aiBase64,
           mimeType,
-          auth.currentUser || currentUserRef.current
+          auth.currentUser || currentUserRef.current,
+          cropImageBase64
+            ? { cropImageBase64, cropMimeType: cropMimeType || 'image/jpeg' }
+            : null
         ),
       ]);
       applyQuotaFromAiResult(aiResult);
@@ -1340,6 +1379,8 @@ export default function App() {
           photoDataUrl,
           aiBase64,
           mimeType,
+          cropImageBase64,
+          cropMimeType,
           captureSource: normalizedSource,
           originalFile,
           originalFileSize,
@@ -1602,6 +1643,8 @@ export default function App() {
       photoDataUrl: item.photoDataUrl,
       aiBase64: item.aiBase64,
       mimeType: item.mimeType || 'image/jpeg',
+      cropImageBase64: item.cropImageBase64 || null,
+      cropMimeType: item.cropMimeType || null,
       captureSource: normalizeCaptureSource(item.captureSource) || 'camera',
       originalFile: item.originalBlob || null,
       originalFileSize:
@@ -1635,7 +1678,13 @@ export default function App() {
         analyzeMachineWithGemini(
           item.aiBase64,
           item.mimeType || 'image/jpeg',
-          auth.currentUser || currentUserRef.current
+          auth.currentUser || currentUserRef.current,
+          item.cropImageBase64
+            ? {
+                cropImageBase64: item.cropImageBase64,
+                cropMimeType: item.cropMimeType || 'image/jpeg',
+              }
+            : null
         ),
       ]);
       applyQuotaFromAiResult(aiResult);
@@ -1777,7 +1826,13 @@ export default function App() {
         analyzeMachineWithGemini(
           current.aiBase64,
           current.mimeType || 'image/jpeg',
-          auth.currentUser || currentUserRef.current
+          auth.currentUser || currentUserRef.current,
+          current.cropImageBase64
+            ? {
+                cropImageBase64: current.cropImageBase64,
+                cropMimeType: current.cropMimeType || 'image/jpeg',
+              }
+            : null
         ),
       ]);
       applyQuotaFromAiResult(aiResult);

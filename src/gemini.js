@@ -809,6 +809,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ? extra.diagnosticNotes.map((n) => String(n || '').trim()).filter(Boolean)
     : [];
   const resolvedRebrickableStatus = extra?.rebrickableStatus || null;
+  const resolvedInputImages = extra?.inputImages || null;
   const aiDiagnostics = normalizeAiDiagnostics({
     modelUsed: resolvedModelUsed,
     escalated: resolvedEscalated,
@@ -824,6 +825,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ...(resolvedRebrickableStatus
       ? { rebrickableStatus: resolvedRebrickableStatus }
       : {}),
+    ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
   });
 
   return {
@@ -841,6 +843,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ...(resolvedRebrickableStatus
       ? { rebrickableStatus: resolvedRebrickableStatus }
       : {}),
+    ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
     ...(aiDiagnostics ? { aiDiagnostics } : {}),
     retryHint,
     isMachine,
@@ -922,11 +925,46 @@ function buildEmptyErrorResult(mode, errorMessage, extra = {}) {
   };
 }
 
+const MAX_IDENTIFY_REQUEST_BYTES = 3 * 1024 * 1024;
+
+function buildServerIdentifyJsonBody(base64Jpeg, mimeType, cropOptions = null) {
+  const cleanCropB64 =
+    typeof cropOptions?.cropImageBase64 === 'string'
+      ? cropOptions.cropImageBase64.trim()
+      : '';
+  const cleanCropMime =
+    (typeof cropOptions?.cropMimeType === 'string' && cropOptions.cropMimeType.trim()) ||
+    'image/jpeg';
+
+  const basePayload = {
+    imageBase64: base64Jpeg,
+    mimeType,
+  };
+
+  if (cleanCropB64) {
+    const withCropJson = JSON.stringify({
+      ...basePayload,
+      cropImageBase64: cleanCropB64,
+      cropMimeType: cleanCropMime,
+    });
+    if (withCropJson.length <= MAX_IDENTIFY_REQUEST_BYTES) {
+      return withCropJson;
+    }
+  }
+
+  return JSON.stringify(basePayload);
+}
+
 /**
  * Calls the secure Vercel Serverless Function `/api/identify` when the user is signed in
  * via Google and has not set a custom Gemini API key.
  */
-async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
+async function identifyViaServerEndpoint(
+  user,
+  base64Jpeg,
+  mimeType,
+  cropOptions = null
+) {
   try {
     const idToken = await user.getIdToken();
     const res = await fetch('/api/identify', {
@@ -935,11 +973,7 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({
-        imageBase64: base64Jpeg,
-        mimeType,
-        prompt: buildMachineVisionPrompt(),
-      }),
+      body: buildServerIdentifyJsonBody(base64Jpeg, mimeType, cropOptions),
     });
 
     const payload = await res.json().catch(() => null);
@@ -996,6 +1030,8 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
 
     const resolvedModelUsed =
       payload?.modelUsed || payload?.usedModel || 'gemini-4-neon';
+    const resolvedInputImages =
+      payload?.inputImages || payload?.pipeline?.inputImages || null;
 
     return normalizeParsedMachine(
       payload.result,
@@ -1007,6 +1043,7 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
         confidenceLevel: payload?.confidence,
         visualClues: payload?.visualClues,
         rebrickableStatus: payload?.pipeline?.rebrickable?.status || null,
+        ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
         ...(Array.isArray(payload?.diagnosticNotes) &&
         payload.diagnosticNotes.length > 0
           ? { diagnosticNotes: payload.diagnosticNotes }
@@ -1032,7 +1069,8 @@ async function identifyViaServerEndpoint(user, base64Jpeg, mimeType) {
 export async function analyzeMachineWithGemini(
   base64Jpeg,
   mimeType = 'image/jpeg',
-  fallbackUser = null
+  fallbackUser = null,
+  cropOptions = null
 ) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return buildEmptyErrorResult(
@@ -1054,7 +1092,12 @@ export async function analyzeMachineWithGemini(
     }
     const currentUser = auth.currentUser || fallbackUser;
     if (currentUser) {
-      return identifyViaServerEndpoint(currentUser, base64Jpeg, mimeType);
+      return identifyViaServerEndpoint(
+        currentUser,
+        base64Jpeg,
+        mimeType,
+        cropOptions
+      );
     }
     return buildEmptyErrorResult(
       'missing-key',
@@ -1097,7 +1140,17 @@ export async function analyzeMachineWithGemini(
   }
   candidateIds = ordered;
 
-  const promptText = buildMachineVisionPrompt();
+  const cleanCropB64 =
+    typeof cropOptions?.cropImageBase64 === 'string'
+      ? cropOptions.cropImageBase64.trim()
+      : '';
+  const cleanCropMime =
+    (typeof cropOptions?.cropMimeType === 'string' && cropOptions.cropMimeType.trim()) ||
+    'image/jpeg';
+  const focusCropInstruction = cleanCropB64
+    ? '\n\nVSTUPNÉ OBRÁZKY: Prvý obrázok je celkový záber stroja (pre určenie typu a mierky), druhý obrázok je zväčšený detail stredu tej istej fotky (použi ho na presné prečítanie loga, značky, čísla modelu a nápisov).'
+    : '';
+  const promptText = `${buildMachineVisionPrompt()}${focusCropInstruction}`;
   let lastError = null;
 
   for (const modelId of candidateIds.slice(0, 4)) {
@@ -1106,27 +1159,38 @@ export async function analyzeMachineWithGemini(
         modelId
       )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const buildBody = ({ includeTemperature = true, includeResponseSchema = true } = {}) => ({
-        contents: [
+      const buildBody = ({ includeTemperature = true, includeResponseSchema = true } = {}) => {
+        const parts = [
+          { text: promptText },
           {
-            role: 'user',
-            parts: [
-              { text: promptText },
-              {
-                inlineData: {
-                  mimeType,
-                  data: base64Jpeg,
-                },
-              },
-            ],
+            inlineData: {
+              mimeType,
+              data: base64Jpeg,
+            },
           },
-        ],
-        generationConfig: {
-          ...(includeTemperature ? { temperature: 0.15 } : {}),
-          responseMimeType: 'application/json',
-          ...(includeResponseSchema ? { responseSchema: VISION_RESPONSE_SCHEMA } : {}),
-        },
-      });
+        ];
+        if (cleanCropB64) {
+          parts.push({
+            inlineData: {
+              mimeType: cleanCropMime,
+              data: cleanCropB64,
+            },
+          });
+        }
+        return {
+          contents: [
+            {
+              role: 'user',
+              parts,
+            },
+          ],
+          generationConfig: {
+            ...(includeTemperature ? { temperature: 0.15 } : {}),
+            responseMimeType: 'application/json',
+            ...(includeResponseSchema ? { responseSchema: VISION_RESPONSE_SCHEMA } : {}),
+          },
+        };
+      };
 
       const doFetch = (opts) =>
         fetch(endpoint, {

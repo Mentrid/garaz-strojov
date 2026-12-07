@@ -128,14 +128,66 @@ export async function reverseGeocodeSlovak(lat, lng) {
   return `${lat.toFixed(4)}° S, ${lng.toFixed(4)}° V`;
 }
 
-export const AI_IMAGE_MAX_DIM = 1600;
-export const AI_IMAGE_MIN_DIM = 1280;
-export const AI_IMAGE_JPEG_QUALITY = 0.85;
+export const AI_IMAGE_MAX_DIM = 1280;
+export const AI_IMAGE_MIN_DIM = 1024;
+export const AI_IMAGE_JPEG_QUALITY = 0.82;
+export const AI_FOCUS_CROP_MAX_DIM = 1024;
+export const AI_FOCUS_CROP_JPEG_QUALITY = 0.85;
+export const AI_FOCUS_CROP_RATIO = 0.58;
+export const AI_FOCUS_CROP_MIN_SOURCE_DIM = 800;
+export const AI_MAX_JSON_PAYLOAD_BYTES = 3 * 1024 * 1024;
 export const FULL_IMAGE_MAX_DIM = 1600;
 export const FULL_IMAGE_JPEG_QUALITY = 0.85;
 export const THUMB_IMAGE_MAX_DIM = 400;
 export const THUMB_IMAGE_JPEG_QUALITY = 0.7;
-const AI_MAX_BASE64_CHARS = 3000000;
+const AI_JSON_OVERHEAD_RESERVE_BYTES = 24_000;
+const AI_SAFE_COMBINED_BASE64_CHARS =
+  AI_MAX_JSON_PAYLOAD_BYTES - AI_JSON_OVERHEAD_RESERVE_BYTES;
+
+/**
+ * Vypočíta súradnice automatického stredového výrezu (Focus Crop – stredných 55–60 % originálu)
+ * z pôvodných rozmerov fotografie a cieľové rozmery zmenšené na max 1024 px.
+ * Ak je originálna fotografia príliš malá (šírka AJ výška pod `minSourceDim`, predvolene 800 px),
+ * vráti `null` a výrez sa nevytvára.
+ */
+export function computeFocusCropRect(
+  origWidth,
+  origHeight,
+  {
+    ratio = AI_FOCUS_CROP_RATIO,
+    maxDim = AI_FOCUS_CROP_MAX_DIM,
+    minSourceDim = AI_FOCUS_CROP_MIN_SOURCE_DIM,
+  } = {}
+) {
+  const w = Math.round(Number(origWidth) || 0);
+  const h = Math.round(Number(origHeight) || 0);
+  if (w <= 0 || h <= 0) return null;
+  if (w < minSourceDim && h < minSourceDim) return null;
+
+  const clampedRatio = Math.max(0.55, Math.min(0.6, Number(ratio) || AI_FOCUS_CROP_RATIO));
+  const sw = Math.max(16, Math.min(w, Math.round(w * clampedRatio)));
+  const sh = Math.max(16, Math.min(h, Math.round(h * clampedRatio)));
+  const sx = Math.max(0, Math.floor((w - sw) / 2));
+  const sy = Math.max(0, Math.floor((h - sh) / 2));
+
+  let outWidth = sw;
+  let outHeight = sh;
+  if (outWidth > maxDim || outHeight > maxDim) {
+    const scale = Math.min(maxDim / outWidth, maxDim / outHeight);
+    outWidth = Math.max(16, Math.round(outWidth * scale));
+    outHeight = Math.max(16, Math.round(outHeight * scale));
+  }
+
+  return {
+    sx,
+    sy,
+    sw,
+    sh,
+    outWidth,
+    outHeight,
+    ratio: clampedRatio,
+  };
+}
 
 function renderScaledJpegDataUrl(img, maxDim, quality) {
   let width = img.naturalWidth || img.width;
@@ -157,11 +209,76 @@ function renderScaledJpegDataUrl(img, maxDim, quality) {
   return canvas.toDataURL('image/jpeg', quality);
 }
 
+function renderCroppedJpegDataUrl(img, rect, quality) {
+  const canvas = document.createElement('canvas');
+  canvas.width = rect.outWidth;
+  canvas.height = rect.outHeight;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(
+      img,
+      rect.sx,
+      rect.sy,
+      rect.sw,
+      rect.sh,
+      0,
+      0,
+      rect.outWidth,
+      rect.outHeight
+    );
+  }
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+const AI_PAYLOAD_QUALITY_STEPS = [
+  { mainMaxDim: AI_IMAGE_MAX_DIM, mainQ: AI_IMAGE_JPEG_QUALITY, cropQ: AI_FOCUS_CROP_JPEG_QUALITY, keepCrop: true },
+  { mainMaxDim: AI_IMAGE_MAX_DIM, mainQ: 0.72, cropQ: 0.75, keepCrop: true },
+  { mainMaxDim: AI_IMAGE_MAX_DIM, mainQ: 0.62, cropQ: 0.65, keepCrop: true },
+  { mainMaxDim: AI_IMAGE_MIN_DIM, mainQ: 0.55, cropQ: 0.58, keepCrop: true },
+  { mainMaxDim: AI_IMAGE_MIN_DIM, mainQ: 0.55, cropQ: 0, keepCrop: false },
+];
+
+function buildAiImagePairFromImage(img) {
+  const origWidth = img.naturalWidth || img.width;
+  const origHeight = img.naturalHeight || img.height;
+  const cropRect = computeFocusCropRect(origWidth, origHeight);
+
+  let aiBase64 = '';
+  let cropImageBase64 = null;
+
+  for (const step of AI_PAYLOAD_QUALITY_STEPS) {
+    const mainDataUrl = renderScaledJpegDataUrl(img, step.mainMaxDim, step.mainQ);
+    aiBase64 = mainDataUrl.split(',')[1] || '';
+
+    if (cropRect && step.keepCrop) {
+      const cropDataUrl = renderCroppedJpegDataUrl(img, cropRect, step.cropQ);
+      cropImageBase64 = cropDataUrl.split(',')[1] || null;
+    } else {
+      cropImageBase64 = null;
+    }
+
+    const combinedChars = aiBase64.length + (cropImageBase64 ? cropImageBase64.length : 0);
+    if (combinedChars <= AI_SAFE_COMBINED_BASE64_CHARS) {
+      break;
+    }
+  }
+
+  return {
+    aiBase64,
+    mimeType: 'image/jpeg',
+    cropImageBase64: cropImageBase64 || null,
+    cropMimeType: cropImageBase64 ? 'image/jpeg' : null,
+  };
+}
+
 /**
  * Compresses an uploaded/captured image into:
  * - `photoDataUrl`: full-resolution JPEG (max 1600px longer side @ 0.85) for detail view & Storage
  * - `thumbDataUrl`: lightweight gallery thumbnail JPEG (max 400px longer side @ 0.70)
- * - `aiBase64`: high-clarity JPEG payload (max 1600px @ 0.85) for Gemini Vision
+ * - `aiBase64`: full-context JPEG payload (max 1280px @ 0.82) for Gemini Vision
+ * - `cropImageBase64`: optional high-detail center Focus Crop (58% center -> max 1024px @ 0.85) when source >= 800px
  */
 export function compressImageFile(
   fileOrBlob,
@@ -180,28 +297,16 @@ export function compressImageFile(
         THUMB_IMAGE_JPEG_QUALITY
       );
       const imageHash = computeDHash(img);
-
-      // High-clarity AI payload (max 1600px @ 0.85, stepping to 1280px @ 0.85 only if payload exceeds safe Vercel body limit)
-      let aiDataUrl =
-        maxDim === AI_IMAGE_MAX_DIM && quality === AI_IMAGE_JPEG_QUALITY
-          ? fullDataUrl
-          : renderScaledJpegDataUrl(img, AI_IMAGE_MAX_DIM, AI_IMAGE_JPEG_QUALITY);
-      let base64 = aiDataUrl.split(',')[1] || '';
-      if (base64.length > AI_MAX_BASE64_CHARS) {
-        aiDataUrl = renderScaledJpegDataUrl(
-          img,
-          AI_IMAGE_MIN_DIM,
-          AI_IMAGE_JPEG_QUALITY
-        );
-        base64 = aiDataUrl.split(',')[1] || '';
-      }
+      const aiPair = buildAiImagePairFromImage(img);
 
       resolve({
         photoDataUrl: fullDataUrl,
         thumbDataUrl,
         imageHash,
-        aiBase64: base64,
-        mimeType: 'image/jpeg',
+        aiBase64: aiPair.aiBase64,
+        mimeType: aiPair.mimeType,
+        cropImageBase64: aiPair.cropImageBase64,
+        cropMimeType: aiPair.cropMimeType,
       });
     };
     img.onerror = () => {
@@ -358,7 +463,7 @@ export function recompressDataUrl(dataUrl, maxDim = 850, quality = 0.72) {
 
 /**
  * Pripraví uloženú fotku stroja (`data:image/...` alebo vzdialenú HTTPS URL z Firebase Storage)
- * do podoby `{ aiBase64, mimeType }` vhodnej pre opätovnú AI identifikáciu.
+ * do podoby `{ aiBase64, mimeType, cropImageBase64, cropMimeType }` vhodnej pre opätovnú AI identifikáciu.
  */
 export async function imageUrlToAiBase64(photoUrl) {
   if (typeof photoUrl !== 'string' || !photoUrl.trim()) {
@@ -376,7 +481,29 @@ export async function imageUrlToAiBase64(photoUrl) {
     const mimeMatch = header.match(/^([^;]+)/);
     let mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
 
-    if (base64.length > AI_MAX_BASE64_CHARS) {
+    if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
+      try {
+        const pair = await new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              resolve(buildAiImagePairFromImage(img));
+            } catch (err) {
+              reject(err);
+            }
+          };
+          img.onerror = () => reject(new Error('Image decode failed'));
+          img.src = trimmed;
+        });
+        if (pair?.aiBase64) {
+          return pair;
+        }
+      } catch {
+        // Fallback na priame dekódovanie nižšie
+      }
+    }
+
+    if (base64.length > AI_SAFE_COMBINED_BASE64_CHARS) {
       const shrunk = await recompressDataUrl(
         trimmed,
         AI_IMAGE_MIN_DIM,
@@ -392,7 +519,12 @@ export async function imageUrlToAiBase64(photoUrl) {
     if (!base64) {
       throw new Error('Fotografia je prázdna.');
     }
-    return { aiBase64: base64, mimeType };
+    return {
+      aiBase64: base64,
+      mimeType,
+      cropImageBase64: null,
+      cropMimeType: null,
+    };
   }
 
   // Vzdialená URL (napr. Firebase Storage): najprv skús fetch -> blob -> compressImageFile
@@ -408,6 +540,8 @@ export async function imageUrlToAiBase64(photoUrl) {
               return {
                 aiBase64: compressed.aiBase64,
                 mimeType: compressed.mimeType || 'image/jpeg',
+                cropImageBase64: compressed.cropImageBase64 || null,
+                cropMimeType: compressed.cropMimeType || null,
               };
             }
           }
@@ -421,6 +555,8 @@ export async function imageUrlToAiBase64(photoUrl) {
           return {
             aiBase64: btoa(binary),
             mimeType: blob.type || 'image/jpeg',
+            cropImageBase64: null,
+            cropMimeType: null,
           };
         }
       }
@@ -435,25 +571,12 @@ export async function imageUrlToAiBase64(photoUrl) {
       img.crossOrigin = 'anonymous';
       img.onload = () => {
         try {
-          let dataUrl = renderScaledJpegDataUrl(
-            img,
-            AI_IMAGE_MAX_DIM,
-            AI_IMAGE_JPEG_QUALITY
-          );
-          let base64 = dataUrl.split(',')[1] || '';
-          if (base64.length > AI_MAX_BASE64_CHARS) {
-            dataUrl = renderScaledJpegDataUrl(
-              img,
-              AI_IMAGE_MIN_DIM,
-              AI_IMAGE_JPEG_QUALITY
-            );
-            base64 = dataUrl.split(',')[1] || '';
-          }
-          if (!base64) {
+          const pair = buildAiImagePairFromImage(img);
+          if (!pair?.aiBase64) {
             reject(new Error('Nepodarilo sa pripraviť fotografiu na opätovnú analýzu.'));
             return;
           }
-          resolve({ aiBase64: base64, mimeType: 'image/jpeg' });
+          resolve(pair);
         } catch {
           reject(
             new Error(
