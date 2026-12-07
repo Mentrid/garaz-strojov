@@ -427,8 +427,264 @@ function printDivider(title) {
   console.log(`══════════════════════════════════════════════════════════════`);
 }
 
+async function runGoldenLego60498Check() {
+  printDivider('GOLDEN DATASET OVERENIE: LEGO City 60498-1 Tractor (2026)');
+  const origFetch = globalThis.fetch;
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const prevRbKey = process.env.REBRICKABLE_API_KEY;
+  process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || 'golden-test-gemini-key';
+  process.env.REBRICKABLE_API_KEY = process.env.REBRICKABLE_API_KEY || 'golden-test-rb-key';
+
+  let sawGoogleSearchTool = false;
+  let sawRebrickableVerify60498 = false;
+
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'golden-cli', email: 'ipistej@gmail.com' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/sets/?')) {
+      return new Response(JSON.stringify({ results: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/sets/60498-1/')) {
+      sawRebrickableVerify60498 = true;
+      return new Response(
+        JSON.stringify({
+          set_num: '60498-1',
+          name: 'Tractor',
+          year: 2026,
+          theme_id: 52,
+          num_parts: 204,
+          set_img_url: 'https://cdn.rebrickable.com/media/sets/60498-1.jpg',
+          set_url: 'https://rebrickable.com/sets/60498-1/tractor/',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/themes/52/')) {
+      return new Response(
+        JSON.stringify({ id: 52, name: 'City', parent_id: null }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      const reqBody = JSON.parse(init?.body || '{}');
+      const hasGoogleSearch =
+        Array.isArray(reqBody?.tools) &&
+        reqBody.tools.some((t) => Boolean(t?.googleSearch));
+      const hasImg = (reqBody?.contents?.[0]?.parts || []).some((p) =>
+        Boolean(p?.inlineData)
+      );
+
+      if (hasGoogleSearch) {
+        sawGoogleSearchTool = true;
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        bestSetNumber: '60498-1',
+                        candidateSetNumbers: ['60498-1'],
+                        reasoning:
+                          'Tyrkysovo-čierny LEGO City traktor s bielymi diskami zodpovedá novinke 2026 setu 60498-1.',
+                      }),
+                    },
+                  ],
+                },
+                groundingMetadata: {
+                  groundingChunks: [
+                    {
+                      web: {
+                        uri: 'https://rebrickable.com/sets/60498-1/tractor/',
+                        title: 'LEGO Set 60498-1 Tractor (2026 City) | Rebrickable',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (hasImg) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        visibleText: ['LEGO'],
+                        visualCues: {
+                          chassis: 'veľké gumené kolesá s bielymi diskami',
+                          workTool: 'poľnohospodársky traktor',
+                          dominantColor: 'tyrkysová a čierna',
+                          environment: 'stôl v interiéri',
+                        },
+                        scaleAssessment: 'Fyzická stavebnica LEGO z plastových kociek.',
+                        confidence: {
+                          typeConfidence: 'high',
+                          brandConfidence: 'high',
+                          modelConfidence: 'low',
+                        },
+                        isMachine: true,
+                        isToyOrModel: true,
+                        machineType: 'poľnohospodársky traktor',
+                        brand: 'LEGO',
+                        model: '',
+                        exactName: 'LEGO',
+                        visualNotes:
+                          'Moderný tyrkysovo-čierny LEGO City traktor s veľkými zadnými kolesami a bielymi diskami.',
+                        legoSeries: 'City',
+                        legoSetNumber: null,
+                        legoReleaseYear: null,
+                        legoSearchQuery: 'turquoise black tractor white rims',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      visualClues: {
+                        markingsAndLogos: 'LEGO',
+                        colorSchemeAndDesign: 'Tyrkysovo-čierny LEGO City traktor s bielymi diskami',
+                        chassisAndWorkPart: 'Veľké kolesá s bielymi diskami',
+                        environmentAndScale: 'LEGO stavebnica',
+                      },
+                      brand: 'LEGO',
+                      model: 'City 60498',
+                      name: 'LEGO City 60498',
+                      exactName: 'LEGO City 60498',
+                      status: 'ok',
+                      confidence: 'high',
+                      retryHint: '',
+                      isMachine: true,
+                      group: 'pole-les',
+                      category: 'Traktory',
+                      isToyOrModel: true,
+                      isExactReplica: false,
+                      originalMachineName: '',
+                      toyManufacturer: 'LEGO',
+                      toyDimensions: '',
+                      legoSeries: 'City',
+                      legoSetNumber: '60498',
+                      legoReleaseYear: 2026,
+                      legoInfo: 'City 60498 (2026)',
+                      detectedObjectLabel: 'traktor',
+                      categoryEmoji: '🧸',
+                      colorName: 'Tyrkysovo-čierna',
+                      colorHex: '#00B8D9',
+                      shortDescription: 'Parádny tyrkysový LEGO City traktor pripravený na pole!',
+                      detailedDescription: '',
+                      chassis: '',
+                      weight: '',
+                      capacityOrReach: '',
+                      stats: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Neočakávaná URL v golden teste: ${u}`);
+  };
+
+  const mockResState = { statusCode: 200, body: null };
+  const mockRes = {
+    setHeader() {},
+    status(c) {
+      mockResState.statusCode = c;
+      return this;
+    },
+    json(p) {
+      mockResState.body = p;
+      return this;
+    },
+    end() {
+      return this;
+    },
+  };
+
+  try {
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer golden-cli-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      mockRes
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGeminiKey;
+    if (prevRbKey === undefined) delete process.env.REBRICKABLE_API_KEY;
+    else process.env.REBRICKABLE_API_KEY = prevRbKey;
+  }
+
+  const b = mockResState.body;
+  const r = b?.result || {};
+  const ok =
+    mockResState.statusCode === 200 &&
+    sawGoogleSearchTool &&
+    sawRebrickableVerify60498 &&
+    b?.legoWebSearchUsed === true &&
+    b?.pipeline?.rebrickable?.status === 'matched' &&
+    b?.pipeline?.rebrickable?.matchedSet?.set_num === '60498-1' &&
+    r.legoSetNumber === '60498' &&
+    r.legoReleaseYear === 2026 &&
+    r.legoInfo === 'City 60498 (2026)';
+
+  console.log(`Google Search tool:  ${sawGoogleSearchTool ? 'áno ✓' : 'NIE ✗'}`);
+  console.log(`Rebrickable 60498-1: ${sawRebrickableVerify60498 ? 'overené ✓' : 'NIE ✗'}`);
+  console.log(`LEGO katalóg:        ${r.legoInfo || '-'} (${b?.pipeline?.rebrickable?.matchedSet?.set_url || '-'})`);
+  console.log(`Verdikt:             ${ok ? 'OK ✓' : 'ZLYHALO ✗'}`);
+  if (!ok) {
+    console.error(JSON.stringify(b, null, 2));
+    process.exit(1);
+  }
+}
+
 async function main() {
   const rawArgs = process.argv.slice(2);
+  if (rawArgs.includes('--golden-lego-60498')) {
+    await runGoldenLego60498Check();
+    return;
+  }
   const disableCrop = rawArgs.includes('--no-crop');
   const args = rawArgs.filter((a) => !a.startsWith('--'));
   const photoArg = args[0];
@@ -436,7 +692,7 @@ async function main() {
 
   if (!photoArg) {
     console.error(
-      'Použitie: node scripts/test-identify.mjs <cesta-k-fotke> [druha-fotka-pre-dHash] [--no-crop]'
+      'Použitie: node scripts/test-identify.mjs <cesta-k-fotke> [druha-fotka-pre-dHash] [--no-crop] | --golden-lego-60498'
     );
     process.exit(1);
   }
@@ -626,13 +882,18 @@ async function main() {
 
     if (u.includes('generativelanguage.googleapis.com')) {
       let imageCount = 0;
+      let hasGoogleSearch = false;
       try {
         const reqJson = JSON.parse(init?.body || '{}');
         imageCount = (reqJson?.contents?.[0]?.parts || []).filter((p) =>
           Boolean(p?.inlineData)
         ).length;
+        hasGoogleSearch =
+          Array.isArray(reqJson?.tools) &&
+          reqJson.tools.some((t) => Boolean(t?.googleSearch));
       } catch {
         imageCount = 0;
+        hasGoogleSearch = false;
       }
       const hasImage = imageCount > 0;
       const t0 = performance.now();
@@ -656,6 +917,7 @@ async function main() {
         index: geminiCalls.length + 1,
         hasImage,
         imageCount,
+        hasGoogleSearch,
         status: res.status,
         latencyMs,
         candidateText,
@@ -733,7 +995,9 @@ async function main() {
   }
   console.log(`Počet Gemini volaní: ${geminiCalls.length}`);
   for (const call of geminiCalls) {
-    const imgLabel = call.hasImage
+    const imgLabel = call.hasGoogleSearch
+      ? 'Krok 1b – LEGO Web Search (Google Grounding)'
+      : call.hasImage
       ? `Krok 1 – ${call.imageCount} ${call.imageCount === 1 ? 'obrázok' : 'obrázky (celý + Focus Crop)'}`
       : 'Krok 2 – iba text';
     console.log(
@@ -745,9 +1009,14 @@ async function main() {
     console.log(
       `Krok 1b (Rebrickable): status=${rb.status}, metóda=${rb.method || '-'}, čas=${rb.durationMs ?? 0} ms, HTTP volaní=${rebrickableCalls.length}`
     );
+    if (rb.webSearch) {
+      console.log(
+        `  • LEGO Web Search:  použité=${rb.webSearch.used ? 'áno' : 'nie'}, status=${rb.webSearch.status}, kandidáti=[${(rb.webSearch.candidateSetNums || []).join(', ')}], overený=${rb.webSearch.verifiedSetNum || '-'}, čas=${rb.webSearch.durationMs ?? 0} ms`
+      );
+    }
     if (rb.matchedSet) {
       console.log(
-        `  • Katalógová zhoda: ${rb.matchedSet.set_num} – ${rb.matchedSet.name} (séria: ${rb.matchedSet.theme_name || '-'}, rok: ${rb.matchedSet.year ?? '-'}, dielikov: ${rb.matchedSet.num_parts ?? '-'})`
+        `  • Katalógová zhoda: ${rb.matchedSet.set_num} – ${rb.matchedSet.name} (séria: ${rb.matchedSet.theme_name || '-'}, rok: ${rb.matchedSet.year ?? '-'}, dielikov: ${rb.matchedSet.num_parts ?? '-'}${rb.matchedSet.set_url ? `, URL: ${rb.matchedSet.set_url}` : ''})`
       );
     } else if (rb.error) {
       console.log(`  • Chyba/fallback:  ${rb.error}`);
@@ -788,15 +1057,20 @@ async function main() {
   }
 
   // -------------------------------------------------------------------------
-  // KROK 5: Surové odpovede z Gemini (Krok 1 & Krok 2)
+  // KROK 5: Surové odpovede z Gemini (Krok 1, Krok 1b & Krok 2)
   // -------------------------------------------------------------------------
-  printDivider('5. SUROVÉ ODPOVEDE Z GEMINI (KROK 1 & KROK 2)');
+  printDivider('5. SUROVÉ ODPOVEDE Z GEMINI (KROK 1, KROK 1B & KROK 2)');
   if (geminiCalls.length === 0) {
     console.log('(žiadne volanie)');
   } else {
     for (const call of geminiCalls) {
+      const stepName = call.hasGoogleSearch
+        ? 'KROK 1B (LEGO Web Search – Google Grounding)'
+        : call.hasImage
+        ? 'KROK 1 (Vízia s obrázkom)'
+        : 'KROK 2 (Kategorizácia a texty bez obrázka)';
       console.log(
-        `--- Volanie #${call.index}: ${call.hasImage ? 'KROK 1 (Vízia s obrázkom)' : 'KROK 2 (Kategorizácia a texty bez obrázka)'} [${call.latencyMs} ms, HTTP ${call.status}] ---`
+        `--- Volanie #${call.index}: ${stepName} [${call.latencyMs} ms, HTTP ${call.status}] ---`
       );
       console.log(call.candidateText || call.bodyText || '(prázdna odpoveď)');
     }

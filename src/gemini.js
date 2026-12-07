@@ -853,6 +853,8 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ...(resolvedRebrickableStatus
       ? { rebrickableStatus: resolvedRebrickableStatus }
       : {}),
+    ...(extra?.legoWebSearchUsed ? { legoWebSearchUsed: true } : {}),
+    ...(extra?.legoWebSearch ? { legoWebSearch: extra.legoWebSearch } : {}),
     ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
     ...(resolvedDeterministicOverride
       ? { deterministicOverride: resolvedDeterministicOverride }
@@ -1240,6 +1242,15 @@ async function identifyViaServerEndpoint(
           : {}),
         visualClues: payload?.visualClues,
         rebrickableStatus: payload?.pipeline?.rebrickable?.status || null,
+        ...(payload?.legoWebSearchUsed || payload?.pipeline?.rebrickable?.webSearch?.used
+          ? { legoWebSearchUsed: true }
+          : {}),
+        ...(payload?.legoWebSearch || payload?.pipeline?.rebrickable?.webSearch
+          ? {
+              legoWebSearch:
+                payload?.legoWebSearch || payload?.pipeline?.rebrickable?.webSearch,
+            }
+          : {}),
         ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
         ...(resolvedDeterministicOverride
           ? { deterministicOverride: resolvedDeterministicOverride }

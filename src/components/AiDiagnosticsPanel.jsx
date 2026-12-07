@@ -283,6 +283,90 @@ export default function AiDiagnosticsPanel({
               </div>
             )}
 
+          {diag.legoWebSearch && (
+            <div
+              data-ai-lego-web-search="true"
+              data-ai-lego-web-search-used={diag.legoWebSearch.used ? 'true' : 'false'}
+              className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1.5"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-sky-400">
+                  LEGO Web Search (Google Grounding)
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full border text-[0.68rem] font-black ${
+                    diag.legoWebSearch.verifiedSetNum
+                      ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40'
+                      : diag.legoWebSearch.status === 'timeout' ||
+                        diag.legoWebSearch.status === 'error'
+                      ? 'bg-red-500/15 text-red-400 border-red-500/40'
+                      : 'bg-amber-500/15 text-amber-500 border-amber-500/40'
+                  }`}
+                >
+                  {diag.legoWebSearch.verifiedSetNum
+                    ? 'Overené v Rebrickable ✓'
+                    : diag.legoWebSearch.status === 'candidates'
+                    ? 'Kandidáti v Rebrickable'
+                    : diag.legoWebSearch.status === 'timeout'
+                    ? 'Timeout'
+                    : diag.legoWebSearch.status === 'unverified'
+                    ? 'Neoverené v Rebrickable'
+                    : diag.legoWebSearch.used
+                    ? 'Použité'
+                    : 'Nepoužité'}
+                  {typeof diag.legoWebSearch.durationMs === 'number'
+                    ? ` • ${diag.legoWebSearch.durationMs} ms`
+                    : ''}
+                </span>
+              </div>
+
+              {Array.isArray(diag.legoWebSearch.candidateSetNums) &&
+                diag.legoWebSearch.candidateSetNums.length > 0 && (
+                  <div className="flex items-center flex-wrap gap-1">
+                    <span className="text-[0.7rem] font-bold text-muted mr-0.5">
+                      Kandidáti setov:
+                    </span>
+                    {diag.legoWebSearch.candidateSetNums.map((setNum, idx) => (
+                      <code
+                        key={`${setNum}-${idx}`}
+                        className="px-1.5 py-0.5 rounded-[7px] bg-elevated border border-highest/70 text-[0.7rem] font-extrabold text-ink"
+                      >
+                        {setNum}
+                      </code>
+                    ))}
+                  </div>
+                )}
+
+              {diag.legoWebSearch.verifiedSetNum && (
+                <div className="text-[0.72rem] font-bold text-ink/90 break-words">
+                  <span>Rebrickable API: </span>
+                  <strong className="text-heading">
+                    {diag.legoWebSearch.verifiedSetNum}
+                    {diag.legoWebSearch.verifiedSetName
+                      ? ` – ${diag.legoWebSearch.verifiedSetName}`
+                      : ''}
+                    {diag.legoWebSearch.verifiedSetYear
+                      ? ` (${diag.legoWebSearch.verifiedSetYear})`
+                      : ''}
+                  </strong>
+                  {diag.legoWebSearch.verifiedSetUrl && (
+                    <>
+                      {' '}
+                      <a
+                        href={diag.legoWebSearch.verifiedSetUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sky-400 underline font-extrabold"
+                      >
+                        rebrickable.com ↗
+                      </a>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {(clueEntries.length > 0 || diag.visualClues) && (
             <div className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1.5">
               <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">

@@ -1399,6 +1399,69 @@ export function normalizeAiDiagnostics(source) {
     source.pipeline?.step1?.candidateModels;
   const candidateModels = sanitizeCandidateModelList(rawDiagCandidates, 4);
 
+  const rawWebSearch =
+    base.legoWebSearch ??
+    source.legoWebSearch ??
+    source.pipeline?.rebrickable?.webSearch ??
+    null;
+  let legoWebSearch = null;
+  if (rawWebSearch && typeof rawWebSearch === 'object') {
+    const used = Boolean(
+      rawWebSearch.used ?? base.legoWebSearchUsed ?? source.legoWebSearchUsed
+    );
+    const candidateSetNums = Array.isArray(rawWebSearch.candidateSetNums)
+      ? rawWebSearch.candidateSetNums
+          .map((n) => String(n || '').trim())
+          .filter(Boolean)
+          .slice(0, 5)
+      : [];
+    const verifiedSetNum =
+      typeof rawWebSearch.verifiedSetNum === 'string' &&
+      rawWebSearch.verifiedSetNum.trim()
+        ? rawWebSearch.verifiedSetNum.trim()
+        : null;
+    const verifiedSetName =
+      typeof rawWebSearch.verifiedSetName === 'string' &&
+      rawWebSearch.verifiedSetName.trim()
+        ? rawWebSearch.verifiedSetName.trim()
+        : null;
+    const verifiedSetYear =
+      rawWebSearch.verifiedSetYear !== null &&
+      rawWebSearch.verifiedSetYear !== undefined &&
+      Number.isFinite(Number(rawWebSearch.verifiedSetYear))
+        ? Math.trunc(Number(rawWebSearch.verifiedSetYear))
+        : null;
+    const verifiedSetUrl =
+      typeof rawWebSearch.verifiedSetUrl === 'string' &&
+      rawWebSearch.verifiedSetUrl.trim()
+        ? rawWebSearch.verifiedSetUrl.trim()
+        : null;
+    const status = String(rawWebSearch.status || '').trim() || (used ? 'checked' : '');
+    const durationMs =
+      Number.isFinite(Number(rawWebSearch.durationMs)) &&
+      Number(rawWebSearch.durationMs) >= 0
+        ? Math.round(Number(rawWebSearch.durationMs))
+        : null;
+    if (used || candidateSetNums.length > 0 || verifiedSetNum) {
+      legoWebSearch = {
+        used,
+        status,
+        candidateSetNums,
+        ...(verifiedSetNum ? { verifiedSetNum } : {}),
+        ...(verifiedSetName ? { verifiedSetName } : {}),
+        ...(verifiedSetYear ? { verifiedSetYear } : {}),
+        ...(verifiedSetUrl ? { verifiedSetUrl } : {}),
+        ...(durationMs !== null ? { durationMs } : {}),
+      };
+    }
+  } else if (base.legoWebSearchUsed === true || source.legoWebSearchUsed === true) {
+    legoWebSearch = {
+      used: true,
+      status: 'checked',
+      candidateSetNums: [],
+    };
+  }
+
   return {
     modelUsed: modelUsed || 'neznámy model',
     escalated: Boolean(base.escalated ?? source.escalated),
@@ -1409,6 +1472,9 @@ export function normalizeAiDiagnostics(source) {
     ...(visualCluesDetails ? { visualCluesDetails } : {}),
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     ...(rebrickableStatus ? { rebrickableStatus } : {}),
+    ...(legoWebSearch
+      ? { legoWebSearchUsed: Boolean(legoWebSearch.used), legoWebSearch }
+      : {}),
     ...(inputImages ? { inputImages } : {}),
     ...(deterministicOverride ? { deterministicOverride } : {}),
     ...(candidateModels.length >= 2 ? { candidateModels } : {}),

@@ -7164,6 +7164,524 @@ test('candidate model 1-tap selection confirms straight to Garage while Nie som 
   assert.match(diagSrc, /diag\.candidateModels/);
 });
 
+test('LEGO Google Search grounding extracts XXXXX-1 set numbers, double-verifies 60498-1 (LEGO City Tractor 2026) against Rebrickable API, blocks hallucinations, and handles empty/timeout fallbacks safely', async () => {
+  const {
+    default: identifyHandler,
+    normalizeLegoSetNumFormat,
+    extractLegoSetCandidatesFromWebSearch,
+    buildLegoWebSearchPrompt,
+    shouldRunLegoWebSearchFallback,
+    LEGO_WEB_SEARCH_TIMEOUT_MS,
+  } = await import('../api/identify.js');
+
+  // 1. Set number format normalization (XXXXX-1) and rejection of standalone years
+  assert.equal(normalizeLegoSetNumFormat('60498-1'), '60498-1');
+  assert.equal(normalizeLegoSetNumFormat('60498'), '60498-1');
+  assert.equal(
+    normalizeLegoSetNumFormat('https://rebrickable.com/sets/60498-1/tractor/'),
+    '60498-1'
+  );
+  assert.equal(normalizeLegoSetNumFormat('LEGO 60420'), '60420-1');
+  assert.equal(normalizeLegoSetNumFormat('2026'), null);
+  assert.equal(normalizeLegoSetNumFormat('2025'), null);
+  assert.equal(normalizeLegoSetNumFormat(''), null);
+
+  // 2. Extraction from JSON + groundingMetadata.groundingChunks + plain text
+  const extractedJson = extractLegoSetCandidatesFromWebSearch({
+    candidates: [
+      {
+        content: {
+          parts: [
+            {
+              text: JSON.stringify({
+                bestSetNumber: '60498-1',
+                candidateSetNumbers: ['60498-1', '60287'],
+                reasoning: 'Tyrkysovo-čierny LEGO City traktor s bielymi diskami (2026).',
+              }),
+            },
+          ],
+        },
+        groundingMetadata: {
+          groundingChunks: [
+            {
+              web: {
+                uri: 'https://rebrickable.com/sets/60498-1/tractor/',
+                title: 'LEGO Set 60498-1 Tractor (2026 City) | Rebrickable',
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(extractedJson.bestSetNum, '60498-1');
+  assert.deepEqual(extractedJson.candidateSetNums, ['60498-1', '60287-1']);
+  assert.deepEqual(extractedJson.sources, [
+    'https://rebrickable.com/sets/60498-1/tractor/',
+  ]);
+
+  const extractedFromPlainText = extractLegoSetCandidatesFromWebSearch({
+    candidates: [
+      {
+        content: {
+          parts: [
+            {
+              text: 'Podľa https://rebrickable.com/sets/60498-1/tractor/ ide o novinku z roku 2026 (LEGO City 60498).',
+            },
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(extractedFromPlainText.bestSetNum, '60498-1');
+  assert.deepEqual(extractedFromPlainText.candidateSetNums, ['60498-1']);
+
+  // 3. Trigger policy: ONLY for LEGO sets with uncertain model OR missing Rebrickable exact match
+  assert.ok(LEGO_WEB_SEARCH_TIMEOUT_MS >= 5000 && LEGO_WEB_SEARCH_TIMEOUT_MS <= 12000);
+  assert.equal(
+    shouldRunLegoWebSearchFallback(
+      {
+        isMachine: true,
+        isToyOrModel: false,
+        brand: 'CAT',
+        confidenceBreakdown: { modelConfidence: 'low' },
+      },
+      null
+    ),
+    false
+  );
+  assert.equal(
+    shouldRunLegoWebSearchFallback(
+      {
+        isMachine: true,
+        isToyOrModel: true,
+        brand: 'LEGO',
+        confidenceBreakdown: { modelConfidence: 'high' },
+      },
+      { exactMatch: { set_num: '60420-1' } }
+    ),
+    false
+  );
+  assert.equal(
+    shouldRunLegoWebSearchFallback(
+      {
+        isMachine: true,
+        isToyOrModel: true,
+        brand: 'LEGO',
+        confidenceBreakdown: { modelConfidence: 'low' },
+      },
+      { exactMatch: null, status: 'no_match' }
+    ),
+    true
+  );
+
+  const webPrompt = buildLegoWebSearchPrompt({
+    legoSeries: 'City',
+    machineType: 'traktor',
+    visualCues: {
+      dominantColor: 'tyrkysová a čierna',
+      chassis: 'veľké kolesá s bielymi diskami',
+    },
+    visualNotes: 'moderný traktor',
+  });
+  assert.match(webPrompt, /rebrickable\.com\/sets\//);
+  assert.match(webPrompt, /tyrkysová a čierna/);
+
+  // 4. End-to-end api/identify.js tests:
+  //    (a) 60498-1 Tractor 2026 discovered via Google Search grounding + double-verified in Rebrickable API
+  //    (b) Hallucinated set number 99999-1 rejected by Rebrickable 404
+  //    (c) Timeout / empty web search falls back safely without throwing
+  const prevFetch = globalThis.fetch;
+  const prevEnv = {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    REBRICKABLE_API_KEY: process.env.REBRICKABLE_API_KEY,
+    LEGO_WEB_SEARCH_TIMEOUT_MS: process.env.LEGO_WEB_SEARCH_TIMEOUT_MS,
+    GEMINI_RETRY_DELAY_MS: process.env.GEMINI_RETRY_DELAY_MS,
+  };
+  process.env.GEMINI_API_KEY = 'test-gemini-key-lego-web';
+  process.env.REBRICKABLE_API_KEY = 'test-rebrickable-key-lego-web';
+  process.env.LEGO_WEB_SEARCH_TIMEOUT_MS = '2500';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, body: null };
+    return {
+      out,
+      setHeader() {},
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  let mode = 'verify_60498';
+  let webSearchCallOpts = null;
+  let rebrickableDirectCalls = [];
+
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          users: [{ localId: 'uid-admin-lego', email: 'ipistej@gmail.com' }],
+        }),
+      };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/sets/?')) {
+      // Simulates Rebrickable keyword search returning 0 results for color-based query
+      return { ok: true, status: 200, json: async () => ({ results: [] }) };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/sets/60498-1/')) {
+      rebrickableDirectCalls.push(u);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          set_num: '60498-1',
+          name: 'Tractor',
+          year: 2026,
+          theme_id: 52,
+          num_parts: 204,
+          set_img_url: 'https://cdn.rebrickable.com/media/sets/60498-1.jpg',
+          set_url: 'https://rebrickable.com/sets/60498-1/tractor/',
+        }),
+      };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/sets/99999-1/')) {
+      rebrickableDirectCalls.push(u);
+      return { ok: false, status: 404, json: async () => ({ detail: 'Not found.' }) };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/themes/52/')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 52, name: 'City', parent_id: null }),
+      };
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      const reqBody = JSON.parse(init.body || '{}');
+      const hasGoogleSearch =
+        Array.isArray(reqBody?.tools) &&
+        reqBody.tools.some((t) => Boolean(t?.googleSearch));
+      const hasInlineImg = (reqBody?.contents?.[0]?.parts || []).some((p) =>
+        Boolean(p?.inlineData?.data)
+      );
+
+      if (hasGoogleSearch) {
+        webSearchCallOpts = {
+          tools: reqBody.tools,
+          thinkingLevel: reqBody?.generationConfig?.thinkingConfig?.thinkingLevel,
+          maxOutputTokens: reqBody?.generationConfig?.maxOutputTokens,
+          hasSignal: Boolean(init.signal),
+        };
+        if (mode === 'timeout') {
+          const abortErr = new Error('The operation was aborted.');
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        }
+        if (mode === 'empty') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              candidates: [
+                {
+                  finishReason: 'STOP',
+                  content: {
+                    parts: [{ text: '{"bestSetNumber": null, "candidateSetNumbers": []}' }],
+                  },
+                },
+              ],
+            }),
+          };
+        }
+        if (mode === 'hallucinated') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              candidates: [
+                {
+                  finishReason: 'STOP',
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          bestSetNumber: '99999-1',
+                          candidateSetNumbers: ['99999-1'],
+                          reasoning: 'Neexistujúci set.',
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          };
+        }
+        // mode === 'verify_60498'
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        bestSetNumber: '60498-1',
+                        candidateSetNumbers: ['60498-1'],
+                        reasoning: 'Tyrkysovo-čierny LEGO City traktor s bielymi diskami (2026).',
+                      }),
+                    },
+                  ],
+                },
+                groundingMetadata: {
+                  groundingChunks: [
+                    {
+                      web: {
+                        uri: 'https://rebrickable.com/sets/60498-1/tractor/',
+                        title: 'LEGO Set 60498-1 Tractor (2026 City) | Rebrickable',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      if (hasInlineImg) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        visibleText: ['LEGO'],
+                        visualCues: {
+                          chassis: 'veľké gumené kolesá s bielymi diskami',
+                          workTool: 'poľnohospodársky traktor',
+                          dominantColor: 'tyrkysová a čierna',
+                          environment: 'koberec',
+                        },
+                        scaleAssessment: 'Fyzická stavebnica LEGO.',
+                        confidence: {
+                          typeConfidence: 'high',
+                          brandConfidence: 'high',
+                          modelConfidence: 'low',
+                        },
+                        isMachine: true,
+                        isToyOrModel: true,
+                        machineType: 'poľnohospodársky traktor',
+                        brand: 'LEGO',
+                        model: '',
+                        exactName: 'LEGO',
+                        visualNotes: 'Tyrkysovo-čierny LEGO City traktor s bielymi diskami.',
+                        legoSeries: 'City',
+                        legoSetNumber: null,
+                        legoReleaseYear: null,
+                        legoSearchQuery: 'turquoise black tractor white rims',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      // Step 2 response
+      const isVerified60498 = mode === 'verify_60498';
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      visualClues: {
+                        markingsAndLogos: 'LEGO',
+                        colorSchemeAndDesign: 'Tyrkysovo-čierny LEGO City traktor',
+                        chassisAndWorkPart: 'Veľké kolesá s bielymi diskami',
+                        environmentAndScale: 'LEGO hračka',
+                      },
+                      brand: 'LEGO',
+                      model: isVerified60498 ? 'City 60498' : '',
+                      name: isVerified60498 ? 'LEGO City 60498' : 'LEGO',
+                      exactName: isVerified60498 ? 'LEGO City 60498' : 'LEGO',
+                      status: 'ok',
+                      confidence: isVerified60498 ? 'high' : 'medium',
+                      retryHint: '',
+                      isMachine: true,
+                      group: 'pole-les',
+                      category: 'Traktory',
+                      isToyOrModel: true,
+                      isExactReplica: false,
+                      originalMachineName: '',
+                      toyManufacturer: 'LEGO',
+                      toyDimensions: '',
+                      legoSeries: 'City',
+                      legoSetNumber: isVerified60498 ? '60498' : null,
+                      legoReleaseYear: isVerified60498 ? 2026 : null,
+                      legoInfo: isVerified60498 ? 'City 60498 (2026)' : 'City',
+                      detectedObjectLabel: 'traktor',
+                      categoryEmoji: '🧸',
+                      colorName: 'Tyrkysovo-čierna',
+                      colorHex: '#00B8D9',
+                      shortDescription: 'Tyrkysový LEGO City traktor s veľkými kolesami.',
+                      detailedDescription: '',
+                      chassis: '',
+                      weight: '',
+                      capacityOrReach: '',
+                      stats: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    }
+    throw new Error(`Unexpected fetch URL: ${u}`);
+  };
+
+  try {
+    // Case A: 60498-1 Tractor (2026) resolved via Google Search grounding + verified in Rebrickable API
+    mode = 'verify_60498';
+    webSearchCallOpts = null;
+    rebrickableDirectCalls = [];
+    const res60498 = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      res60498
+    );
+    assert.equal(res60498.out.statusCode, 200);
+    assert.deepEqual(webSearchCallOpts?.tools, [{ googleSearch: {} }]);
+    assert.equal(webSearchCallOpts?.thinkingLevel, 'low');
+    assert.ok(webSearchCallOpts?.maxOutputTokens >= 4096);
+    assert.equal(webSearchCallOpts?.hasSignal, true);
+    assert.equal(rebrickableDirectCalls.length, 1);
+    assert.match(rebrickableDirectCalls[0], /\/sets\/60498-1\//);
+    assert.equal(res60498.out.body.legoWebSearchUsed, true);
+    assert.equal(res60498.out.body.legoWebSearch.status, 'verified');
+    assert.equal(res60498.out.body.legoWebSearch.verifiedSetNum, '60498-1');
+    assert.equal(res60498.out.body.legoWebSearch.verifiedSetYear, 2026);
+    assert.equal(
+      res60498.out.body.legoWebSearch.verifiedSetUrl,
+      'https://rebrickable.com/sets/60498-1/tractor/'
+    );
+    assert.equal(res60498.out.body.pipeline.rebrickable.status, 'matched');
+    assert.equal(res60498.out.body.pipeline.rebrickable.method, 'web_search_rebrickable');
+    assert.equal(res60498.out.body.pipeline.rebrickable.matchedSet.set_num, '60498-1');
+    assert.equal(
+      res60498.out.body.pipeline.rebrickable.matchedSet.set_img_url,
+      'https://cdn.rebrickable.com/media/sets/60498-1.jpg'
+    );
+    assert.equal(res60498.out.body.result.legoSetNumber, '60498');
+    assert.equal(res60498.out.body.result.legoReleaseYear, 2026);
+    assert.equal(res60498.out.body.result.legoInfo, 'City 60498 (2026)');
+    assert.equal(res60498.out.body.result.exactName, 'LEGO City 60498');
+
+    // Case B: Hallucinated set number 99999-1 is blocked by Rebrickable 404 double-verification
+    mode = 'hallucinated';
+    rebrickableDirectCalls = [];
+    const resHallucinated = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resHallucinated
+    );
+    assert.equal(resHallucinated.out.statusCode, 200);
+    assert.equal(resHallucinated.out.body.legoWebSearchUsed, true);
+    assert.equal(resHallucinated.out.body.legoWebSearch.status, 'unverified');
+    assert.equal(resHallucinated.out.body.legoWebSearch.verifiedSetNum, null);
+    assert.equal(resHallucinated.out.body.result.legoSetNumber, null);
+
+    // Case C: Empty web search result falls back safely
+    mode = 'empty';
+    const resEmpty = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resEmpty
+    );
+    assert.equal(resEmpty.out.statusCode, 200);
+    assert.equal(resEmpty.out.body.legoWebSearchUsed, true);
+    assert.equal(resEmpty.out.body.legoWebSearch.status, 'no_candidates');
+
+    // Case D: AbortController timeout falls back safely without crashing identifyHandler
+    mode = 'timeout';
+    const resTimeout = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resTimeout
+    );
+    assert.equal(resTimeout.out.statusCode, 200);
+    assert.equal(resTimeout.out.body.legoWebSearchUsed, true);
+    assert.equal(resTimeout.out.body.legoWebSearch.status, 'timeout');
+
+    // 5. Diagnostics normalization and AiDiagnosticsPanel UI wiring
+    const normalizedDiag = normalizeAiDiagnostics(res60498.out.body);
+    assert.equal(normalizedDiag.legoWebSearchUsed, true);
+    assert.equal(normalizedDiag.legoWebSearch.verifiedSetNum, '60498-1');
+    assert.deepEqual(normalizedDiag.legoWebSearch.candidateSetNums, ['60498-1']);
+
+    const diagSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+      'utf8'
+    );
+    assert.match(diagSrc, /data-ai-lego-web-search="true"/);
+    assert.match(diagSrc, /LEGO Web Search \(Google Grounding\)/);
+    assert.match(diagSrc, /verifiedSetNum/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+
 
 
 
