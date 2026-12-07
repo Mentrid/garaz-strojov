@@ -112,6 +112,7 @@ import {
 import identifyHandler, {
   DAILY_LIMIT,
   ESCALATION_CONFIDENCE_THRESHOLD,
+  STEP1_MAX_OUTPUT_TOKENS,
   STEP2_MAX_OUTPUT_TOKENS,
   normalizeConfidenceLevel,
   normalizeStep1Confidence,
@@ -5254,6 +5255,234 @@ test('api/identify.js returns alternativeSubcategories only when typeConfidence 
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
   }
 });
+
+test('api/identify.js sets maxOutputTokens >= 4096 for both Step 1 and Step 2 with thinkingLevel low and logs step-attributed MAX_TOKENS diagnostics', async () => {
+  assert.ok(STEP1_MAX_OUTPUT_TOKENS >= 4096);
+  assert.ok(STEP2_MAX_OUTPUT_TOKENS >= 4096);
+
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-max-tokens-key-123';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader: (k, v) => {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  const step1Ok = {
+    visibleText: ['JCB', '4CX'],
+    visualCues: {
+      chassis: 'kolesá 4×4',
+      workTool: 'predná lopata + zadný podkop',
+      dominantColor: 'žltá',
+      environment: 'stavenisko',
+    },
+    scaleAssessment: 'Skutočný stroj na stavbe.',
+    confidence: {
+      typeConfidence: 'high',
+      brandConfidence: 'high',
+      modelConfidence: 'high',
+    },
+    isMachine: true,
+    isToyOrModel: false,
+    machineType: 'traktor bager',
+    brand: 'JCB',
+    model: '4CX',
+    exactName: 'JCB 4CX',
+    visualNotes: 'JCB 4CX.',
+  };
+
+  const step2Ok = {
+    visualClues: {
+      markingsAndLogos: 'JCB, 4CX',
+      colorSchemeAndDesign: 'Žltý JCB 4CX',
+      chassisAndWorkPart: 'Predná lopata + zadný podkop',
+      environmentAndScale: 'Skutočný stroj na stavbe',
+    },
+    brand: 'JCB',
+    model: '4CX',
+    name: 'JCB 4CX',
+    exactName: 'JCB 4CX',
+    status: 'ok',
+    confidence: 'high',
+    retryHint: '',
+    isMachine: true,
+    group: 'stavba',
+    category: 'Bagre',
+    isToyOrModel: false,
+    isExactReplica: false,
+    originalMachineName: '',
+    toyManufacturer: '',
+    toyDimensions: '',
+    detectedObjectLabel: 'traktor bager',
+    categoryEmoji: '🚜',
+    colorName: 'žltá',
+    colorHex: '#FFB800',
+    shortDescription: 'Silný traktor bager JCB 4CX kope aj nakladá!',
+    detailedDescription: 'Má vpredu veľkú lopatu a vzadu podkop.',
+    chassis: 'Kolesový 4×4',
+    weight: '8,6 t',
+    capacityOrReach: '1,1 m³',
+    stats: [
+      { label: 'Výkon motora', value: '109 HP', stars: 3 },
+      { label: 'Hmotnosť', value: '8,6 t', stars: 3 },
+      { label: 'Objem lyžice', value: '1,1 m³', stars: 3 },
+    ],
+  };
+
+  const recordedBodies = [];
+  let queue = [];
+  let idx = 0;
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'max-tokens-tester', email: 'ipistej@gmail.com' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      recordedBodies.push(JSON.parse(init?.body || '{}'));
+      const next = queue[idx++];
+      return new Response(JSON.stringify(next), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch URL: ${u}`);
+  };
+
+  try {
+    // Case A: Step 2 hits MAX_TOKENS on attempt 1 -> retries with higher budget and succeeds,
+    // recording "MAX_TOKENS v Krok 2" in diagnosticNotes.
+    recordedBodies.length = 0;
+    idx = 0;
+    queue = [
+      {
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: { parts: [{ text: JSON.stringify(step1Ok) }] },
+          },
+        ],
+      },
+      {
+        candidates: [
+          {
+            finishReason: 'MAX_TOKENS',
+            content: { parts: [{ text: 'internal thoughts only', thought: true }] },
+          },
+        ],
+      },
+      {
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: { parts: [{ text: JSON.stringify(step2Ok) }] },
+          },
+        ],
+      },
+    ];
+
+    const resRecovered = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resRecovered
+    );
+
+    assert.equal(resRecovered.out.statusCode, 200);
+    assert.equal(recordedBodies.length, 3);
+    // Step 1 config
+    assert.equal(recordedBodies[0].generationConfig?.maxOutputTokens, STEP1_MAX_OUTPUT_TOKENS);
+    assert.equal(recordedBodies[0].generationConfig?.thinkingConfig?.thinkingLevel, 'low');
+    // Step 2 attempt 1 config
+    assert.equal(recordedBodies[1].generationConfig?.maxOutputTokens, STEP2_MAX_OUTPUT_TOKENS);
+    assert.equal(recordedBodies[1].generationConfig?.thinkingConfig?.thinkingLevel, 'low');
+    // Step 2 retry bumped maxOutputTokens
+    assert.ok(recordedBodies[2].generationConfig?.maxOutputTokens >= STEP2_MAX_OUTPUT_TOKENS);
+    // Diagnostic note clearly indicates Krok 2 hit MAX_TOKENS
+    assert.ok(
+      (resRecovered.out.body.diagnosticNotes || []).some((n) =>
+        /MAX_TOKENS v Krok 2/.test(n)
+      )
+    );
+
+    // Case B: Persistent MAX_TOKENS in Step 1 returns 502 with step-attributed error & diagnostics
+    recordedBodies.length = 0;
+    idx = 0;
+    queue = [
+      {
+        candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [] } }],
+      },
+      {
+        candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [] } }],
+      },
+    ];
+
+    const resStep1Max = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resStep1Max
+    );
+
+    assert.equal(resStep1Max.out.statusCode, 502);
+    assert.match(resStep1Max.out.body.error, /Krok 1.*MAX_TOKENS/);
+    assert.equal(resStep1Max.out.body.maxTokensStep, 'Krok 1 (vízia)');
+    assert.ok(
+      (resStep1Max.out.body.diagnosticNotes || []).some((n) =>
+        /MAX_TOKENS v Krok 1/.test(n)
+      )
+    );
+
+    // AiDiagnosticsPanel renders MAX_TOKENS warning highlight
+    const diagSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+      'utf8'
+    );
+    assert.match(diagSrc, /data-ai-max-tokens-warning="true"/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+  }
+});
+
 
 
 

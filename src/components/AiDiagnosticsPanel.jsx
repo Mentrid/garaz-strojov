@@ -304,18 +304,41 @@ export default function AiDiagnosticsPanel({
           )}
 
           {Array.isArray(diag.diagnosticNotes) &&
-            diag.diagnosticNotes.length > 0 && (
-              <div className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1">
-                <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-amber-500">
-                  Poznámky k výberu modelu / eskalácii
-                </span>
-                <ul className="m-0 pl-4 flex flex-col gap-0.5 text-[0.72rem] font-semibold leading-[1.35] text-muted break-words">
-                  {diag.diagnosticNotes.map((note, idx) => (
-                    <li key={idx}>{note}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
+            diag.diagnosticNotes.length > 0 && (() => {
+              const maxTokensNotes = diag.diagnosticNotes.filter((n) =>
+                /MAX_TOKENS/i.test(n)
+              );
+              return (
+                <div className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1">
+                  {maxTokensNotes.length > 0 && (
+                    <div
+                      data-ai-max-tokens-warning="true"
+                      className="rounded-[10px] bg-red-500/12 border border-red-500/40 px-2.5 py-1.5 flex flex-col gap-0.5 mb-0.5"
+                    >
+                      <span className="text-[0.68rem] font-black uppercase tracking-[0.04em] text-red-400">
+                        Upozornenie: Limit tokenov (MAX_TOKENS)
+                      </span>
+                      {maxTokensNotes.map((note, idx) => (
+                        <span
+                          key={`mt-${idx}`}
+                          className="text-[0.72rem] font-bold leading-[1.35] text-ink/95 break-words"
+                        >
+                          {note}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-amber-500">
+                    Poznámky k výberu modelu / eskalácii
+                  </span>
+                  <ul className="m-0 pl-4 flex flex-col gap-0.5 text-[0.72rem] font-semibold leading-[1.35] text-muted break-words">
+                    {diag.diagnosticNotes.map((note, idx) => (
+                      <li key={idx}>{note}</li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
         </div>
       )}
     </div>

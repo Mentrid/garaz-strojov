@@ -1042,7 +1042,29 @@ async function identifyViaServerEndpoint(
         (res.status >= 500
           ? `Na serveri nastala chyba (HTTP ${res.status}). Skús analýzu spustiť znova.`
           : `Požiadavka na /api/identify zlyhala (HTTP ${res.status}).`);
-      return buildEmptyErrorResult('api-error', serverErrMsg, { viaServer: true });
+      const errNotes = Array.isArray(payload?.diagnosticNotes)
+        ? payload.diagnosticNotes.map((n) => String(n || '').trim()).filter(Boolean)
+        : [];
+      if (
+        typeof payload?.maxTokensStep === 'string' &&
+        payload.maxTokensStep.trim() &&
+        !errNotes.some((n) => /MAX_TOKENS/i.test(n))
+      ) {
+        errNotes.push(`MAX_TOKENS v ${payload.maxTokensStep.trim()}`);
+      }
+      const errDiag =
+        errNotes.length > 0
+          ? normalizeAiDiagnostics({
+              modelUsed: payload?.modelUsed || 'gemini-4-neon',
+              confidence: 'low',
+              diagnosticNotes: errNotes,
+            })
+          : null;
+      return buildEmptyErrorResult('api-error', serverErrMsg, {
+        viaServer: true,
+        ...(errNotes.length > 0 ? { diagnosticNotes: errNotes } : {}),
+        ...(errDiag ? { aiDiagnostics: errDiag } : {}),
+      });
     }
 
     if (

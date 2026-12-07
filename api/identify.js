@@ -35,7 +35,8 @@ export const ESCALATION_CONFIDENCE_THRESHOLD = 0.85;
 const PRIMARY_RETRY_DELAY_MS = 600;
 const GEMINI_REQUEST_TIMEOUT_MS = 50000;
 const STEP2_REQUEST_TIMEOUT_MS = 25000;
-export const STEP2_MAX_OUTPUT_TOKENS = 1024;
+export const STEP1_MAX_OUTPUT_TOKENS = 8192;
+export const STEP2_MAX_OUTPUT_TOKENS = 8192;
 const PRO_ESCALATION_TIMEOUT_MS = 40000;
 
 const REBRICKABLE_API_BASE = 'https://rebrickable.com/api/v3/lego';
@@ -1817,7 +1818,7 @@ export default async function handler(req, res) {
     return { res, preReadError: null };
   };
 
-  const extractParsedResult = (geminiJson, modelId) => {
+  const extractParsedResult = (geminiJson, modelId, stepLabel = '') => {
     if (!geminiJson || typeof geminiJson !== 'object') {
       throw new Error(`Model ${modelId} vrátil neplatnú JSON odpoveď.`);
     }
@@ -1827,6 +1828,7 @@ export default async function handler(req, res) {
       );
     }
     const candidate = geminiJson?.candidates?.[0];
+    const finishReason = String(candidate?.finishReason || '').trim();
     const parts = Array.isArray(candidate?.content?.parts)
       ? candidate.content.parts
       : [];
@@ -1834,26 +1836,46 @@ export default async function handler(req, res) {
       .filter((p) => typeof p?.text === 'string' && !p.thought && p.text.trim())
       .map((p) => p.text.trim());
 
+    const stepPrefix = stepLabel ? `${stepLabel} – ` : '';
+
     if (nonThoughtTexts.length === 0) {
-      const reason = candidate?.finishReason || 'NO_CONTENT';
-      throw new Error(`Model ${modelId} nevrátil text odpovede (${reason}).`);
+      const reason = finishReason || 'NO_CONTENT';
+      const err = new Error(
+        `${stepPrefix}Model ${modelId} nevrátil text odpovede (${reason}).`
+      );
+      err.finishReason = reason;
+      err.stepLabel = stepLabel;
+      throw err;
     }
 
     // Try joined non-thought parts first, then individual parts (last-to-first) for thinking/preamble outputs
     let lastParseErr = null;
     try {
-      return parseJsonSafely(nonThoughtTexts.join('\n'));
+      const parsed = parseJsonSafely(nonThoughtTexts.join('\n'));
+      return { parsed, finishReason };
     } catch (err) {
       lastParseErr = err;
     }
     for (let i = nonThoughtTexts.length - 1; i >= 0; i -= 1) {
       try {
-        return parseJsonSafely(nonThoughtTexts[i]);
+        const parsed = parseJsonSafely(nonThoughtTexts[i]);
+        return { parsed, finishReason };
       } catch (err) {
         lastParseErr = err;
       }
     }
-    throw lastParseErr || new Error(`Model ${modelId} nevrátil platný JSON objekt.`);
+    const finalErr =
+      finishReason === 'MAX_TOKENS'
+        ? new Error(
+            `${stepPrefix}Model ${modelId} prerušil JSON odpoveď kvôli limitu tokenov (MAX_TOKENS).`
+          )
+        : lastParseErr ||
+          new Error(`${stepPrefix}Model ${modelId} nevrátil platný JSON objekt.`);
+    if (finishReason) {
+      finalErr.finishReason = finishReason;
+    }
+    finalErr.stepLabel = stepLabel;
+    throw finalErr;
   };
 
   const retryDelayMs = Number(
@@ -1873,12 +1895,14 @@ export default async function handler(req, res) {
     let stepParsed = null;
     let stepModel = SERVER_MODEL_CHAIN[0];
     let fatalErrorResponse = null;
+    let hitMaxTokens = false;
 
     outerStepLoop: for (let i = 0; i < SERVER_MODEL_CHAIN.length; i++) {
       const modelId = SERVER_MODEL_CHAIN[i];
       const maxAttempts = i === 0 ? 2 : 1;
       const resolvedThinkingLevel =
         modelId === 'gemini-4-neon' ? thinkingLevel : null;
+      let attemptMaxOutputTokens = maxOutputTokens;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
@@ -1890,7 +1914,7 @@ export default async function handler(req, res) {
               includeImage,
               includeTemperature: true,
               thinkingLevel: resolvedThinkingLevel,
-              maxOutputTokens,
+              maxOutputTokens: attemptMaxOutputTokens,
               timeoutMs,
             }
           );
@@ -1959,31 +1983,64 @@ export default async function handler(req, res) {
           }
 
           const geminiJson = await geminiRes.json().catch(() => null);
-          stepParsed = extractParsedResult(geminiJson, modelId);
+          const { parsed: extracted, finishReason } = extractParsedResult(
+            geminiJson,
+            modelId,
+            stepLabel
+          );
+          if (finishReason === 'MAX_TOKENS') {
+            hitMaxTokens = true;
+            console.warn(
+              `[identify] ${stepLabel} (${modelId}) returned finishReason=MAX_TOKENS (maxOutputTokens=${attemptMaxOutputTokens}) but JSON was recovered`
+            );
+            diagnosticNotes.push(
+              `MAX_TOKENS v ${stepLabel} (${modelId}, limit=${attemptMaxOutputTokens}) – JSON sa podarilo obnoviť`
+            );
+          }
+          stepParsed = extracted;
           stepModel = modelId;
           break outerStepLoop;
         } catch (err) {
           lastApiErr = err;
+          const isMaxTokensErr = err?.finishReason === 'MAX_TOKENS';
+          if (isMaxTokensErr) {
+            hitMaxTokens = true;
+            diagnosticNotes.push(
+              `MAX_TOKENS v ${stepLabel} (${modelId}, pokus ${attempt}/${maxAttempts}, limit=${attemptMaxOutputTokens})`
+            );
+          }
           console.error(
             `[identify] ${stepLabel} model ${modelId} threw error (attempt ${attempt}/${maxAttempts}): ${
               err?.message || err
             }`
           );
           if (attempt < maxAttempts) {
+            if (isMaxTokensErr && Number.isFinite(attemptMaxOutputTokens)) {
+              attemptMaxOutputTokens = Math.min(16384, attemptMaxOutputTokens * 2);
+            }
             if (retryDelayMs > 0) {
               await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
             }
             continue;
           }
-          diagnosticNotes.push(
-            `${stepLabel} (${modelId}): ${err?.message || 'sieťová chyba / timeout'}`
-          );
+          if (!isMaxTokensErr) {
+            diagnosticNotes.push(
+              `${stepLabel} (${modelId}): ${err?.message || 'sieťová chyba / timeout'}`
+            );
+          }
         }
       }
     }
 
     const durationMs = Math.max(0, Math.round(performance.now() - t0));
-    return { parsed: stepParsed, modelUsed: stepModel, durationMs, fatalErrorResponse };
+    return {
+      parsed: stepParsed,
+      modelUsed: stepModel,
+      durationMs,
+      fatalErrorResponse,
+      hitMaxTokens,
+      stepLabel,
+    };
   };
 
   // STEP 1: Focused visual identification WITH image(s) (gemini-4-neon, thinkingLevel: 'low', temperature: 0.1)
@@ -1993,6 +2050,7 @@ export default async function handler(req, res) {
     responseSchema: STEP1_VISION_SCHEMA,
     includeImage: true,
     thinkingLevel: 'low',
+    maxOutputTokens: STEP1_MAX_OUTPUT_TOKENS,
     timeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
   });
   step1Ms = step1Run.durationMs;
@@ -2009,10 +2067,13 @@ export default async function handler(req, res) {
         error: `Modely Gemini AI sú momentálne dočasne preťažené (${
           lastApiErr?.message || 'HTTP 503'
         }). Skús to prosím o chvíľu znova.`,
+        ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
       });
     }
     return res.status(502).json({
       error: lastApiErr?.message || 'Nepodarilo sa spracovať odpoveď z Gemini API.',
+      ...(step1Run.hitMaxTokens ? { maxTokensStep: step1Run.stepLabel } : {}),
+      ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     });
   }
 
@@ -2133,12 +2194,15 @@ export default async function handler(req, res) {
           error: `Modely Gemini AI sú momentálne dočasne preťažené (${
             lastApiErr?.message || 'HTTP 503'
           }). Skús to prosím o chvíľu znova.`,
+          ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
         });
       }
       return res.status(502).json({
         error:
           lastApiErr?.message ||
           'Nepodarilo sa dokončiť kategorizáciu stroja (Krok 2) v Gemini API.',
+        ...(step2Run.hitMaxTokens ? { maxTokensStep: step2Run.stepLabel } : {}),
+        ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
       });
     }
 
