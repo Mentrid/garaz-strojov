@@ -185,13 +185,31 @@ export default function AiDiagnosticsPanel({
           {diag.inputImages && (
             <div
               data-ai-focus-crop={diag.inputImages.focusCropUsed ? 'true' : 'false'}
+              data-ai-secondary-photo={
+                diag.inputImages.hasSecondaryPhoto ? 'true' : 'false'
+              }
               className="flex items-center justify-between gap-2 flex-wrap"
             >
               <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
-                Vstup (Focus Crop)
+                {diag.inputImages.hasSecondaryPhoto
+                  ? 'Vstup (2 fotky)'
+                  : 'Vstup (Focus Crop)'}
               </span>
               <span className="text-[0.72rem] font-extrabold text-ink text-right">
-                {diag.inputImages.focusCropUsed ? (
+                {diag.inputImages.hasSecondaryPhoto ? (
+                  <>
+                    <span className="text-sky-400">2 uhly ✓</span>
+                    {typeof diag.inputImages.mainImageKb === 'number' &&
+                    typeof diag.inputImages.secondaryImageKb === 'number'
+                      ? ` • ${diag.inputImages.mainImageKb} KB + ${diag.inputImages.secondaryImageKb} KB`
+                      : ''}
+                    {diag.inputImages.isAmbiguityRetry
+                      ? diag.inputImages.freeRetryGranted
+                        ? ' • opravný (zadarmo)'
+                        : ' • opravný'
+                      : ''}
+                  </>
+                ) : diag.inputImages.focusCropUsed ? (
                   <>
                     <span className="text-emerald-500">Focus Crop ✓</span>
                     {typeof diag.inputImages.mainImageKb === 'number' &&

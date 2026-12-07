@@ -804,31 +804,66 @@ export default function MachineDetailModal({
               </span>
             </div>
 
-            {/* Bodkový indikátor pod obrázkom pri viacerých fotkách */}
+            {/* Miniatúry a prepínanie medzi fotkami stroja */}
             {hasMultiplePhotos && (
               <div
+                data-photo-switcher="true"
                 aria-label="Prepínanie fotiek stroja"
-                className="flex items-center justify-center gap-2 pt-0.5"
+                className="flex flex-col gap-2 pt-0.5"
               >
-                <div className="flex items-center gap-1.5">
-                  {entries.map((entry, idx) => (
-                    <button
-                      key={entry.id || idx}
-                      type="button"
-                      aria-label={`Zobraziť fotku ${idx + 1} z ${entries.length}`}
-                      aria-current={idx === safeIndex ? 'true' : 'false'}
-                      onClick={() => setActiveIndex(idx)}
-                      className={`h-2 rounded-full border-0 p-0 cursor-pointer transition-all ${
-                        idx === safeIndex
-                          ? 'w-5 bg-brand-yellow'
-                          : 'w-2 bg-muted/45 hover:bg-muted/75'
-                      }`}
-                    />
-                  ))}
+                <div className="flex items-center justify-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+                  {entries.map((entry, idx) => {
+                    const previewSrc = entry.imageUrl || entry.photo || '';
+                    const isSelected = idx === safeIndex;
+                    return (
+                      <button
+                        key={entry.id || idx}
+                        type="button"
+                        data-photo-thumb-index={idx}
+                        aria-label={`Zobraziť fotku ${idx + 1} z ${entries.length}`}
+                        aria-current={isSelected ? 'true' : 'false'}
+                        onClick={() => setActiveIndex(idx)}
+                        className={`relative w-16 h-12 rounded-[12px] overflow-hidden shrink-0 border-2 p-0 bg-[#0c0f14] cursor-pointer transition-all ${
+                          isSelected
+                            ? 'border-brand-yellow scale-[1.03] shadow-[0_0_0_2px_rgba(255,184,0,0.3)]'
+                            : 'border-highest/80 opacity-75 hover:opacity-100'
+                        }`}
+                      >
+                        {previewSrc && (
+                          <img
+                            src={previewSrc}
+                            alt={`Fotka ${idx + 1}`}
+                            className="w-full h-full object-cover block"
+                          />
+                        )}
+                        <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-full bg-black/75 text-white text-[0.62rem] font-black leading-none">
+                          {idx + 1}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <span className="text-[0.72rem] font-extrabold text-muted">
-                  Potiahni do strany ({safeIndex + 1}/{entries.length})
-                </span>
+                <div className="flex items-center justify-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {entries.map((entry, idx) => (
+                      <button
+                        key={`dot-${entry.id || idx}`}
+                        type="button"
+                        aria-label={`Prejsť na fotku ${idx + 1}`}
+                        aria-current={idx === safeIndex ? 'true' : 'false'}
+                        onClick={() => setActiveIndex(idx)}
+                        className={`h-2 rounded-full border-0 p-0 cursor-pointer transition-all ${
+                          idx === safeIndex
+                            ? 'w-5 bg-brand-yellow'
+                            : 'w-2 bg-muted/45 hover:bg-muted/75'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className="text-[0.72rem] font-extrabold text-muted">
+                    Klikni alebo potiahni ({safeIndex + 1}/{entries.length})
+                  </span>
+                </div>
               </div>
             )}
           </div>

@@ -36,6 +36,7 @@ import {
   getIdentificationMatchStatus,
   normalizeCaptureSource,
 } from '../src/categories.js';
+import { generateKeyPairSync } from 'node:crypto';
 import {
   AI_IMAGE_MAX_DIM,
   AI_IMAGE_MIN_DIM,
@@ -51,7 +52,12 @@ import {
   THUMB_IMAGE_JPEG_QUALITY,
   computeFocusCropRect,
   imageUrlToAiBase64,
+  prepareDualPhotoAiPayloads,
 } from '../src/exif-gps.js';
+import {
+  MAX_IDENTIFY_REQUEST_BYTES,
+  buildServerIdentifyJsonBody,
+} from '../src/gemini.js';
 import {
   prepareMachineForFirestore,
   updateMachineMetadata,
@@ -121,6 +127,7 @@ import identifyHandler, {
   shouldEscalateToProModel,
   parseJsonSafely,
   resetRebrickableThemeCacheForTests,
+  resetAmbiguityRetryGuardForTests,
   sanitizeRebrickableApiKey,
   estimateBase64Kb,
   buildStep1VisionPrompt,
@@ -5482,6 +5489,619 @@ test('api/identify.js sets maxOutputTokens >= 4096 for both Step 1 and Step 2 wi
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
   }
 });
+
+test('api/identify.js supports 2nd angle photo + photoTip, grants 1x free ambiguity retry without incrementing daily_limits, and blocks replayed abuse', async () => {
+  resetAmbiguityRetryGuardForTests();
+
+  const { privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevSa = process.env.FIREBASE_SERVICE_ACCOUNT;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-dual-photo-key';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.FIREBASE_SERVICE_ACCOUNT = JSON.stringify({
+    project_id: 'garaz-strojov',
+    client_email: 'test-sa@garaz-strojov.iam.gserviceaccount.com',
+    private_key: privateKey,
+    token_uri: 'https://oauth2.googleapis.com/token',
+  });
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader: (k, v) => {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  let dailyLimitCount = 5;
+  let dailyLimitPatchCalls = 0;
+  let geminiCalls = [];
+  let scenario = 'ambiguous_first';
+
+  globalThis.fetch = async (url, init = {}) => {
+    const urlStr = String(url);
+    if (urlStr.includes('identitytoolkit.googleapis.com')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          users: [{ localId: 'user-dual-1', email: 'driver@example.com' }],
+        }),
+      };
+    }
+    if (urlStr.includes('oauth2.googleapis.com/token')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'mock-oauth-token', expires_in: 3600 }),
+      };
+    }
+    if (urlStr.includes('firestore.googleapis.com') && urlStr.includes('daily_limits')) {
+      if ((init.method || 'GET').toUpperCase() === 'PATCH') {
+        dailyLimitPatchCalls += 1;
+        const parsedPatch = JSON.parse(init.body || '{}');
+        dailyLimitCount = Number(parsedPatch?.fields?.count?.integerValue ?? dailyLimitCount);
+        return { ok: true, status: 200, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          fields: { count: { integerValue: String(dailyLimitCount) } },
+        }),
+      };
+    }
+    if (urlStr.includes(':generateContent')) {
+      const parsedBody = JSON.parse(init.body || '{}');
+      const parts = parsedBody?.contents?.[0]?.parts || [];
+      const inlineImages = parts.filter((p) => p?.inlineData);
+      geminiCalls.push({
+        inlineImageCount: inlineImages.length,
+        thinkingLevel: parsedBody?.generationConfig?.thinkingConfig?.thinkingLevel,
+        maxOutputTokens: parsedBody?.generationConfig?.maxOutputTokens,
+        promptText: parts[0]?.text || '',
+      });
+
+      const isStep1 = inlineImages.length > 0;
+      if (isStep1) {
+        if (scenario === 'ambiguous_first') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              candidates: [
+                {
+                  finishReason: 'STOP',
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          visibleText: [],
+                          visualCues: {
+                            chassis: 'gumené pásy',
+                            workTool: 'podkopová lyžica',
+                            dominantColor: 'žltá',
+                            environment: 'stavenisko',
+                          },
+                          scaleAssessment: 'Skutočný stroj na stavbe.',
+                          confidence: {
+                            typeConfidence: 'medium',
+                            brandConfidence: 'low',
+                            modelConfidence: 'low',
+                          },
+                          isMachine: true,
+                          isToyOrModel: false,
+                          machineType: 'pásové rýpadlo',
+                          brand: '',
+                          model: '',
+                          exactName: '',
+                          visualNotes: 'Z diaľky bez čitateľného loga.',
+                          photoTip: 'Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene.',
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        visibleText: ['JCB', 'JS145'],
+                        visualCues: {
+                          chassis: 'oceľové pásy',
+                          workTool: 'podkopová lyžica',
+                          dominantColor: 'žltá',
+                          environment: 'stavenisko',
+                        },
+                        scaleAssessment: 'Skutočný stroj na stavbe.',
+                        confidence: {
+                          typeConfidence: 'high',
+                          brandConfidence: 'high',
+                          modelConfidence: 'high',
+                        },
+                        isMachine: true,
+                        isToyOrModel: false,
+                        machineType: 'pásové rýpadlo',
+                        brand: 'JCB',
+                        model: 'JS145',
+                        exactName: 'JCB JS145',
+                        visualNotes: 'Na 2. fotke jasne vidieť nápis JCB JS145 na ramene.',
+                        photoTip: null,
+                        bothPhotosValidMachine: scenario !== 'invalid_secondary',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      // Step 2 response
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      visualClues: {
+                        markingsAndLogos: scenario === 'ambiguous_first' ? '' : 'JCB JS145',
+                        colorSchemeAndDesign: 'Žltý bager',
+                        chassisAndWorkPart: 'Pásy + lyžica',
+                        environmentAndScale: 'Stavenisko',
+                      },
+                      brand: scenario === 'ambiguous_first' ? '' : 'JCB',
+                      model: scenario === 'ambiguous_first' ? '' : 'JS145',
+                      name: scenario === 'ambiguous_first' ? 'Pásové rýpadlo' : 'JCB JS145',
+                      exactName: scenario === 'ambiguous_first' ? 'Pásové rýpadlo' : 'JCB JS145',
+                      status: 'ok',
+                      confidence: scenario === 'ambiguous_first' ? 'low' : 'high',
+                      retryHint: '',
+                      photoTip:
+                        scenario === 'ambiguous_first'
+                          ? 'Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene.'
+                          : null,
+                      isMachine: true,
+                      group: 'stavba',
+                      category: 'Bagre',
+                      alternativeSubcategories:
+                        scenario === 'ambiguous_first' ? ['sub-nakladace'] : [],
+                      isToyOrModel: false,
+                      isExactReplica: false,
+                      originalMachineName: '',
+                      toyManufacturer: '',
+                      toyDimensions: '',
+                      detectedObjectLabel: 'pásové rýpadlo',
+                      categoryEmoji: '🏗️',
+                      colorName: 'Žltá',
+                      colorHex: '#FFB800',
+                      shortDescription: 'Silný bager s pásmi na stavbe.',
+                      detailedDescription: 'Pásové rýpadlo kope hlboké základy.',
+                      chassis: 'Pásový',
+                      weight: '14,5 t',
+                      capacityOrReach: '0,6 m³',
+                      stats: [
+                        { label: 'Výkon motora', value: '109 HP', stars: 3 },
+                        { label: 'Hmotnosť', value: '14,5 t', stars: 3 },
+                        { label: 'Objem lyžice', value: '0,6 m³', stars: 3 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    }
+    throw new Error(`Unexpected fetch URL: ${urlStr}`);
+  };
+
+  try {
+    // Prompt & schema checks
+    assert.ok(STEP1_VISION_SCHEMA.properties.photoTip);
+    assert.ok(STEP1_VISION_SCHEMA.properties.bothPhotosValidMachine);
+    const dualPrompt = buildStep1VisionPrompt({ hasSecondaryImage: true });
+    assert.match(dualPrompt, /bothPhotosValidMachine/);
+    assert.match(dualPrompt, /photoTip/);
+
+    // 1. First ambiguous identification -> charges +1 credit, returns photoTip + signed ambiguityRetryToken
+    scenario = 'ambiguous_first';
+    const res1 = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZTE=', mimeType: 'image/jpeg' },
+      },
+      res1
+    );
+    assert.equal(res1.out.statusCode, 200);
+    assert.equal(dailyLimitPatchCalls, 1);
+    assert.equal(dailyLimitCount, 6);
+    assert.equal(res1.out.body.remaining, DAILY_LIMIT - 6);
+    assert.equal(
+      res1.out.body.photoTip,
+      'Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene.'
+    );
+    const retryToken = res1.out.body.ambiguityRetryToken;
+    assert.ok(typeof retryToken === 'string' && retryToken.includes('.'));
+
+    // 2. Ambiguity retry with 2nd photo -> sends BOTH images to Step 1 (0 to Step 2), thinkingLevel='low', maxOutputTokens>=4096,
+    //    and DOES NOT increment daily_limits!
+    scenario = 'dual_resolved';
+    geminiCalls = [];
+    const res2 = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: {
+          imageBase64: 'ZmFrZTE=',
+          mimeType: 'image/jpeg',
+          secondaryImageBase64: 'ZmFrZTI=',
+          secondaryMimeType: 'image/jpeg',
+          isAmbiguityRetry: true,
+          ambiguityRetryToken: retryToken,
+        },
+      },
+      res2
+    );
+    assert.equal(res2.out.statusCode, 200);
+    assert.equal(geminiCalls.length, 2);
+    assert.equal(geminiCalls[0].inlineImageCount, 2);
+    assert.equal(geminiCalls[0].thinkingLevel, 'low');
+    assert.ok(geminiCalls[0].maxOutputTokens >= 4096);
+    assert.equal(geminiCalls[1].inlineImageCount, 0);
+    assert.equal(geminiCalls[1].thinkingLevel, 'low');
+    assert.ok(geminiCalls[1].maxOutputTokens >= 4096);
+    assert.equal(res2.out.body.isAmbiguityRetry, true);
+    assert.equal(res2.out.body.freeRetryGranted, true);
+    assert.equal(res2.out.body.bothPhotosValidMachine, true);
+    assert.equal(res2.out.body.inputImages.hasSecondaryPhoto, true);
+    assert.equal(res2.out.body.result.exactName, 'JCB JS145');
+    // Crucial: daily_limits was NOT incremented on the 1st free ambiguity retry!
+    assert.equal(dailyLimitPatchCalls, 1);
+    assert.equal(dailyLimitCount, 6);
+    assert.equal(res2.out.body.remaining, DAILY_LIMIT - 6);
+
+    // 3. Replaying the same token (abuse attempt) -> freeRetryGranted=false AND increments daily_limits (+1)
+    const res3 = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: {
+          imageBase64: 'ZmFrZTE=',
+          mimeType: 'image/jpeg',
+          secondaryImageBase64: 'ZmFrZTI=',
+          secondaryMimeType: 'image/jpeg',
+          isAmbiguityRetry: true,
+          ambiguityRetryToken: retryToken,
+        },
+      },
+      res3
+    );
+    assert.equal(res3.out.statusCode, 200);
+    assert.equal(res3.out.body.freeRetryGranted, false);
+    assert.equal(dailyLimitPatchCalls, 2);
+    assert.equal(dailyLimitCount, 7);
+
+    // 4. When Step 1 reports bothPhotosValidMachine=false -> returned clearly & logged in diagnostics
+    scenario = 'invalid_secondary';
+    const res4 = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: {
+          imageBase64: 'ZmFrZTE=',
+          mimeType: 'image/jpeg',
+          secondaryImageBase64: 'ZmFrZTM=',
+          secondaryMimeType: 'image/jpeg',
+        },
+      },
+      res4
+    );
+    assert.equal(res4.out.statusCode, 200);
+    assert.equal(res4.out.body.bothPhotosValidMachine, false);
+    assert.ok(
+      (res4.out.body.diagnosticNotes || []).some((n) =>
+        /bothPhotosValidMachine=false/.test(n)
+      )
+    );
+  } finally {
+    resetAmbiguityRetryGuardForTests();
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevSa === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT;
+    else process.env.FIREBASE_SERVICE_ACCOUNT = prevSa;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+  }
+});
+
+test('buildServerIdentifyJsonBody & prepareDualPhotoAiPayloads skip Focus Crop for 2 photos and strictly enforce < 3 MB JSON payload cap', async () => {
+  assert.equal(MAX_IDENTIFY_REQUEST_BYTES, 3 * 1024 * 1024);
+
+  const primaryB64 = 'A'.repeat(1_000_000);
+  const secondaryB64 = 'B'.repeat(1_000_000);
+  const cropB64 = 'C'.repeat(800_000);
+
+  // 1. When 2nd photo is attached, Focus Crop is automatically omitted and total JSON stays < 3 MB
+  const dualJson = buildServerIdentifyJsonBody(primaryB64, 'image/jpeg', {
+    cropImageBase64: cropB64,
+    cropMimeType: 'image/jpeg',
+    secondaryImageBase64: secondaryB64,
+    secondaryMimeType: 'image/jpeg',
+    isAmbiguityRetry: true,
+    ambiguityRetryToken: 'tok.sig',
+  });
+  assert.ok(dualJson.length <= MAX_IDENTIFY_REQUEST_BYTES);
+  const parsedDual = JSON.parse(dualJson);
+  assert.equal(parsedDual.imageBase64, primaryB64);
+  assert.equal(parsedDual.secondaryImageBase64, secondaryB64);
+  assert.equal(parsedDual.cropImageBase64, undefined);
+  assert.equal(parsedDual.isAmbiguityRetry, true);
+  assert.equal(parsedDual.ambiguityRetryToken, 'tok.sig');
+
+  // 2. If unshrunk 2nd photo would exceed 3 MB, buildServerIdentifyJsonBody safely falls back under 3 MB
+  const hugeSecondary = 'D'.repeat(2_500_000);
+  const cappedJson = buildServerIdentifyJsonBody(primaryB64, 'image/jpeg', {
+    secondaryImageBase64: hugeSecondary,
+    secondaryMimeType: 'image/jpeg',
+  });
+  assert.ok(cappedJson.length <= MAX_IDENTIFY_REQUEST_BYTES);
+  const parsedCapped = JSON.parse(cappedJson);
+  assert.equal(parsedCapped.imageBase64, primaryB64);
+  assert.equal(parsedCapped.secondaryImageBase64, undefined);
+
+  // 3. prepareDualPhotoAiPayloads progressively downscales oversized 2-photo pair until combined base64 fits < 3 MB
+  const oversized1 = 'X'.repeat(1_900_000);
+  const oversized2 = 'Y'.repeat(1_900_000);
+  const stepsSeen = [];
+  const shrunk = await prepareDualPhotoAiPayloads({
+    primaryBase64: oversized1,
+    secondaryBase64: oversized2,
+    maxBytes: MAX_IDENTIFY_REQUEST_BYTES,
+    recompressFn: async (src, maxDim, quality) => {
+      stepsSeen.push({ maxDim, quality });
+      const reducedLen = Math.round(1_200_000 * quality);
+      return `data:image/jpeg;base64,${'Z'.repeat(reducedLen)}`;
+    },
+  });
+  assert.equal(shrunk.downscaled, true);
+  assert.ok(stepsSeen.length >= 2);
+  const finalJson = buildServerIdentifyJsonBody(shrunk.aiBase64, shrunk.mimeType, {
+    secondaryImageBase64: shrunk.secondaryImageBase64,
+    secondaryMimeType: shrunk.secondaryMimeType,
+  });
+  assert.ok(finalJson.length <= MAX_IDENTIFY_REQUEST_BYTES);
+  assert.ok(JSON.parse(finalJson).secondaryImageBase64);
+});
+
+test('dual-photo machine saves both optimized photos and both originals ({id}.jpg and {id}_2.jpg), resolves lightbox originals, and deletes all 4 files cleanly', async () => {
+  resetStorageAvailabilityForTests();
+
+  const uid = 'uid-dual-storage';
+  const machineId = 'machine-dual-77';
+
+  // 1. Canonical path builder supports both primary and _2 secondary original
+  assert.equal(
+    buildOriginalStoragePath(uid, machineId, { ext: 'jpg', isSecondary: false }),
+    `users/${uid}/originals/${machineId}.jpg`
+  );
+  assert.equal(
+    buildOriginalStoragePath(uid, machineId, { ext: 'jpg', isSecondary: true }),
+    `users/${uid}/originals/${machineId}_2.jpg`
+  );
+
+  // 2. Upload both optimized photos + both full-res originals under ONE machine record
+  const uploadedPaths = [];
+  const mockUploadFn = async (storagePath) => {
+    uploadedPaths.push(storagePath);
+    return `https://firebasestorage.googleapis.com/v0/b/garaz-strojov/o/${encodeURIComponent(
+      storagePath
+    )}?alt=media`;
+  };
+
+  const orig1 = new Blob([new Uint8Array(4096)], { type: 'image/jpeg' });
+  const orig2 = new Blob([new Uint8Array(6144)], { type: 'image/jpeg' });
+
+  const rawDualMachine = normalizeMachineRecord({
+    id: machineId,
+    exactName: 'JCB 4CX',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'data:image/jpeg;base64,/9j/PRIMARY_IMG',
+    imageUrl: 'data:image/jpeg;base64,/9j/PRIMARY_IMG',
+    thumbUrl: 'data:image/jpeg;base64,/9j/PRIMARY_THUMB',
+    secondaryPhotoUrl: 'data:image/jpeg;base64,/9j/SECOND_IMG',
+    secondaryThumbUrl: 'data:image/jpeg;base64,/9j/SECOND_THUMB',
+    captureSource: 'camera',
+    entries: [
+      {
+        id: 'entry-dual-1',
+        photo: 'data:image/jpeg;base64,/9j/PRIMARY_IMG',
+        imageUrl: 'data:image/jpeg;base64,/9j/PRIMARY_IMG',
+        thumbUrl: 'data:image/jpeg;base64,/9j/PRIMARY_THUMB',
+        captureSource: 'camera',
+        createdAt: 1700000000000,
+      },
+      {
+        id: 'entry-dual-2',
+        photo: 'data:image/jpeg;base64,/9j/SECOND_IMG',
+        imageUrl: 'data:image/jpeg;base64,/9j/SECOND_IMG',
+        thumbUrl: 'data:image/jpeg;base64,/9j/SECOND_THUMB',
+        captureSource: 'camera',
+        createdAt: 1700000000001,
+      },
+    ],
+    createdAt: 1700000000000,
+  });
+
+  const uploaded = await uploadMachineMediaToStorage(
+    rawDualMachine,
+    uid,
+    {
+      originalFile: orig1,
+      secondaryOriginalFile: orig2,
+      captureSource: 'camera',
+    },
+    {
+      uploadFn: mockUploadFn,
+      uploadOriginalFn: mockUploadFn,
+    }
+  );
+
+  assert.ok(uploadedPaths.includes(`users/${uid}/originals/${machineId}.jpg`));
+  assert.ok(uploadedPaths.includes(`users/${uid}/originals/${machineId}_2.jpg`));
+  assert.ok(uploadedPaths.includes(`users/${uid}/machines/${machineId}/entry-dual-1.jpg`));
+  assert.ok(uploadedPaths.includes(`users/${uid}/machines/${machineId}/entry-dual-2.jpg`));
+
+  assert.equal(getMachineEntries(uploaded).length, 2);
+  assert.match(uploaded.originalPhotoUrl, /machine-dual-77\.jpg/);
+  assert.match(uploaded.secondaryPhotoUrl, /entry-dual-2\.jpg/);
+  assert.match(uploaded.secondaryOriginalPhotoUrl, /machine-dual-77_2\.jpg/);
+  assert.equal(uploaded.originalFileSize, 4096);
+  assert.equal(uploaded.secondaryOriginalFileSize, 6144);
+
+  // 3. Firestore payload preserves secondary fields cleanly without raw Blob objects
+  const firestorePayload = prepareMachineForFirestore(uploaded, uid);
+  assert.equal(firestorePayload.secondaryPhotoUrl, uploaded.secondaryPhotoUrl);
+  assert.equal(
+    firestorePayload.secondaryOriginalPhotoUrl,
+    uploaded.secondaryOriginalPhotoUrl
+  );
+  assert.equal(firestorePayload.secondaryOriginalFileSize, 6144);
+  assert.equal(firestorePayload.originalFile, undefined);
+  assert.equal(firestorePayload.secondaryOriginalFile, undefined);
+
+  // 4. Lightbox resolves photo 1 original on index 0 and photo 2 original on index 1 (even on flat record without entries[1])
+  const lb0 = resolveMachinePhotoForLightbox(uploaded, 0);
+  const lb1 = resolveMachinePhotoForLightbox(uploaded, 1);
+  assert.equal(lb0.displayUrl, uploaded.originalPhotoUrl);
+  assert.equal(lb0.originalFileSize, 4096);
+  assert.equal(lb1.displayUrl, uploaded.secondaryOriginalPhotoUrl);
+  assert.equal(lb1.originalFileSize, 6144);
+
+  const flatDualMachine = {
+    id: 'flat-dual',
+    photoUrl: 'https://example.com/1.jpg',
+    originalPhotoUrl: 'https://example.com/1_orig.jpg',
+    secondaryPhotoUrl: 'https://example.com/2.jpg',
+    secondaryOriginalPhotoUrl: 'https://example.com/2_orig.jpg',
+    secondaryOriginalFileSize: 8192,
+  };
+  assert.equal(getMachineEntries(flatDualMachine).length, 2);
+  assert.equal(
+    resolveMachinePhotoForLightbox(flatDualMachine, 1).displayUrl,
+    'https://example.com/2_orig.jpg'
+  );
+  assert.equal(
+    resolveMachinePhotoForLightbox(flatDualMachine, 1).originalFileSize,
+    8192
+  );
+
+  // 5. Deleting the machine deletes BOTH optimized photos AND BOTH originals, silently ignoring object-not-found
+  const deletedTargets = [];
+  const delRes = await deleteMachineFromDB(uploaded, uid, {
+    skipIndexedDB: true,
+    skipTombstone: true,
+    deleteDocFn: async () => {},
+    deleteStorageFn: async (target) => {
+      deletedTargets.push(target);
+      if (target.endsWith('_thumb.jpg')) {
+        const err = new Error('not found');
+        err.code = 'storage/object-not-found';
+        throw err;
+      }
+    },
+  });
+  assert.equal(delRes.status, 'synced');
+  assert.ok(
+    deletedTargets.includes(`users/${uid}/machines/${machineId}/entry-dual-1.jpg`),
+    'Primary optimized photo must be deleted'
+  );
+  assert.ok(
+    deletedTargets.includes(`users/${uid}/machines/${machineId}/entry-dual-2.jpg`),
+    'Secondary optimized photo must be deleted'
+  );
+  assert.ok(
+    deletedTargets.includes(`users/${uid}/originals/${machineId}.jpg`),
+    'Primary original photo must be deleted'
+  );
+  assert.ok(
+    deletedTargets.includes(`users/${uid}/originals/${machineId}_2.jpg`),
+    'Secondary original photo (_2.jpg) must be deleted'
+  );
+
+  // 6. UI wiring checks
+  const analyzeSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AnalyzeModal.jsx'),
+    'utf8'
+  );
+  assert.match(analyzeSrc, /id="btn-add-secondary-photo"/);
+  assert.match(analyzeSrc, /Pridať iný uhol \/ bližšie/);
+  assert.match(analyzeSrc, /data-ai-photo-tip="true"/);
+
+  const detailSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/MachineDetailModal.jsx'),
+    'utf8'
+  );
+  assert.match(detailSrc, /data-photo-switcher="true"/);
+  assert.match(detailSrc, /data-photo-thumb-index=/);
+
+  const diagSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+    'utf8'
+  );
+  assert.match(diagSrc, /data-ai-secondary-photo=/);
+});
+
 
 
 

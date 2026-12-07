@@ -367,19 +367,28 @@ export function resolveMachinePhotoForLightbox(machine, entryIndex = 0) {
       activeEntry.originalPhotoUrl.trim()) ||
     (safeIdx === 0 && typeof machine.originalPhotoUrl === 'string'
       ? machine.originalPhotoUrl.trim()
+      : safeIdx === 1 && typeof machine.secondaryOriginalPhotoUrl === 'string'
+      ? machine.secondaryOriginalPhotoUrl.trim()
       : '') ||
     '';
   const fallbackPhotoUrl =
     activeEntry.imageUrl ||
     activeEntry.photoUrl ||
     activeEntry.photo ||
+    (safeIdx === 1 && typeof machine.secondaryPhotoUrl === 'string'
+      ? machine.secondaryPhotoUrl.trim()
+      : '') ||
     machine.imageUrl ||
     machine.photoUrl ||
     machine.photo ||
     '';
   const parsedSize =
     Number(activeEntry.originalFileSize) ||
-    (safeIdx === 0 ? Number(machine.originalFileSize) : 0) ||
+    (safeIdx === 0
+      ? Number(machine.originalFileSize)
+      : safeIdx === 1
+      ? Number(machine.secondaryOriginalFileSize)
+      : 0) ||
     0;
 
   return {

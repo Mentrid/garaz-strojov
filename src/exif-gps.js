@@ -597,3 +597,85 @@ export async function imageUrlToAiBase64(photoUrl) {
 
   throw new Error('Nepodarilo sa načítať uloženú fotku pre opätovnú identifikáciu.');
 }
+
+const DUAL_PHOTO_RECOMPRESS_STEPS = [
+  { maxDim: 1024, quality: 0.78 },
+  { maxDim: 896, quality: 0.7 },
+  { maxDim: 768, quality: 0.62 },
+  { maxDim: 640, quality: 0.55 },
+];
+
+/**
+ * Zabezpečí, že pri odosielaní 2 fotografií do `/api/identify` sa kombinovaná veľkosť Base64
+ * bezpečne zmestí pod limit 3 MB (Vercel limit 4,5 MB). Ak prekračuje limit, postupne
+ * zmenší rozlíšenie/kvalitu oboch obrázkov.
+ */
+export async function prepareDualPhotoAiPayloads({
+  primaryDataUrl = '',
+  primaryBase64 = '',
+  primaryMimeType = 'image/jpeg',
+  secondaryDataUrl = '',
+  secondaryBase64 = '',
+  secondaryMimeType = 'image/jpeg',
+  maxBytes = AI_MAX_JSON_PAYLOAD_BYTES,
+  recompressFn = recompressDataUrl,
+} = {}) {
+  const safeBudget = Math.max(256_000, Number(maxBytes) - AI_JSON_OVERHEAD_RESERVE_BYTES);
+  let pB64 = String(primaryBase64 || '').trim();
+  let pMime = primaryMimeType || 'image/jpeg';
+  let sB64 = String(secondaryBase64 || '').trim();
+  let sMime = secondaryMimeType || 'image/jpeg';
+
+  if (!sB64 || pB64.length + sB64.length <= safeBudget) {
+    return {
+      aiBase64: pB64,
+      mimeType: pMime,
+      secondaryImageBase64: sB64 || null,
+      secondaryMimeType: sB64 ? sMime : null,
+      downscaled: false,
+    };
+  }
+
+  const pSource =
+    primaryDataUrl && primaryDataUrl.startsWith('data:image/')
+      ? primaryDataUrl
+      : pB64
+      ? `data:${pMime};base64,${pB64}`
+      : '';
+  const sSource =
+    secondaryDataUrl && secondaryDataUrl.startsWith('data:image/')
+      ? secondaryDataUrl
+      : sB64
+      ? `data:${sMime};base64,${sB64}`
+      : '';
+
+  let downscaled = false;
+  for (const step of DUAL_PHOTO_RECOMPRESS_STEPS) {
+    if (pB64.length + sB64.length <= safeBudget) break;
+    const [nextP, nextS] = await Promise.all([
+      pSource ? recompressFn(pSource, step.maxDim, step.quality) : Promise.resolve(''),
+      sSource ? recompressFn(sSource, step.maxDim, step.quality) : Promise.resolve(''),
+    ]);
+    const nextPB64 = typeof nextP === 'string' && nextP.includes(',') ? nextP.split(',')[1].trim() : '';
+    const nextSB64 = typeof nextS === 'string' && nextS.includes(',') ? nextS.split(',')[1].trim() : '';
+    if (nextPB64 && nextPB64.length < pB64.length) {
+      pB64 = nextPB64;
+      pMime = 'image/jpeg';
+      downscaled = true;
+    }
+    if (nextSB64 && nextSB64.length < sB64.length) {
+      sB64 = nextSB64;
+      sMime = 'image/jpeg';
+      downscaled = true;
+    }
+  }
+
+  return {
+    aiBase64: pB64,
+    mimeType: pMime,
+    secondaryImageBase64: sB64 || null,
+    secondaryMimeType: sB64 ? sMime : null,
+    downscaled,
+  };
+}
+

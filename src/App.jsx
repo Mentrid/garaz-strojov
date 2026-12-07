@@ -54,6 +54,7 @@ import { checkImageQuality } from './image-quality.js';
 import {
   compressImageFile,
   prepareMachineImagePair,
+  prepareDualPhotoAiPayloads,
   imageUrlToAiBase64,
   resolvePhotoLocation,
   reverseGeocodeSlovak,
@@ -81,6 +82,7 @@ import {
 } from './utils/garageHelpers.js';
 import {
   computeDHashFromDataUrl,
+  hammingDistance,
   findDuplicateMachineByHash,
   DUPLICATE_DHASH_THRESHOLD,
 } from './utils/imageHash.js';
@@ -206,6 +208,7 @@ export default function App() {
   const settingsModalOpenRef = useRef(settingsModalOpen);
   const allowFileUploadRef = useRef(allowFileUpload);
   const cameraModalOpenRef = useRef(cameraModalOpen);
+  const cameraCaptureTargetRef = useRef('primary');
   const cameraFacingModeRef = useRef(cameraFacingMode);
   const cameraCapturingRef = useRef(cameraCapturing);
   const activeCameraStreamRef = useRef(null);
@@ -436,6 +439,12 @@ export default function App() {
         originalFile = null,
         originalFileSize = null,
         captureSource = null,
+        secondaryImageDataUrl = '',
+        secondaryThumbDataUrl = '',
+        secondaryImageHash = '',
+        secondaryOriginalFile = null,
+        secondaryOriginalFileSize = null,
+        secondaryCaptureSource = null,
       } = {}
     ) => {
       if (!targetDraft) return null;
@@ -472,6 +481,39 @@ export default function App() {
         targetDraft.imageHash ||
         (await computeDHashFromDataUrl(resolvedImageUrl)) ||
         '';
+
+      // Priprav 2. fotografiu (iný uhol / detail), iba ak je k dispozícii a prešla AI aj lokálnou kontrolou
+      const canAttachSecondary = Boolean(
+        (secondaryImageDataUrl || targetDraft.secondaryPhotoDataUrl) &&
+          targetDraft.bothPhotosValidMachine !== false &&
+          !targetDraft.isEditingExisting
+      );
+      let resolvedSecondaryImageUrl = '';
+      let resolvedSecondaryThumbUrl = '';
+      let resolvedSecondaryImageHash = '';
+      if (canAttachSecondary) {
+        const preparedSec = await prepareMachineImagePair(
+          secondaryImageDataUrl || targetDraft.secondaryPhotoDataUrl || '',
+          secondaryThumbDataUrl || targetDraft.secondaryThumbDataUrl || ''
+        );
+        resolvedSecondaryImageUrl =
+          preparedSec.imageDataUrl ||
+          secondaryImageDataUrl ||
+          targetDraft.secondaryPhotoDataUrl ||
+          '';
+        resolvedSecondaryThumbUrl =
+          preparedSec.thumbDataUrl ||
+          secondaryThumbDataUrl ||
+          targetDraft.secondaryThumbDataUrl ||
+          '';
+        resolvedSecondaryImageHash =
+          secondaryImageHash ||
+          targetDraft.secondaryImageHash ||
+          (resolvedSecondaryImageUrl
+            ? await computeDHashFromDataUrl(resolvedSecondaryImageUrl)
+            : '') ||
+          '';
+      }
 
       const isToy = isToyRecord(targetDraft);
       const recordId =
@@ -528,6 +570,92 @@ export default function App() {
         { isToyOrModel: isToy }
       );
 
+      const resolvedOriginalFile = originalFile || targetDraft.originalFile || null;
+      const resolvedOriginalSize =
+        Number(originalFileSize) ||
+        Number(targetDraft.originalFileSize) ||
+        Number(resolvedOriginalFile?.size) ||
+        null;
+      const resolvedCaptureSource =
+        normalizeCaptureSource(captureSource || targetDraft.captureSource) || null;
+
+      const resolvedSecondaryOriginalFile = canAttachSecondary
+        ? secondaryOriginalFile || targetDraft.secondaryOriginalFile || null
+        : null;
+      const resolvedSecondaryOriginalSize = canAttachSecondary
+        ? Number(secondaryOriginalFileSize) ||
+          Number(targetDraft.secondaryOriginalFileSize) ||
+          Number(resolvedSecondaryOriginalFile?.size) ||
+          null
+        : null;
+      const resolvedSecondaryCaptureSource = canAttachSecondary
+        ? normalizeCaptureSource(
+            secondaryCaptureSource ||
+              targetDraft.secondaryCaptureSource ||
+              resolvedCaptureSource
+          ) || null
+        : null;
+
+      const createdAtTs = targetDraft.createdAt || Date.now();
+      const locStr = isToy ? '' : (targetDraft.location || 'Poprad').trim();
+      const latVal = isToy ? null : targetDraft.lat ?? 49.0558;
+      const lngVal = isToy ? null : targetDraft.lng ?? 20.2986;
+      const gpsSrcVal = isToy ? '' : targetDraft.gpsSource || 'GPS';
+
+      const dualEntries =
+        canAttachSecondary && resolvedSecondaryImageUrl
+          ? [
+              {
+                id: `entry-${recordId}-1`,
+                photo: resolvedImageUrl,
+                imageUrl: resolvedImageUrl,
+                ...(resolvedThumbUrl ? { thumbUrl: resolvedThumbUrl } : {}),
+                ...(resolvedImageHash ? { imageHash: resolvedImageHash } : {}),
+                ...(targetDraft.originalPhotoUrl
+                  ? { originalPhotoUrl: targetDraft.originalPhotoUrl }
+                  : {}),
+                ...(targetDraft.originalStoragePath
+                  ? { originalStoragePath: targetDraft.originalStoragePath }
+                  : {}),
+                ...(resolvedOriginalSize
+                  ? { originalFileSize: resolvedOriginalSize }
+                  : {}),
+                ...(resolvedCaptureSource
+                  ? { captureSource: resolvedCaptureSource }
+                  : {}),
+                location: locStr,
+                lat: latVal,
+                lng: lngVal,
+                gpsSource: gpsSrcVal,
+                createdAt: createdAtTs,
+                ...(cleanAiDiagnostics ? { aiDiagnostics: cleanAiDiagnostics } : {}),
+              },
+              {
+                id: `entry-${recordId}-2`,
+                photo: resolvedSecondaryImageUrl,
+                imageUrl: resolvedSecondaryImageUrl,
+                ...(resolvedSecondaryThumbUrl
+                  ? { thumbUrl: resolvedSecondaryThumbUrl }
+                  : {}),
+                ...(resolvedSecondaryImageHash
+                  ? { imageHash: resolvedSecondaryImageHash }
+                  : {}),
+                ...(resolvedSecondaryOriginalSize
+                  ? { originalFileSize: resolvedSecondaryOriginalSize }
+                  : {}),
+                ...(resolvedSecondaryCaptureSource
+                  ? { captureSource: resolvedSecondaryCaptureSource }
+                  : {}),
+                location: locStr,
+                lat: latVal,
+                lng: lngVal,
+                gpsSource: gpsSrcVal,
+                createdAt: createdAtTs + 1,
+                ...(cleanAiDiagnostics ? { aiDiagnostics: cleanAiDiagnostics } : {}),
+              },
+            ]
+          : null;
+
       let finalRecord = normalizeMachineRecord({
         id: recordId,
         exactName: (
@@ -566,10 +694,10 @@ export default function App() {
         ...(targetDraft.isEditingExisting && !targetDraft.isReidentifying
           ? { manuallyVerified: true }
           : {}),
-        location: isToy ? '' : (targetDraft.location || 'Poprad').trim(),
-        lat: isToy ? null : targetDraft.lat ?? 49.0558,
-        lng: isToy ? null : targetDraft.lng ?? 20.2986,
-        gpsSource: isToy ? '' : targetDraft.gpsSource || 'GPS',
+        location: locStr,
+        lat: latVal,
+        lng: lngVal,
+        gpsSource: gpsSrcVal,
         photo: resolvedImageUrl,
         imageUrl: resolvedImageUrl,
         ...(resolvedThumbUrl ? { thumbUrl: resolvedThumbUrl } : {}),
@@ -580,24 +708,24 @@ export default function App() {
         ...(targetDraft.originalStoragePath
           ? { originalStoragePath: targetDraft.originalStoragePath }
           : {}),
-        ...(Number(originalFileSize) ||
-        Number(targetDraft.originalFileSize) ||
-        Number((originalFile || targetDraft.originalFile)?.size)
+        ...(resolvedOriginalSize ? { originalFileSize: resolvedOriginalSize } : {}),
+        ...(resolvedCaptureSource ? { captureSource: resolvedCaptureSource } : {}),
+        ...(canAttachSecondary && resolvedSecondaryImageUrl
           ? {
-              originalFileSize:
-                Number(originalFileSize) ||
-                Number(targetDraft.originalFileSize) ||
-                Number((originalFile || targetDraft.originalFile)?.size),
+              secondaryPhotoUrl: resolvedSecondaryImageUrl,
+              ...(resolvedSecondaryThumbUrl
+                ? { secondaryThumbUrl: resolvedSecondaryThumbUrl }
+                : {}),
+              ...(resolvedSecondaryImageHash
+                ? { secondaryImageHash: resolvedSecondaryImageHash }
+                : {}),
+              ...(resolvedSecondaryOriginalSize
+                ? { secondaryOriginalFileSize: resolvedSecondaryOriginalSize }
+                : {}),
+              entries: dualEntries,
             }
           : {}),
-        ...(normalizeCaptureSource(captureSource || targetDraft.captureSource)
-          ? {
-              captureSource: normalizeCaptureSource(
-                captureSource || targetDraft.captureSource
-              ),
-            }
-          : {}),
-        createdAt: targetDraft.createdAt || Date.now(),
+        createdAt: createdAtTs,
       });
 
       const isManualEditSave = Boolean(
@@ -693,22 +821,38 @@ export default function App() {
           finalRecord
         );
         if (existingMatch) {
-          finalRecord = buildMergedMachineRecord(existingMatch, finalRecord);
+          let merged = buildMergedMachineRecord(existingMatch, finalRecord);
+          if (canAttachSecondary && resolvedSecondaryImageUrl && dualEntries?.[1]) {
+            const mergedEntries = getMachineEntries(merged);
+            const [firstEntry, ...restEntries] = mergedEntries;
+            const secondEntry = {
+              ...dualEntries[1],
+              id: `entry-${merged.id}-${Date.now()}-2`,
+            };
+            merged = normalizeMachineRecord({
+              ...merged,
+              secondaryPhotoUrl: resolvedSecondaryImageUrl,
+              ...(resolvedSecondaryThumbUrl
+                ? { secondaryThumbUrl: resolvedSecondaryThumbUrl }
+                : {}),
+              ...(resolvedSecondaryImageHash
+                ? { secondaryImageHash: resolvedSecondaryImageHash }
+                : {}),
+              ...(resolvedSecondaryOriginalSize
+                ? { secondaryOriginalFileSize: resolvedSecondaryOriginalSize }
+                : {}),
+              entries: firstEntry ? [firstEntry, secondEntry, ...restEntries] : [secondEntry],
+            });
+          }
+          finalRecord = merged;
           mergedIntoExisting = true;
         }
       }
 
-      const resolvedOriginalFile = originalFile || targetDraft.originalFile || null;
-      const resolvedOriginalSize =
-        Number(originalFileSize) ||
-        Number(targetDraft.originalFileSize) ||
-        Number(resolvedOriginalFile?.size) ||
-        finalRecord.originalFileSize ||
-        null;
-      const resolvedCaptureSource =
-        normalizeCaptureSource(captureSource || targetDraft.captureSource) ||
-        finalRecord.captureSource ||
-        null;
+      const finalOriginalSize =
+        resolvedOriginalSize || finalRecord.originalFileSize || null;
+      const finalCaptureSource =
+        resolvedCaptureSource || finalRecord.captureSource || null;
 
       const activeUser = auth.currentUser || currentUserRef.current;
       let savedRecord = finalRecord;
@@ -721,8 +865,18 @@ export default function App() {
             thumbDataUrl: finalRecord.thumbUrl || resolvedThumbUrl,
             imageHash: finalRecord.imageHash || resolvedImageHash,
             originalFile: resolvedOriginalFile,
-            originalFileSize: resolvedOriginalSize,
-            captureSource: resolvedCaptureSource,
+            originalFileSize: finalOriginalSize,
+            captureSource: finalCaptureSource,
+            ...(canAttachSecondary && resolvedSecondaryImageUrl
+              ? {
+                  secondaryImageDataUrl: resolvedSecondaryImageUrl,
+                  secondaryThumbDataUrl: resolvedSecondaryThumbUrl,
+                  secondaryImageHash: resolvedSecondaryImageHash,
+                  secondaryOriginalFile: resolvedSecondaryOriginalFile,
+                  secondaryOriginalFileSize: resolvedSecondaryOriginalSize,
+                  secondaryCaptureSource: resolvedSecondaryCaptureSource,
+                }
+              : {}),
           }
         );
       } catch (err) {
@@ -906,18 +1060,24 @@ export default function App() {
         aiResult?.confidenceBreakdown?.typeConfidence ||
         aiResult?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
         null;
-      const needsCategoryConfirm =
-        typeConf !== 'high' &&
-        (typeConf === 'low' ||
+      const brandConf =
+        aiResult?.confidenceBreakdown?.brandConfidence ||
+        aiResult?.aiDiagnostics?.confidenceBreakdown?.brandConfidence ||
+        null;
+      const needsCategoryOrAngleConfirm = Boolean(
+        (typeConf && typeConf !== 'high') ||
+          brandConf === 'low' ||
+          aiResult?.bothPhotosValidMachine === false ||
           (Array.isArray(aiResult?.alternativeSubcategories) &&
-            aiResult.alternativeSubcategories.length > 0));
+            aiResult.alternativeSubcategories.length > 0)
+      );
 
-      if (status === 'ok' && confidence >= 0.65 && !needsCategoryConfirm) {
+      if (status === 'ok' && confidence >= 0.65 && !needsCategoryOrAngleConfirm) {
         await persistDraftMachineAndOpenDetail(mergedDraft);
         return;
       }
 
-      if (status === 'ok' && (confidence >= 0.45 || needsCategoryConfirm)) {
+      if (status === 'ok' && (confidence >= 0.45 || needsCategoryOrAngleConfirm)) {
         const nextDraft = { ...mergedDraft, reviewMode: 'confirm' };
         draftRef.current = nextDraft;
         setDraft(nextDraft);
@@ -1195,8 +1355,213 @@ export default function App() {
     ]
   );
 
+  const handleSecondaryCapturedFileOrBlob = useCallback(
+    async (fileOrBlob, { captureSource = 'camera' } = {}) => {
+      const currentDraft = draftRef.current;
+      if (!currentDraft || !currentDraft.photoDataUrl) return;
+
+      const normalizedSource = normalizeCaptureSource(captureSource) || 'camera';
+      const secondaryOriginalFile =
+        fileOrBlob && typeof Blob !== 'undefined' && fileOrBlob instanceof Blob
+          ? fileOrBlob
+          : null;
+      const secondaryOriginalFileSize =
+        Number(secondaryOriginalFile?.size) || null;
+
+      // 1. Lokálna kontrola kvality 2. fotky (ostrosť/jas) + kompresia
+      const [qualityCheck, compressed] = await Promise.all([
+        checkImageQuality(fileOrBlob),
+        compressImageFile(fileOrBlob),
+      ]);
+
+      if (!qualityCheck.ok) {
+        const warnMsg =
+          qualityCheck.retryHint ||
+          'Druhá fotka je príliš rozmazaná alebo tmavá — skús ju odfotiť ešte raz.';
+        const updatedDraft = {
+          ...currentDraft,
+          secondaryPhotoWarning: warnMsg,
+        };
+        draftRef.current = updatedDraft;
+        setDraft(updatedDraft);
+        showToast(warnMsg);
+        return;
+      }
+
+      const secondaryImageHash =
+        compressed.imageHash ||
+        (await computeDHashFromDataUrl(compressed.photoDataUrl)) ||
+        '';
+      const primaryImageHash =
+        currentDraft.imageHash ||
+        (await computeDHashFromDataUrl(currentDraft.photoDataUrl)) ||
+        '';
+
+      // 2. Kontrola podobnosti (dHash) voči 1. fotke — neposielať identický záber
+      if (primaryImageHash && secondaryImageHash) {
+        const dist = hammingDistance(primaryImageHash, secondaryImageHash);
+        if (dist <= DUPLICATE_DHASH_THRESHOLD) {
+          const dupMsg =
+            'Táto 2. fotka je takmer totožná s prvou — skús iný uhol alebo bližší záber na logo!';
+          const updatedDraft = {
+            ...currentDraft,
+            secondaryPhotoWarning: dupMsg,
+          };
+          draftRef.current = updatedDraft;
+          setDraft(updatedDraft);
+          showToast(dupMsg);
+          return;
+        }
+      }
+
+      const onlineNow =
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      setIsOnline(onlineNow);
+      if (!onlineNow) {
+        const offlineMsg =
+          'Pre spoločnú AI analýzu oboch fotiek sa najprv pripoj na internet.';
+        const updatedDraft = {
+          ...currentDraft,
+          secondaryPhotoWarning: offlineMsg,
+        };
+        draftRef.current = updatedDraft;
+        setDraft(updatedDraft);
+        showToast(offlineMsg);
+        return;
+      }
+
+      const sessionToken = `${Date.now()}-${Math.random()}`;
+      const typeConf =
+        currentDraft?.confidenceBreakdown?.typeConfidence ||
+        currentDraft?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
+        null;
+      const brandConf =
+        currentDraft?.confidenceBreakdown?.brandConfidence ||
+        currentDraft?.aiDiagnostics?.confidenceBreakdown?.brandConfidence ||
+        null;
+      const wasAmbiguous = Boolean(
+        (typeConf && typeConf !== 'high') ||
+          brandConf === 'low' ||
+          Boolean(currentDraft.ambiguityRetryToken) ||
+          Boolean(currentDraft.photoTip)
+      );
+      // Max 1× bezplatný opravný pokus na 1 rozpracovanú analýzu
+      const useFreeAmbiguityRetry = Boolean(
+        wasAmbiguous && !currentDraft.ambiguityRetryUsed
+      );
+
+      // 3. Zmenšenie kombinovaného payloadu oboch fotiek pod 3 MB (Focus Crop sa pri 2 fotkách vynechá)
+      let primaryBase64 = currentDraft.aiBase64 || '';
+      let primaryMime = currentDraft.mimeType || 'image/jpeg';
+      if (!primaryBase64 && currentDraft.photoDataUrl) {
+        try {
+          const fallbackPayload = await imageUrlToAiBase64(
+            currentDraft.photoDataUrl
+          );
+          primaryBase64 = fallbackPayload.aiBase64 || '';
+          primaryMime = fallbackPayload.mimeType || 'image/jpeg';
+        } catch {
+          // Keep empty fallback
+        }
+      }
+
+      const dualPayloads = await prepareDualPhotoAiPayloads({
+        primaryDataUrl: currentDraft.photoDataUrl || '',
+        primaryBase64,
+        primaryMimeType: primaryMime,
+        secondaryDataUrl: compressed.photoDataUrl,
+        secondaryBase64: compressed.aiBase64,
+        secondaryMimeType: compressed.mimeType || 'image/jpeg',
+      });
+
+      const analyzingDraft = {
+        ...currentDraft,
+        _sessionToken: sessionToken,
+        imageHash: primaryImageHash || currentDraft.imageHash || '',
+        aiBase64: dualPayloads.aiBase64 || primaryBase64,
+        mimeType: dualPayloads.mimeType || primaryMime,
+        secondaryPhotoDataUrl: compressed.photoDataUrl,
+        secondaryThumbDataUrl: compressed.thumbDataUrl || '',
+        secondaryImageHash,
+        secondaryOriginalFile,
+        secondaryOriginalFileSize,
+        secondaryCaptureSource: normalizedSource,
+        secondaryAiBase64:
+          dualPayloads.secondaryImageBase64 || compressed.aiBase64,
+        secondaryMimeType:
+          dualPayloads.secondaryMimeType || compressed.mimeType || 'image/jpeg',
+        secondaryPhotoWarning: '',
+        analyzing: true,
+        reviewMode: null,
+        errorMessage: '',
+      };
+      draftRef.current = analyzingDraft;
+      setDraft(analyzingDraft);
+      setScreen('analysis');
+
+      const aiResult = await analyzeMachineWithGemini(
+        analyzingDraft.aiBase64,
+        analyzingDraft.mimeType,
+        auth.currentUser || currentUserRef.current,
+        {
+          primaryPhotoDataUrl: analyzingDraft.photoDataUrl,
+          secondaryPhotoDataUrl: analyzingDraft.secondaryPhotoDataUrl,
+          secondaryImageBase64: analyzingDraft.secondaryAiBase64,
+          secondaryMimeType: analyzingDraft.secondaryMimeType,
+          isAmbiguityRetry: useFreeAmbiguityRetry,
+          ambiguityRetryToken: useFreeAmbiguityRetry
+            ? currentDraft.ambiguityRetryToken || ''
+            : '',
+        }
+      );
+      applyQuotaFromAiResult(aiResult);
+
+      if (draftRef.current?._sessionToken !== sessionToken) return;
+
+      if (aiResult.isNetworkError) {
+        const netMsg =
+          'Stratil sa signál — spoločná AI analýza oboch fotiek zlyhala, 1. fotka ostala zachovaná.';
+        const restoredDraft = {
+          ...currentDraft,
+          _sessionToken: sessionToken,
+          secondaryPhotoWarning: netMsg,
+          analyzing: false,
+        };
+        draftRef.current = restoredDraft;
+        setDraft(restoredDraft);
+        showToast(netMsg);
+        return;
+      }
+
+      const secondaryRejected = aiResult.bothPhotosValidMachine === false;
+      const mergedDraft = {
+        ...analyzingDraft,
+        ...aiResult,
+        ambiguityRetryUsed: Boolean(
+          currentDraft.ambiguityRetryUsed || useFreeAmbiguityRetry
+        ),
+        ambiguityRetryToken: '',
+        secondaryPhotoWarning: secondaryRejected
+          ? 'AI vyhodnotila, že 2. fotka nezobrazuje pracovný stroj — do garáže sa uloží iba 1. fotka.'
+          : '',
+        analyzing: false,
+      };
+      draftRef.current = mergedDraft;
+      setDraft(mergedDraft);
+      await applyIdentificationOutcome(mergedDraft, aiResult, sessionToken);
+    },
+    [applyIdentificationOutcome, applyQuotaFromAiResult, showToast]
+  );
+
   const handleCapturedFileOrBlob = useCallback(
     async (fileOrBlob, { captureSource = 'camera' } = {}) => {
+      const captureTarget = cameraCaptureTargetRef.current;
+      cameraCaptureTargetRef.current = 'primary';
+      if (captureTarget === 'secondary' && draftRef.current) {
+        await handleSecondaryCapturedFileOrBlob(fileOrBlob, { captureSource });
+        return;
+      }
+
       const normalizedSource = normalizeCaptureSource(captureSource) || 'camera';
       const originalFile =
         fileOrBlob && typeof Blob !== 'undefined' && fileOrBlob instanceof Blob
@@ -1412,7 +1777,12 @@ export default function App() {
       setDraft(mergedDraft);
       await applyIdentificationOutcome(mergedDraft, aiResult, sessionToken);
     },
-    [applyQuotaFromAiResult, parkPhotoForLater, applyIdentificationOutcome]
+    [
+      applyQuotaFromAiResult,
+      parkPhotoForLater,
+      applyIdentificationOutcome,
+      handleSecondaryCapturedFileOrBlob,
+    ]
   );
 
   // =========================================================
@@ -1573,6 +1943,22 @@ export default function App() {
   }, [closeCameraExperience, showToast]);
 
   const openCameraExperience = useCallback(() => {
+    cameraCaptureTargetRef.current = 'primary';
+    if (allowFileUploadRef.current) {
+      setIsOnline(
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+      );
+      setCaptureSourceModalOpen(true);
+      return;
+    }
+    openCameraDirect();
+  }, [openCameraDirect]);
+
+  const openSecondaryPhotoCamera = useCallback(() => {
+    if (!draftRef.current) return;
+    triggerHaptic(18);
+    cameraCaptureTargetRef.current = 'secondary';
+    // Pri vypnutom testovacom režime VŽDY iba priame fotenie z fotoaparátu (captureSource: 'camera'), nikdy výber z galérie!
     if (allowFileUploadRef.current) {
       setIsOnline(
         typeof navigator !== 'undefined' ? navigator.onLine !== false : true
@@ -2833,6 +3219,7 @@ export default function App() {
           }
           onParkWithoutAi={handleParkDraftWithoutAi}
           onReplaceDuplicate={handleReplaceDuplicatePhoto}
+          onAddSecondaryPhoto={openSecondaryPhotoCamera}
           onCancel={() => {
             triggerHaptic(15);
             const nextScreen = draft.isEditingExisting

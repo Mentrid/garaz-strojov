@@ -1,4 +1,5 @@
 import { auth } from './firebase.js';
+import { prepareDualPhotoAiPayloads } from './exif-gps.js';
 import {
   GROUP_IDS,
   ALL_SUBCATEGORY_NAMES,
@@ -866,6 +867,17 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
       : {}),
     ...(aiDiagnostics ? { aiDiagnostics } : {}),
     retryHint,
+    photoTip:
+      typeof extra?.photoTip === 'string' && extra.photoTip.trim()
+        ? fixTraktorBagerSpelling(extra.photoTip.trim())
+        : typeof parsed?.photoTip === 'string' && parsed.photoTip.trim()
+        ? fixTraktorBagerSpelling(parsed.photoTip.trim())
+        : null,
+    ...(typeof extra?.bothPhotosValidMachine === 'boolean'
+      ? { bothPhotosValidMachine: extra.bothPhotosValidMachine }
+      : typeof parsed?.bothPhotosValidMachine === 'boolean'
+      ? { bothPhotosValidMachine: parsed.bothPhotosValidMachine }
+      : {}),
     isMachine,
     brand: isMachine ? parsedBrand : '',
     group: isMachine ? resolvedTaxonomy.group : '',
@@ -935,6 +947,7 @@ function buildEmptyErrorResult(mode, errorMessage, extra = {}) {
     status: 'ok',
     confidence: 0,
     retryHint: '',
+    photoTip: null,
     isMachine: true,
     group: 'stavba',
     category: 'Špeciálne stroje',
@@ -963,9 +976,9 @@ function buildEmptyErrorResult(mode, errorMessage, extra = {}) {
   };
 }
 
-const MAX_IDENTIFY_REQUEST_BYTES = 3 * 1024 * 1024;
+export const MAX_IDENTIFY_REQUEST_BYTES = 3 * 1024 * 1024;
 
-function buildServerIdentifyJsonBody(base64Jpeg, mimeType, cropOptions = null) {
+export function buildServerIdentifyJsonBody(base64Jpeg, mimeType, cropOptions = null) {
   const cleanCropB64 =
     typeof cropOptions?.cropImageBase64 === 'string'
       ? cropOptions.cropImageBase64.trim()
@@ -973,11 +986,41 @@ function buildServerIdentifyJsonBody(base64Jpeg, mimeType, cropOptions = null) {
   const cleanCropMime =
     (typeof cropOptions?.cropMimeType === 'string' && cropOptions.cropMimeType.trim()) ||
     'image/jpeg';
+  const cleanSecondaryB64 =
+    typeof cropOptions?.secondaryImageBase64 === 'string'
+      ? cropOptions.secondaryImageBase64.trim()
+      : '';
+  const cleanSecondaryMime =
+    (typeof cropOptions?.secondaryMimeType === 'string' &&
+      cropOptions.secondaryMimeType.trim()) ||
+    'image/jpeg';
+  const isAmbiguityRetry = Boolean(cropOptions?.isAmbiguityRetry);
+  const ambiguityRetryToken =
+    typeof cropOptions?.ambiguityRetryToken === 'string'
+      ? cropOptions.ambiguityRetryToken.trim()
+      : '';
 
   const basePayload = {
     imageBase64: base64Jpeg,
     mimeType,
   };
+
+  // Pri odosielaní 2. fotografie automaticky preskočíme Focus Crop, aby celkový payload
+  // spoľahlivo ostal pod 3 MB (Vercel limit 4,5 MB).
+  if (cleanSecondaryB64) {
+    const dualPayload = {
+      ...basePayload,
+      secondaryImageBase64: cleanSecondaryB64,
+      secondaryMimeType: cleanSecondaryMime,
+      ...(isAmbiguityRetry ? { isAmbiguityRetry: true } : {}),
+      ...(ambiguityRetryToken ? { ambiguityRetryToken } : {}),
+    };
+    const dualJson = JSON.stringify(dualPayload);
+    if (dualJson.length <= MAX_IDENTIFY_REQUEST_BYTES) {
+      return dualJson;
+    }
+    return JSON.stringify(basePayload);
+  }
 
   if (cleanCropB64) {
     const withCropJson = JSON.stringify({
@@ -1004,6 +1047,31 @@ async function identifyViaServerEndpoint(
   cropOptions = null
 ) {
   try {
+    let finalPrimaryB64 = base64Jpeg;
+    let finalPrimaryMime = mimeType;
+    let finalOptions = cropOptions;
+
+    if (cropOptions?.secondaryImageBase64) {
+      const preparedDual = await prepareDualPhotoAiPayloads({
+        primaryDataUrl: cropOptions.primaryPhotoDataUrl || '',
+        primaryBase64: base64Jpeg,
+        primaryMimeType: mimeType,
+        secondaryDataUrl: cropOptions.secondaryPhotoDataUrl || '',
+        secondaryBase64: cropOptions.secondaryImageBase64,
+        secondaryMimeType: cropOptions.secondaryMimeType || 'image/jpeg',
+        maxBytes: MAX_IDENTIFY_REQUEST_BYTES,
+      });
+      finalPrimaryB64 = preparedDual.aiBase64 || base64Jpeg;
+      finalPrimaryMime = preparedDual.mimeType || mimeType;
+      finalOptions = {
+        ...cropOptions,
+        cropImageBase64: null,
+        cropMimeType: null,
+        secondaryImageBase64: preparedDual.secondaryImageBase64,
+        secondaryMimeType: preparedDual.secondaryMimeType || 'image/jpeg',
+      };
+    }
+
     const idToken = await user.getIdToken();
     const res = await fetch('/api/identify', {
       method: 'POST',
@@ -1011,7 +1079,11 @@ async function identifyViaServerEndpoint(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: buildServerIdentifyJsonBody(base64Jpeg, mimeType, cropOptions),
+      body: buildServerIdentifyJsonBody(
+        finalPrimaryB64,
+        finalPrimaryMime,
+        finalOptions
+      ),
     });
 
     const payload = await res.json().catch(() => null);
@@ -1112,6 +1184,18 @@ async function identifyViaServerEndpoint(
       : Array.isArray(payload?.result?.alternativeSubcategories)
       ? payload.result.alternativeSubcategories
       : null;
+    const resolvedPhotoTip =
+      typeof payload?.photoTip === 'string' && payload.photoTip.trim()
+        ? payload.photoTip.trim()
+        : typeof payload?.result?.photoTip === 'string' && payload.result.photoTip.trim()
+        ? payload.result.photoTip.trim()
+        : null;
+    const resolvedBothPhotosValid =
+      typeof payload?.bothPhotosValidMachine === 'boolean'
+        ? payload.bothPhotosValidMachine
+        : typeof payload?.result?.bothPhotosValidMachine === 'boolean'
+        ? payload.result.bothPhotosValidMachine
+        : undefined;
 
     return normalizeParsedMachine(
       payload.result,
@@ -1136,6 +1220,20 @@ async function identifyViaServerEndpoint(
         ...(resolvedAlternativeSubcategories &&
         resolvedAlternativeSubcategories.length > 0
           ? { alternativeSubcategories: resolvedAlternativeSubcategories }
+          : {}),
+        photoTip: resolvedPhotoTip,
+        ...(typeof resolvedBothPhotosValid === 'boolean'
+          ? { bothPhotosValidMachine: resolvedBothPhotosValid }
+          : {}),
+        ...(payload?.isAmbiguityRetry
+          ? {
+              isAmbiguityRetry: true,
+              freeRetryGranted: Boolean(payload?.freeRetryGranted),
+            }
+          : {}),
+        ...(typeof payload?.ambiguityRetryToken === 'string' &&
+        payload.ambiguityRetryToken.trim()
+          ? { ambiguityRetryToken: payload.ambiguityRetryToken.trim() }
           : {}),
         ...(Array.isArray(payload?.diagnosticNotes) &&
         payload.diagnosticNotes.length > 0
@@ -1233,17 +1331,28 @@ export async function analyzeMachineWithGemini(
   }
   candidateIds = ordered;
 
-  const cleanCropB64 =
-    typeof cropOptions?.cropImageBase64 === 'string'
-      ? cropOptions.cropImageBase64.trim()
+  const cleanSecondaryB64 =
+    typeof cropOptions?.secondaryImageBase64 === 'string'
+      ? cropOptions.secondaryImageBase64.trim()
       : '';
+  const cleanSecondaryMime =
+    (typeof cropOptions?.secondaryMimeType === 'string' &&
+      cropOptions.secondaryMimeType.trim()) ||
+    'image/jpeg';
+  const cleanCropB64 = cleanSecondaryB64
+    ? ''
+    : typeof cropOptions?.cropImageBase64 === 'string'
+    ? cropOptions.cropImageBase64.trim()
+    : '';
   const cleanCropMime =
     (typeof cropOptions?.cropMimeType === 'string' && cropOptions.cropMimeType.trim()) ||
     'image/jpeg';
-  const focusCropInstruction = cleanCropB64
+  const extraImagesInstruction = cleanSecondaryB64
+    ? '\n\nVSTUPNÉ OBRÁZKY (2 fotografie toho istého stroja): Prvý obrázok je pôvodný záber stroja a druhý obrázok je ďalší uhol alebo bližší detail toho istého stroja. Vyhodnoť oba zábery spoločne pre čo najpresnejšie určenie typu, značky a modelu.'
+    : cleanCropB64
     ? '\n\nVSTUPNÉ OBRÁZKY: Prvý obrázok je celkový záber stroja (pre určenie typu a mierky), druhý obrázok je zväčšený detail stredu tej istej fotky (použi ho na presné prečítanie loga, značky, čísla modelu a nápisov).'
     : '';
-  const promptText = `${buildMachineVisionPrompt()}${focusCropInstruction}`;
+  const promptText = `${buildMachineVisionPrompt()}${extraImagesInstruction}`;
   let lastError = null;
 
   for (const modelId of candidateIds.slice(0, 4)) {
@@ -1262,7 +1371,14 @@ export async function analyzeMachineWithGemini(
             },
           },
         ];
-        if (cleanCropB64) {
+        if (cleanSecondaryB64) {
+          parts.push({
+            inlineData: {
+              mimeType: cleanSecondaryMime,
+              data: cleanSecondaryB64,
+            },
+          });
+        } else if (cleanCropB64) {
           parts.push({
             inlineData: {
               mimeType: cleanCropMime,

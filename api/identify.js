@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { SignJWT, importPKCS8 } from 'jose';
 import { firebaseConfig } from '../src/firebase-config.js';
 import {
@@ -41,6 +42,117 @@ const PRO_ESCALATION_TIMEOUT_MS = 40000;
 
 const REBRICKABLE_API_BASE = 'https://rebrickable.com/api/v3/lego';
 export const REBRICKABLE_TIMEOUT_MS = 5000;
+
+// Anti-abuse guard for 1 free ambiguity retry with a 2nd photo (15 min TTL, max 1x per ambiguous 1st result)
+const AMBIGUITY_RETRY_TTL_MS = 15 * 60 * 1000;
+const consumedAmbiguityNonces = new Map();
+const pendingAmbiguousSessionByUid = new Map();
+
+export function resetAmbiguityRetryGuardForTests() {
+  consumedAmbiguityNonces.clear();
+  pendingAmbiguousSessionByUid.clear();
+}
+
+function pruneAmbiguityRetryMaps(nowMs = Date.now()) {
+  for (const [nonce, exp] of consumedAmbiguityNonces.entries()) {
+    if (!Number.isFinite(exp) || exp <= nowMs) {
+      consumedAmbiguityNonces.delete(nonce);
+    }
+  }
+  for (const [uidKey, rec] of pendingAmbiguousSessionByUid.entries()) {
+    if (!rec || !Number.isFinite(rec.expiresAtMs) || rec.expiresAtMs <= nowMs) {
+      pendingAmbiguousSessionByUid.delete(uidKey);
+    }
+  }
+}
+
+function getAmbiguityTokenSecret() {
+  return (
+    process.env.AMBIGUITY_RETRY_SECRET ||
+    process.env.GEMINI_API_KEY ||
+    process.env.FIREBASE_WEB_API_KEY ||
+    DEFAULT_PROJECT_ID
+  );
+}
+
+function issueAmbiguityRetryToken(uid, nowMs = Date.now()) {
+  if (!uid) return '';
+  pruneAmbiguityRetryMaps(nowMs);
+  const exp = nowMs + AMBIGUITY_RETRY_TTL_MS;
+  const nonce = randomBytes(10).toString('hex');
+  const payload = Buffer.from(
+    JSON.stringify({ uid: String(uid), exp, nonce }),
+    'utf8'
+  ).toString('base64url');
+  const sig = createHmac('sha256', getAmbiguityTokenSecret())
+    .update(payload)
+    .digest('base64url');
+  pendingAmbiguousSessionByUid.set(String(uid), { expiresAtMs: exp, nonce });
+  return `${payload}.${sig}`;
+}
+
+function consumeAmbiguityRetryEligibility(uid, token, nowMs = Date.now()) {
+  if (!uid) return { granted: false, reason: 'missing_uid' };
+  const uidStr = String(uid);
+  pruneAmbiguityRetryMaps(nowMs);
+
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (cleanToken) {
+    const dotIdx = cleanToken.indexOf('.');
+    if (dotIdx <= 0 || dotIdx === cleanToken.length - 1) {
+      return { granted: false, reason: 'invalid_token_format' };
+    }
+    const payloadB64 = cleanToken.slice(0, dotIdx);
+    const sigB64 = cleanToken.slice(dotIdx + 1);
+    const expectedSigB64 = createHmac('sha256', getAmbiguityTokenSecret())
+      .update(payloadB64)
+      .digest('base64url');
+
+    const sigBuf = Buffer.from(sigB64, 'utf8');
+    const expBuf = Buffer.from(expectedSigB64, 'utf8');
+    if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+      return { granted: false, reason: 'invalid_token_signature' };
+    }
+
+    let decoded;
+    try {
+      decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    } catch {
+      return { granted: false, reason: 'invalid_token_payload' };
+    }
+
+    if (
+      !decoded ||
+      decoded.uid !== uidStr ||
+      !decoded.nonce ||
+      !Number.isFinite(Number(decoded.exp)) ||
+      Number(decoded.exp) <= nowMs
+    ) {
+      return { granted: false, reason: 'expired_or_mismatched_token' };
+    }
+
+    const nonceKey = `${uidStr}:${decoded.nonce}`;
+    if (consumedAmbiguityNonces.has(nonceKey)) {
+      return { granted: false, reason: 'replayed_token' };
+    }
+
+    consumedAmbiguityNonces.set(nonceKey, Number(decoded.exp));
+    pendingAmbiguousSessionByUid.delete(uidStr);
+    return { granted: true, reason: 'token_verified' };
+  }
+
+  // Fallback for warm-instance callers without token: allow max 1 free retry per ambiguous 1st result
+  const pending = pendingAmbiguousSessionByUid.get(uidStr);
+  if (pending && Number.isFinite(pending.expiresAtMs) && pending.expiresAtMs > nowMs) {
+    pendingAmbiguousSessionByUid.delete(uidStr);
+    if (pending.nonce) {
+      consumedAmbiguityNonces.set(`${uidStr}:${pending.nonce}`, pending.expiresAtMs);
+    }
+    return { granted: true, reason: 'session_verified' };
+  }
+
+  return { granted: false, reason: 'no_pending_ambiguity' };
+}
 
 // Official Rebrickable root theme IDs for common LEGO construction/machine series
 const KNOWN_REBRICKABLE_THEME_IDS = {
@@ -445,13 +557,21 @@ export function estimateBase64Kb(base64Str) {
   return Number((bytes / 1024).toFixed(1));
 }
 
-export function buildStep1VisionPrompt({ hasFocusCrop = false } = {}) {
-  const focusCropBlock = hasFocusCrop
-    ? `\nVSTUPNÉ OBRÁZKY (2 zábery z jednej fotografie):\n- Obrázok 1 (celý záber): slúži na určenie celkového typu stroja, podvozku, pracovnej nadstavby, mierky a prostredia (skutočný stroj vs. hračka).\n- Obrázok 2 (Focus Crop – priblížený detail stredu tej istej fotky): použi ho na presné prečítanie loga výrobcu, značky, čísla modelu a typových štítkov/nápisov na stroji. Oba obrázky zobrazujú ten istý stroj.\n`
-    : '';
+export function buildStep1VisionPrompt({
+  hasFocusCrop = false,
+  hasSecondaryImage = false,
+} = {}) {
+  let inputImagesBlock = '';
+  if (hasSecondaryImage && hasFocusCrop) {
+    inputImagesBlock = `\nVSTUPNÉ OBRÁZKY (2 fotografie toho istého stroja z rôznych uhlov/vzdialeností + Focus Crop):\n- Obrázok 1 (1. fotografia): pôvodný záber stroja (kontext, mierka, celok).\n- Obrázok 2 (2. fotografia): doplňujúci záber toho istého stroja z iného uhla alebo bližšie k detailom, logu a nápisom.\n- Obrázok 3 (Focus Crop): priblížený výrez stredu 1. fotky.\n- Vyhodnoť VŠETKY obrázky spoločne pre čo najpresnejšie určenie typu, značky a modelu.\n- POVINNE vyhodnoť pole "bothPhotosValidMachine": nastav true IBA vtedy, ak 1. AJ 2. fotografia skutočne zobrazujú tento pracovný stroj (alebo jeho fyzickú 3D hračku) a nie sú rozmazané, prázdne, obrazovkou/2D obrázkom ani úplne iným nesúvisiacim objektom; inak false.\n`;
+  } else if (hasSecondaryImage) {
+    inputImagesBlock = `\nVSTUPNÉ OBRÁZKY (2 fotografie toho istého stroja z rôznych uhlov alebo vzdialeností):\n- Obrázok 1 (1. fotografia): pôvodný záber stroja.\n- Obrázok 2 (2. fotografia): doplňujúci záber toho istého stroja z iného uhla alebo bližšie k logu, typovému štítku a pracovnej časti.\n- Vyhodnoť OBA obrázky spoločne pre presnejšie určenie typu, značky a modelu stroja.\n- POVINNE vyhodnoť pole "bothPhotosValidMachine": nastav true IBA vtedy, ak 1. AJ 2. fotografia skutočne zobrazujú tento pracovný stroj (alebo jeho fyzickú 3D hračku) a spĺňajú základné kritériá (nie obrazovka/2D obrázok, nie úplne iný nesúvisiaci objekt); inak false.\n`;
+  } else if (hasFocusCrop) {
+    inputImagesBlock = `\nVSTUPNÉ OBRÁZKY (2 zábery z jednej fotografie):\n- Obrázok 1 (celý záber): slúži na určenie celkového typu stroja, podvozku, pracovnej nadstavby, mierky a prostredia (skutočný stroj vs. hračka).\n- Obrázok 2 (Focus Crop – priblížený detail stredu tej istej fotky): použi ho na presné prečítanie loga výrobcu, značky, čísla modelu a typových štítkov/nápisov na stroji. Oba obrázky zobrazujú ten istý stroj.\n`;
+  }
 
   return `Si expert na presnú vizuálnu identifikáciu stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských a zimných pracovných strojov (a ich fyzických 3D hračiek/makiet ako Bruder, Siku, LEGO, Lena).
-${focusCropBlock}
+${inputImagesBlock}
 Tvoja úloha je postupovať STRIKTNE OD VIZUÁLNYCH DÔKAZOV K ZÁVERU (Evidence-First) a najprv zaznamenať len to, čo na fotke skutočne vidíš, až potom určiť typ stroja, pôvodného výrobcu (brand) a presný model (model).
 
 POSTUP A POVINNÉ PORADIE POLÍ (EVIDENCE-FIRST):
@@ -473,6 +593,10 @@ POSTUP A POVINNÉ PORADIE POLÍ (EVIDENCE-FIRST):
    - "typeConfidence": istota určenia typu/kategórie stroja.
    - "brandConfidence": istota určenia pôvodného výrobcu/značky (bez čitateľného loga alebo jednoznačného konštrukčného znaku značky MUSÍ byť "low").
    - "modelConfidence": istota určenia presného číselného/typového označenia modelu (bez jasného označenia alebo jednoznačného rozpoznania generácie MUSÍ byť "low").
+
+5. "photoTip" (voliteľný praktický tip pre používateľa v slovenčine):
+   - Ak "isMachine" === true a ("typeConfidence" !== "high" ALEBO "brandConfidence" === "low"), vyplň krátky, praktický 1-vetný tip v slovenčine, ako stroj lepšie odfotiť na 2. pokus (napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene.").
+   - Ak sú typ stroja ("high") aj značka ("high" alebo "medium") jednoznačné, nastav "photoTip": null.
 
 PRÍSNE PRAVIDLO PROTI HALUCINÁCIÁM (ZÁVÄZNÉ):
 - Ak "brandConfidence" === "low", pole "brand" NECHAJ PRÁZDNE ("") a pole "model" NECHAJ PRÁZDNE ("")! NIKDY netipuj značku len podľa farby (napr. NEHÁDAJ automaticky CAT pri každom žltom stroji ani John Deere pri každom zelenom traktore).
@@ -606,6 +730,18 @@ export const STEP1_VISION_SCHEMA = {
       description:
         'Stručné technické zhrnutie detailov konštrukcie (tvar kabíny, kapoty, vetracích mriežok, protizávažia, geometrie ramena), ktoré dopĺňa visualCues a scaleAssessment.',
     },
+    photoTip: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Krátky praktický tip v slovenčine pre druhú fotku (napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene."), vyplň vždy keď typeConfidence !== "high" alebo brandConfidence === "low"; inak null.',
+    },
+    bothPhotosValidMachine: {
+      type: 'BOOLEAN',
+      nullable: true,
+      description:
+        'Iba pri vstupe s 2 rôznymi fotkami stroja: true ak 1. aj 2. fotografia skutočne zobrazujú tento pracovný stroj (alebo jeho 3D hračku) a sú platné; false ak 2. fotka nezobrazuje stroj alebo je neplatná. Pri 1 fotke null.',
+    },
     legoSeries: {
       type: 'STRING',
       nullable: true,
@@ -680,6 +816,7 @@ function buildCompactStep1ForStep2(step1 = {}) {
     ...(Object.keys(compactCues).length > 0 ? { visualCues: compactCues } : {}),
     ...(step1.scaleAssessment ? { scaleAssessment: step1.scaleAssessment } : {}),
     ...(step1.visualNotes ? { visualNotes: step1.visualNotes } : {}),
+    ...(step1.photoTip ? { photoTip: step1.photoTip } : {}),
   };
 
   if (step1.isToyOrModel) {
@@ -745,10 +882,14 @@ export function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
 
   const typeConf =
     step1?.confidenceBreakdown?.typeConfidence || step1?.confidence || 'medium';
+  const needsPhotoTip = typeConf !== 'high' || brandConf === 'low';
   const alternativesRule =
     typeConf !== 'high'
       ? `- ALTERNATÍVY (typeConfidence="${typeConf}"): do poľa "alternativeSubcategories" uveď 2–3 najpravdepodobnejšie alternatívne platné subcategoryId (napr. ["sub-nakladace", "sub-bagre"]), okrem hlavnej podkategórie.`
       : `- ALTERNATÍVY (typeConfidence="high"): nastav "alternativeSubcategories": [].`;
+  const photoTipRule = needsPhotoTip
+    ? `- TIP NA 2. FOTKU: do poľa "photoTip" uveď krátky praktický 1-vetný tip v slovenčine (využi alebo spresni photoTip z Kroku 1, napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene.").`
+    : `- TIP NA 2. FOTKU: nastav "photoTip": null.`;
 
   return `Si sprievodca pracovnými strojmi pre 3-ročné dieťa a odborník na taxonómiu Garáže strojov. Z výsledku Kroku 1 vráť ČISTÝ slovenský JSON podľa schémy.
 
@@ -771,6 +912,7 @@ PRAVIDLÁ:
 1. status="ok", isMachine=true, isToyOrModel=${isToy}, confidence="${step1.confidence || 'low'}", retryHint="".
 ${brandRule}
 ${alternativesRule}
+${photoTipRule}
 2. visualClues: markingsAndLogos z visibleText, colorSchemeAndDesign z dominantColor+visualNotes, chassisAndWorkPart z chassis+workTool, environmentAndScale z environment+scaleAssessment.
 3. TEXTY (SK): shortDescription = 1 veselá veta pre 3-ročné dieťa (pri brandConfidence="low" bez vymyslenej značky); detailedDescription = ${
     isToy
@@ -855,6 +997,12 @@ const RESPONSE_SCHEMA = {
         'Úroveň istoty identifikácie: "high", "medium" alebo "low". Nastav "low", ak si nie si istý skutočným výrobcom (napr. prelakovaný stroj z požičovne) alebo presným modelom.',
     },
     retryHint: { type: 'STRING' },
+    photoTip: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Voliteľný krátky praktický tip v slovenčine pre druhú fotku (napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene."), vyplň keď typeConfidence !== "high" alebo brandConfidence === "low"; inak null.',
+    },
     isMachine: { type: 'BOOLEAN' },
     group: {
       type: 'STRING',
@@ -1408,6 +1556,23 @@ export function normalizeStep1Output(s1Raw) {
           .trim() || null
       : null;
 
+  const rawPhotoTip =
+    typeof raw.photoTip === 'string'
+      ? fixTraktorBagerSpelling(raw.photoTip.trim())
+      : '';
+  const photoTip =
+    isMachine &&
+    (confidenceBreakdown.typeConfidence !== 'high' ||
+      confidenceBreakdown.brandConfidence === 'low') &&
+    rawPhotoTip
+      ? rawPhotoTip
+      : null;
+
+  const bothPhotosValidMachine =
+    typeof raw.bothPhotosValidMachine === 'boolean'
+      ? raw.bothPhotosValidMachine
+      : null;
+
   return {
     visibleText,
     visualCues,
@@ -1421,6 +1586,8 @@ export function normalizeStep1Output(s1Raw) {
     exactName,
     machineType,
     visualNotes,
+    photoTip,
+    bothPhotosValidMachine,
     legoSeries: legoMeta.legoSeries,
     legoSetNumber: legoMeta.legoSetNumber,
     legoReleaseYear: legoMeta.legoReleaseYear,
@@ -1630,17 +1797,7 @@ export default async function handler(req, res) {
     });
   }
 
-  // Enforce daily limit (100 requests/day on Tier 1 unless ipistej@gmail.com)
-  if (!isUnlimited && currentCount >= DAILY_LIMIT) {
-    return res.status(429).json({
-      error: `Vyčerpal si denný limit ${DAILY_LIMIT} AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.`,
-      remaining: 0,
-      limit: DAILY_LIMIT,
-      unlimited: false,
-    });
-  }
-
-  // 4. Parse request body
+  // 4. Parse request body (parsed before daily limit enforcement so 1 validated free ambiguity retry can bypass quota)
   let body = req.body;
   if (typeof body === 'string') {
     try {
@@ -1652,24 +1809,73 @@ export default async function handler(req, res) {
 
   const imageBase64 = (body?.imageBase64 || '').trim();
   const mimeType = (body?.mimeType || 'image/jpeg').trim();
+  const secondaryImageBase64 =
+    typeof body?.secondaryImageBase64 === 'string'
+      ? body.secondaryImageBase64.trim()
+      : '';
+  const secondaryMimeType =
+    (typeof body?.secondaryMimeType === 'string' && body.secondaryMimeType.trim()) ||
+    'image/jpeg';
   const cropImageBase64 =
     typeof body?.cropImageBase64 === 'string' ? body.cropImageBase64.trim() : '';
   const cropMimeType =
     (typeof body?.cropMimeType === 'string' && body.cropMimeType.trim()) ||
     'image/jpeg';
+  const isAmbiguityRetry = Boolean(body?.isAmbiguityRetry);
+  const ambiguityRetryToken =
+    typeof body?.ambiguityRetryToken === 'string'
+      ? body.ambiguityRetryToken.trim()
+      : '';
 
   if (!imageBase64) {
     return res.status(400).json({ error: 'Chýba obrázok stroja (imageBase64).' });
   }
 
+  const hasSecondaryImage = Boolean(secondaryImageBase64);
   const hasFocusCrop = Boolean(cropImageBase64);
+
+  // Anti-abuse guard: 1 free ambiguity retry is granted ONLY when a 2nd photo is attached
+  // AND tied to an eligible prior ambiguous 1st identification (verified signed token or 1x warm session).
+  let freeRetryGranted = false;
+  let retryGuardReason = '';
+  if (isAmbiguityRetry) {
+    if (!hasSecondaryImage) {
+      retryGuardReason = 'missing_secondary_image';
+    } else {
+      const eligibility = consumeAmbiguityRetryEligibility(uid, ambiguityRetryToken);
+      freeRetryGranted = Boolean(eligibility.granted);
+      retryGuardReason = eligibility.reason || '';
+    }
+  }
+
+  // Enforce daily limit (100 requests/day on Tier 1 unless ipistej@gmail.com or 1 validated free ambiguity retry)
+  if (!isUnlimited && !freeRetryGranted && currentCount >= DAILY_LIMIT) {
+    return res.status(429).json({
+      error: `Vyčerpal si denný limit ${DAILY_LIMIT} AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.`,
+      remaining: 0,
+      limit: DAILY_LIMIT,
+      unlimited: false,
+    });
+  }
+
   const mainImageKb = estimateBase64Kb(imageBase64);
+  const secondaryImageKb = hasSecondaryImage
+    ? estimateBase64Kb(secondaryImageBase64)
+    : null;
   const cropImageKb = hasFocusCrop ? estimateBase64Kb(cropImageBase64) : null;
-  const totalImageKb = Number((mainImageKb + (cropImageKb || 0)).toFixed(1));
+  const totalImageKb = Number(
+    (mainImageKb + (secondaryImageKb || 0) + (cropImageKb || 0)).toFixed(1)
+  );
   const inputImages = {
     focusCropUsed: hasFocusCrop,
     mainImageKb,
     cropImageKb,
+    ...(hasSecondaryImage
+      ? { hasSecondaryPhoto: true, secondaryImageKb }
+      : {}),
+    ...(isAmbiguityRetry
+      ? { isAmbiguityRetry: true, freeRetryGranted }
+      : {}),
     totalImageKb,
   };
 
@@ -1685,10 +1891,21 @@ export default async function handler(req, res) {
   let step1Normalized = null;
   let rebrickableSummary = null;
   const diagnosticNotes = [
-    hasFocusCrop
+    hasSecondaryImage
+      ? `2 fotky (hlavná: ${mainImageKb} KB, 2. uhol: ${secondaryImageKb} KB${
+          hasFocusCrop ? `, výrez: ${cropImageKb} KB` : ''
+        }, spolu: ${totalImageKb} KB)`
+      : hasFocusCrop
       ? `Focus Crop: áno (hlavný: ${mainImageKb} KB, výrez: ${cropImageKb} KB, spolu: ${totalImageKb} KB)`
       : `Focus Crop: nie (hlavný: ${mainImageKb} KB)`,
   ];
+  if (isAmbiguityRetry) {
+    diagnosticNotes.push(
+      freeRetryGranted
+        ? 'Opravný pokus (2 fotky): 1× zadarmo – nezapočítané do denného limitu'
+        : `Opravný pokus (2 fotky): započítané do denného limitu (${retryGuardReason || 'vyčerpaný voľný pokus'})`
+    );
+  }
 
   const buildGeminiRequestBody = ({
     promptText,
@@ -1716,6 +1933,14 @@ export default async function handler(req, res) {
           data: imageBase64,
         },
       });
+      if (hasSecondaryImage) {
+        parts.push({
+          inlineData: {
+            mimeType: secondaryMimeType,
+            data: secondaryImageBase64,
+          },
+        });
+      }
       if (hasFocusCrop) {
         parts.push({
           inlineData: {
@@ -2046,7 +2271,7 @@ export default async function handler(req, res) {
   // STEP 1: Focused visual identification WITH image(s) (gemini-4-neon, thinkingLevel: 'low', temperature: 0.1)
   const step1Run = await runGeminiStep({
     stepLabel: 'Krok 1 (vízia)',
-    promptText: buildStep1VisionPrompt({ hasFocusCrop }),
+    promptText: buildStep1VisionPrompt({ hasFocusCrop, hasSecondaryImage }),
     responseSchema: STEP1_VISION_SCHEMA,
     includeImage: true,
     thinkingLevel: 'low',
@@ -2427,25 +2652,30 @@ export default async function handler(req, res) {
     }ms, isMachine=${Boolean(step1Normalized?.isMachine)}`
   );
 
-  // 6. Increment daily counter in Firestore REST API by +1 ONCE per user request (both steps = 1 credit)
+  // 6. Increment daily counter in Firestore REST API by +1 ONCE per user request (both steps = 1 credit;
+  //    1 validated free ambiguity retry with a 2nd photo does NOT increment daily_limits)
   let remaining = null;
   if (!isUnlimited && firestoreAuth) {
-    const nextCount = currentCount + 1;
-    try {
-      await writeDailyLimitCount(
-        firestoreAuth.accessToken,
-        firestoreAuth.projectId,
-        docId,
-        {
-          uid,
-          email: verifiedUser.email,
-          date: today,
-          count: nextCount,
-        }
-      );
-      remaining = Math.max(0, DAILY_LIMIT - nextCount);
-    } catch {
-      remaining = Math.max(0, DAILY_LIMIT - nextCount);
+    if (freeRetryGranted) {
+      remaining = Math.max(0, DAILY_LIMIT - currentCount);
+    } else {
+      const nextCount = currentCount + 1;
+      try {
+        await writeDailyLimitCount(
+          firestoreAuth.accessToken,
+          firestoreAuth.projectId,
+          docId,
+          {
+            uid,
+            email: verifiedUser.email,
+            date: today,
+            count: nextCount,
+          }
+        );
+        remaining = Math.max(0, DAILY_LIMIT - nextCount);
+      } catch {
+        remaining = Math.max(0, DAILY_LIMIT - nextCount);
+      }
     }
   }
 
@@ -2641,6 +2871,57 @@ export default async function handler(req, res) {
   const finalAlternatives = Array.isArray(parsedResult?.alternativeSubcategories)
     ? parsedResult.alternativeSubcategories
     : [];
+  const finalTypeConf =
+    step1Normalized?.confidenceBreakdown?.typeConfidence ||
+    finalConfidence ||
+    'low';
+  const finalBrandConf =
+    step1Normalized?.confidenceBreakdown?.brandConfidence ||
+    finalConfidence ||
+    'low';
+  const isAmbiguousResult = Boolean(
+    parsedResult?.status === 'ok' &&
+      (finalTypeConf !== 'high' || finalBrandConf === 'low')
+  );
+
+  const rawCombinedPhotoTip =
+    (typeof parsedResult?.photoTip === 'string' && parsedResult.photoTip.trim()) ||
+    (typeof step1Normalized?.photoTip === 'string' && step1Normalized.photoTip.trim()) ||
+    '';
+  const finalPhotoTip = isAmbiguousResult
+    ? fixTraktorBagerSpelling(
+        rawCombinedPhotoTip ||
+          (finalBrandConf === 'low'
+            ? 'Skús odfotiť stroj bližšie k logu, kapote alebo ramenu z iného uhla.'
+            : 'Skús odfotiť celý stroj viac z boku alebo z iného uhla.')
+      )
+    : null;
+
+  const finalBothPhotosValidMachine = hasSecondaryImage
+    ? Boolean(
+        parsedResult?.status === 'ok' &&
+          step1Normalized?.bothPhotosValidMachine !== false
+      )
+    : null;
+
+  if (parsedResult) {
+    parsedResult.photoTip = finalPhotoTip;
+    if (hasSecondaryImage) {
+      parsedResult.bothPhotosValidMachine = finalBothPhotosValidMachine;
+    } else {
+      delete parsedResult.bothPhotosValidMachine;
+    }
+  }
+
+  if (hasSecondaryImage && finalBothPhotosValidMachine === false) {
+    diagnosticNotes.push(
+      '2. fotka nespĺňa kritériá pracovného stroja (bothPhotosValidMachine=false) – uloží sa iba 1. fotka'
+    );
+  }
+
+  // Issue 1x signed retry token ONLY on an ambiguous 1st attempt (never chains a 2nd free retry)
+  const issuedAmbiguityRetryToken =
+    !isAmbiguityRetry && isAmbiguousResult ? issueAmbiguityRetryToken(uid) : null;
 
   return res.status(200).json({
     result: parsedResult,
@@ -2654,6 +2935,14 @@ export default async function handler(req, res) {
       : [],
     ...(finalAlternatives.length > 0
       ? { alternativeSubcategories: finalAlternatives }
+      : {}),
+    photoTip: finalPhotoTip,
+    ...(hasSecondaryImage
+      ? { bothPhotosValidMachine: finalBothPhotosValidMachine }
+      : {}),
+    ...(isAmbiguityRetry ? { isAmbiguityRetry: true, freeRetryGranted } : {}),
+    ...(issuedAmbiguityRetryToken
+      ? { ambiguityRetryToken: issuedAmbiguityRetryToken }
       : {}),
     visualClues: visualCluesText,
     inputImages,

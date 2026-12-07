@@ -28,6 +28,7 @@ function KidConfirmScreen({
   existingMatch,
   onUpdateDraft,
   onConfirmSave,
+  onAddSecondaryPhoto,
   saving = false,
   onRetake,
   onClose,
@@ -61,6 +62,22 @@ function KidConfirmScreen({
     draft?.confidenceBreakdown?.typeConfidence ||
     draft?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
     null;
+  const brandConfidence =
+    draft?.confidenceBreakdown?.brandConfidence ||
+    draft?.aiDiagnostics?.confidenceBreakdown?.brandConfidence ||
+    null;
+  const isAmbiguous = Boolean(
+    (typeConfidence && typeConfidence !== 'high') ||
+      brandConfidence === 'low' ||
+      Boolean(draft?.photoTip)
+  );
+  const hasSecondaryPhoto = Boolean(draft?.secondaryPhotoDataUrl);
+  const secondaryRejectedByAi = Boolean(
+    hasSecondaryPhoto && draft?.bothPhotosValidMachine === false
+  );
+  const canUseFreeRetry = Boolean(
+    isAmbiguous && !draft?.ambiguityRetryUsed && !hasSecondaryPhoto
+  );
 
   const quickCategoryOptions = useMemo(() => {
     if (typeConfidence === 'high') return [];
@@ -139,7 +156,44 @@ function KidConfirmScreen({
             <SvgIcon html={catVisual.iconHtml} className="w-5 h-5" />
             <span>{catVisual.label}</span>
           </span>
+          {hasSecondaryPhoto && !secondaryRejectedByAi && (
+            <span className="absolute right-3 bottom-3 rounded-full px-2.5 py-1 bg-black/75 text-white text-[0.72rem] font-black backdrop-blur-sm">
+              2 fotky ✓
+            </span>
+          )}
         </div>
+
+        {hasSecondaryPhoto && (
+          <div
+            data-secondary-photo-preview="true"
+            className="w-full grid grid-cols-2 gap-2"
+          >
+            <div className="relative aspect-[4/3] rounded-[14px] overflow-hidden bg-[#0c0f14] border border-highest">
+              <img
+                src={draft.photoDataUrl}
+                alt="1. fotka stroja"
+                className="w-full h-full object-cover block"
+              />
+              <span className="absolute left-1.5 bottom-1.5 px-2 py-0.5 rounded-full bg-black/75 text-white text-[0.66rem] font-black">
+                1. fotka
+              </span>
+            </div>
+            <div
+              className={`relative aspect-[4/3] rounded-[14px] overflow-hidden bg-[#0c0f14] border-2 ${
+                secondaryRejectedByAi ? 'border-amber-400/80 opacity-70' : 'border-sky-400'
+              }`}
+            >
+              <img
+                src={draft.secondaryPhotoDataUrl}
+                alt="2. fotka stroja (iný uhol)"
+                className="w-full h-full object-cover block"
+              />
+              <span className="absolute left-1.5 bottom-1.5 px-2 py-0.5 rounded-full bg-black/75 text-white text-[0.66rem] font-black">
+                {secondaryRejectedByAi ? '2. fotka (neuloží sa)' : '2. uhol ✓'}
+              </span>
+            </div>
+          </div>
+        )}
 
         {isEditingName ? (
           <div className="w-full mt-1 flex flex-col gap-1.5 text-left">
@@ -230,8 +284,19 @@ function KidConfirmScreen({
 
         <p className="m-0 text-[0.9rem] font-bold leading-[1.4] text-muted">
           {draft.retryHint ||
-            'Ak je to správny stroj, uložme ho do tvojej garáže!'}
+            (hasSecondaryPhoto && !secondaryRejectedByAi
+              ? 'Obe fotky sa uložia spolu pod tento jeden stroj v garáži!'
+              : 'Ak je to správny stroj, uložme ho do tvojej garáže!')}
         </p>
+
+        {draft.secondaryPhotoWarning && (
+          <div
+            data-secondary-photo-warning="true"
+            className="w-full rounded-[16px] px-3 py-2 bg-amber-500/15 border border-amber-500/45 text-[0.78rem] font-extrabold text-heading text-left"
+          >
+            ⚠️ {draft.secondaryPhotoWarning}
+          </div>
+        )}
 
         <AiDiagnosticsPanel
           source={draft}
@@ -287,6 +352,44 @@ function KidConfirmScreen({
           </div>
         )}
 
+        {onAddSecondaryPhoto && (
+          <div className="w-full flex flex-col gap-1.5">
+            {isAmbiguous && draft.photoTip && (
+              <div
+                data-ai-photo-tip="true"
+                className="w-full rounded-[16px] px-3 py-2 bg-sky-500/12 border border-sky-400/45 text-[0.78rem] font-extrabold text-ink text-left leading-[1.35]"
+              >
+                <span className="text-sky-400 font-black">💡 AI tip: </span>
+                <span>{draft.photoTip}</span>
+              </div>
+            )}
+            <button
+              id="btn-add-secondary-photo"
+              type="button"
+              disabled={saving}
+              onClick={onAddSecondaryPhoto}
+              data-highlighted={isAmbiguous && !hasSecondaryPhoto ? 'true' : 'false'}
+              className={`w-full min-h-[50px] rounded-[18px] px-3.5 py-2.5 text-[0.9rem] font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-60 ${
+                isAmbiguous && !hasSecondaryPhoto
+                  ? 'border-2 border-sky-400 bg-sky-500/18 text-heading shadow-[0_3px_0_rgba(56,189,248,0.4)] hover:bg-sky-500/25'
+                  : 'border border-highest/90 bg-elevated text-ink hover:border-brand-yellow/65'
+              }`}
+            >
+              <SvgIcon name="ui-camera" className="w-5 h-5 shrink-0" />
+              <span>
+                {hasSecondaryPhoto
+                  ? 'Odfotiť iný 2. uhol / bližšie'
+                  : 'Pridať iný uhol / bližšie'}
+              </span>
+              {canUseFreeRetry && (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-400/40 text-[0.66rem] font-black leading-none shrink-0">
+                  1× zadarmo
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
         <div className="w-full flex flex-col gap-2.5 mt-1">
           <button
             id="btn-kid-confirm-save"
@@ -303,6 +406,8 @@ function KidConfirmScreen({
                 ? 'Áno, aktualizovať kartu'
                 : existingMatch
                 ? 'Áno, pridať fotku'
+                : hasSecondaryPhoto && !secondaryRejectedByAi
+                ? 'Uložiť obe fotky do garáže'
                 : 'Uložiť do garáže'}
             </span>
           </button>
@@ -640,6 +745,7 @@ export default function AnalyzeModal({
   onSave,
   onParkWithoutAi,
   onReplaceDuplicate,
+  onAddSecondaryPhoto,
   onCancel,
   onRetake,
   onRetryAi,
@@ -669,6 +775,37 @@ export default function AnalyzeModal({
         (await computeDHashFromDataUrl(
           prepared.imageDataUrl || draft.photoDataUrl
         ));
+
+      let secondaryMedia = {};
+      if (
+        draft.secondaryPhotoDataUrl &&
+        draft.bothPhotosValidMachine !== false
+      ) {
+        const preparedSecondary = await prepareMachineImagePair(
+          draft.secondaryPhotoDataUrl,
+          draft.secondaryThumbDataUrl || ''
+        );
+        const secondaryImageHash =
+          draft.secondaryImageHash ||
+          (await computeDHashFromDataUrl(
+            preparedSecondary.imageDataUrl || draft.secondaryPhotoDataUrl
+          ));
+        secondaryMedia = {
+          secondaryImageDataUrl:
+            preparedSecondary.imageDataUrl || draft.secondaryPhotoDataUrl,
+          secondaryThumbDataUrl:
+            preparedSecondary.thumbDataUrl || draft.secondaryThumbDataUrl || '',
+          secondaryImageHash,
+          secondaryOriginalFile: draft.secondaryOriginalFile || null,
+          secondaryOriginalFileSize:
+            draft.secondaryOriginalFileSize ||
+            draft.secondaryOriginalFile?.size ||
+            null,
+          secondaryCaptureSource:
+            draft.secondaryCaptureSource || draft.captureSource || null,
+        };
+      }
+
       await onSave({
         ...prepared,
         imageHash,
@@ -676,6 +813,7 @@ export default function AnalyzeModal({
         originalFileSize:
           draft.originalFileSize || draft.originalFile?.size || null,
         captureSource: draft.captureSource || null,
+        ...secondaryMedia,
       });
     } finally {
       setIsSaving(false);
@@ -749,6 +887,7 @@ export default function AnalyzeModal({
           existingMatch={draft.isReidentifying ? null : existingMatch}
           onUpdateDraft={onUpdateDraft}
           onConfirmSave={handlePrepareAndSave}
+          onAddSecondaryPhoto={draft.isReidentifying ? undefined : onAddSecondaryPhoto}
           saving={isSaving}
           onRetake={onRetake}
           onClose={onCancel}
@@ -791,6 +930,23 @@ export default function AnalyzeModal({
   const hasCustomKey = Boolean(getGeminiApiKey());
   const canAutoIdentify = isSignedIn || hasCustomKey;
   const isAnalyzingNow = Boolean(draft.analyzing);
+  const hasSecondaryPhoto = Boolean(draft.secondaryPhotoDataUrl);
+  const formTypeConf =
+    draft?.confidenceBreakdown?.typeConfidence ||
+    draft?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
+    null;
+  const formBrandConf =
+    draft?.confidenceBreakdown?.brandConfidence ||
+    draft?.aiDiagnostics?.confidenceBreakdown?.brandConfidence ||
+    null;
+  const isFormAmbiguous = Boolean(
+    (formTypeConf && formTypeConf !== 'high') ||
+      formBrandConf === 'low' ||
+      Boolean(draft?.photoTip)
+  );
+  const canUseFormFreeRetry = Boolean(
+    isFormAmbiguous && !draft?.ambiguityRetryUsed && !hasSecondaryPhoto
+  );
 
   const cachedUserQuota =
     activeUser && dailyQuota?.uid === activeUser.uid
@@ -813,7 +969,9 @@ export default function AnalyzeModal({
   if (draft.isEditingExisting && !draft.isReidentifying) {
     statusLabel = '✎ Úprava údajov stroja';
   } else if (isAnalyzingNow) {
-    statusLabel = draft.isReidentifying
+    statusLabel = hasSecondaryPhoto
+      ? 'AI analyzuje obe fotky...'
+      : draft.isReidentifying
       ? 'AI znova rozpoznáva stroj...'
       : 'AI rozpoznáva stroj...';
   } else if (draft.mode === 'gemini' && draft.isMachine !== false) {
@@ -877,6 +1035,18 @@ export default function AnalyzeModal({
           alt="Stroj"
           className="w-full h-full object-cover block"
         />
+        {hasSecondaryPhoto && (
+          <div className="absolute right-3 top-3 w-16 h-12 rounded-[12px] overflow-hidden border-2 border-sky-400 shadow-lg bg-[#0b0e13]">
+            <img
+              src={draft.secondaryPhotoDataUrl}
+              alt="2. uhol"
+              className="w-full h-full object-cover block"
+            />
+            <span className="absolute left-1 bottom-0.5 px-1 rounded bg-black/75 text-white text-[0.58rem] font-black">
+              2.
+            </span>
+          </div>
+        )}
         <div
           id="ai-status-pill"
           className={`absolute left-3 bottom-3 px-3 py-1.5 rounded-full text-[0.76rem] font-black backdrop-blur-sm ${statusBadgeClass}`}
@@ -896,6 +1066,54 @@ export default function AnalyzeModal({
           <div className="absolute left-0 right-0 h-1 bg-gradient-to-r from-transparent via-brand-yellow to-transparent shadow-[0_0_16px_3px_var(--accent-yellow)] animate-scan-beam" />
         )}
       </div>
+
+      {!draft.isEditingExisting && !isAnalyzingNow && onAddSecondaryPhoto && (
+        <div className="flex flex-col gap-1.5">
+          {draft.secondaryPhotoWarning && (
+            <div
+              data-secondary-photo-warning="true"
+              className="rounded-[14px] px-3 py-2 bg-amber-500/15 border border-amber-500/45 text-[0.78rem] font-extrabold text-heading"
+            >
+              ⚠️ {draft.secondaryPhotoWarning}
+            </div>
+          )}
+          {isFormAmbiguous && draft.photoTip && (
+            <div
+              data-ai-photo-tip="true"
+              className="rounded-[14px] px-3 py-2 bg-sky-500/12 border border-sky-400/45 text-[0.78rem] font-extrabold text-ink leading-[1.35]"
+            >
+              <span className="text-sky-400 font-black">💡 AI tip: </span>
+              <span>{draft.photoTip}</span>
+            </div>
+          )}
+          <button
+            id="btn-add-secondary-photo"
+            type="button"
+            disabled={isSaving}
+            onClick={onAddSecondaryPhoto}
+            data-highlighted={
+              isFormAmbiguous && !hasSecondaryPhoto ? 'true' : 'false'
+            }
+            className={`w-full min-h-[46px] rounded-[16px] px-3.5 py-2 text-[0.86rem] font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-60 ${
+              isFormAmbiguous && !hasSecondaryPhoto
+                ? 'border-2 border-sky-400 bg-sky-500/18 text-heading shadow-[0_3px_0_rgba(56,189,248,0.4)] hover:bg-sky-500/25'
+                : 'border border-highest/80 bg-surface text-ink hover:border-brand-yellow/65'
+            }`}
+          >
+            <SvgIcon name="ui-camera" className="w-5 h-5 shrink-0" />
+            <span>
+              {hasSecondaryPhoto
+                ? 'Odfotiť iný 2. uhol / bližšie'
+                : 'Pridať iný uhol / bližšie'}
+            </span>
+            {canUseFormFreeRetry && (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-400/40 text-[0.66rem] font-black leading-none shrink-0">
+                1× zadarmo
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
       {(!draft.isEditingExisting || draft.isReidentifying) &&
         (hasCustomKey || (isSignedIn && activeQuota)) && (
