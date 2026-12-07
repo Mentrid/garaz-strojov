@@ -107,6 +107,8 @@ import identifyHandler, {
   DAILY_LIMIT,
   ESCALATION_CONFIDENCE_THRESHOLD,
   normalizeConfidenceLevel,
+  normalizeStep1Confidence,
+  normalizeStep1Output,
   getEscalationReason,
   shouldEscalateToProModel,
   parseJsonSafely,
@@ -114,6 +116,7 @@ import identifyHandler, {
   sanitizeRebrickableApiKey,
   estimateBase64Kb,
   buildStep1VisionPrompt,
+  STEP1_VISION_SCHEMA,
 } from '../api/identify.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -4011,6 +4014,491 @@ test('api/identify.js handles optional cropImageBase64 in Step 1, stays 100% bac
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
   }
 });
+
+test('Step 1 Evidence-First schema ordering, Central European regional context, split confidence anti-hallucination suppression, and backwards compatibility', () => {
+  // 1. Strict Evidence-First property order in STEP1_VISION_SCHEMA
+  const topKeys = Object.keys(STEP1_VISION_SCHEMA.properties);
+  assert.deepEqual(topKeys.slice(0, 4), [
+    'visibleText',
+    'visualCues',
+    'scaleAssessment',
+    'confidence',
+  ]);
+  assert.equal(STEP1_VISION_SCHEMA.properties.visibleText.type, 'ARRAY');
+  assert.deepEqual(
+    Object.keys(STEP1_VISION_SCHEMA.properties.visualCues.properties),
+    ['chassis', 'workTool', 'dominantColor', 'environment']
+  );
+  assert.deepEqual(
+    Object.keys(STEP1_VISION_SCHEMA.properties.confidence.properties),
+    ['typeConfidence', 'brandConfidence', 'modelConfidence']
+  );
+
+  // 2. Prompt includes Evidence-First guidance, anti-hallucination rule, and SK/Central Europe brands
+  const prompt = buildStep1VisionPrompt({ hasFocusCrop: true });
+  for (const expectedToken of [
+    'visibleText',
+    'visualCues',
+    'scaleAssessment',
+    'typeConfidence',
+    'brandConfidence',
+    'modelConfidence',
+    'Tatra',
+    'Locust (UNC)',
+    'Wacker Neuson',
+    'Kramer',
+    'Multicar',
+    'Bucher',
+    'Aebi',
+    'Zetor',
+    'LKT',
+    'PistenBully',
+    'Prinoth',
+    'Bruder',
+    'Siku',
+    'Lena',
+  ]) {
+    assert.ok(
+      prompt.includes(expectedToken),
+      `Expected Step 1 prompt to contain "${expectedToken}"`
+    );
+  }
+
+  // 3. Split confidence normalization
+  assert.deepEqual(
+    normalizeStep1Confidence(
+      { typeConfidence: 'high', brandConfidence: 'high', modelConfidence: 'high' },
+      true
+    ),
+    {
+      typeConfidence: 'high',
+      brandConfidence: 'high',
+      modelConfidence: 'high',
+      overall: 'high',
+    }
+  );
+  assert.deepEqual(
+    normalizeStep1Confidence(
+      { typeConfidence: 'high', brandConfidence: 'high', modelConfidence: 'low' },
+      true
+    ),
+    {
+      typeConfidence: 'high',
+      brandConfidence: 'high',
+      modelConfidence: 'low',
+      overall: 'medium',
+    }
+  );
+  assert.deepEqual(
+    normalizeStep1Confidence(
+      { typeConfidence: 'high', brandConfidence: 'low', modelConfidence: 'low' },
+      true
+    ),
+    {
+      typeConfidence: 'high',
+      brandConfidence: 'low',
+      modelConfidence: 'low',
+      overall: 'low',
+    }
+  );
+
+  // Backwards compatibility with legacy scalar string or missing confidence
+  assert.deepEqual(normalizeStep1Confidence('high', true), {
+    typeConfidence: 'high',
+    brandConfidence: 'high',
+    modelConfidence: 'high',
+    overall: 'high',
+  });
+  assert.deepEqual(normalizeStep1Confidence(undefined, true), {
+    typeConfidence: 'medium',
+    brandConfidence: 'medium',
+    modelConfidence: 'medium',
+    overall: 'medium',
+  });
+  assert.deepEqual(normalizeStep1Confidence('high', false), {
+    typeConfidence: 'low',
+    brandConfidence: 'low',
+    modelConfidence: 'low',
+    overall: 'low',
+  });
+
+  // 4. Anti-hallucination: brandConfidence === 'low' clears guessed brand, model & exactName
+  const lowBrandOut = normalizeStep1Output({
+    visibleText: [],
+    visualCues: {
+      chassis: 'gumené pásy',
+      workTool: 'podkopová lyžica',
+      dominantColor: 'žltá',
+      environment: 'stavenisko',
+    },
+    scaleAssessment: 'Skutočný stroj – hrubá hlina, kovové hydraulické hadice.',
+    confidence: {
+      typeConfidence: 'high',
+      brandConfidence: 'low',
+      modelConfidence: 'low',
+    },
+    isMachine: true,
+    isToyOrModel: false,
+    machineType: 'pásové rýpadlo',
+    brand: 'CAT',
+    model: '320',
+    exactName: 'CAT 320',
+  });
+  assert.equal(lowBrandOut.brand, '');
+  assert.equal(lowBrandOut.model, '');
+  assert.equal(lowBrandOut.exactName, '');
+  assert.equal(lowBrandOut.confidence, 'low');
+  assert.equal(lowBrandOut._suppressedBrand, true);
+
+  // 5. Anti-hallucination: modelConfidence === 'low' keeps brand but clears guessed model
+  const lowModelOut = normalizeStep1Output({
+    visibleText: ['WACKER NEUSON', 'wacker neuson'],
+    visualCues: {
+      chassis: 'gumené pásy',
+      workTool: 'lyžica',
+      dominantColor: 'žltá',
+      environment: 'asfalt',
+    },
+    scaleAssessment: 'Skutočný minibager na stavbe.',
+    confidence: {
+      typeConfidence: 'high',
+      brandConfidence: 'high',
+      modelConfidence: 'low',
+    },
+    isMachine: true,
+    isToyOrModel: false,
+    machineType: 'pásový minibager',
+    brand: 'Wacker Neuson',
+    model: 'EZ50',
+    exactName: 'Wacker Neuson EZ50',
+  });
+  assert.deepEqual(lowModelOut.visibleText, ['WACKER NEUSON']);
+  assert.equal(lowModelOut.brand, 'Wacker Neuson');
+  assert.equal(lowModelOut.model, '');
+  assert.equal(lowModelOut.exactName, 'Wacker Neuson');
+  assert.equal(lowModelOut.confidence, 'medium');
+  assert.equal(lowModelOut._suppressedModel, true);
+
+  // 6. Legacy Step 1 object without visibleText / visualCues / scaleAssessment stays compatible
+  const legacyStep1 = normalizeStep1Output({
+    isMachine: true,
+    isToyOrModel: false,
+    brand: 'JCB',
+    model: '4CX',
+    exactName: 'JCB 4CX',
+    machineType: 'traktor bager',
+    confidence: 'high',
+    visualNotes: 'JCB 4CX s prednou lopatou a podkopom.',
+  });
+  assert.deepEqual(legacyStep1.visibleText, []);
+  assert.equal(legacyStep1.brand, 'JCB');
+  assert.equal(legacyStep1.model, '4CX');
+  assert.equal(legacyStep1.exactName, 'JCB 4CX');
+  assert.equal(legacyStep1.confidence, 'high');
+  assert.deepEqual(legacyStep1.confidenceBreakdown, {
+    typeConfidence: 'high',
+    brandConfidence: 'high',
+    modelConfidence: 'high',
+  });
+});
+
+test('api/identify.js enforces Step 2 anti-hallucination when brandConfidence/modelConfidence is low and exposes visibleText + confidenceBreakdown to diagnostics UI', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-evidence-first-key-123';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader: (k, v) => {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  let scenarioResponses = [];
+  const recordedStep2Prompts = [];
+  let callIndex = 0;
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'evidence-tester', email: 'ipistej@gmail.com' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      const parsedBody = JSON.parse(init?.body || '{}');
+      const parts = parsedBody?.contents?.[0]?.parts || [];
+      if (!parts.some((p) => Boolean(p?.inlineData))) {
+        recordedStep2Prompts.push(parts[0]?.text || '');
+      }
+      const nextPayload = scenarioResponses[callIndex++];
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify(nextPayload) }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${u}`);
+  };
+
+  try {
+    // Scenario 1: brandConfidence === 'low' -> even if BOTH Step 1 and Step 2 try to guess CAT,
+    // backend deterministically strips brand & model and keeps generic Slovak type name.
+    callIndex = 0;
+    scenarioResponses = [
+      {
+        visibleText: [],
+        visualCues: {
+          chassis: 'oceľové pásy',
+          workTool: 'podkopová lyžica',
+          dominantColor: 'žltá',
+          environment: 'hlina na stavbe',
+        },
+        scaleAssessment: 'Skutočný bager podľa veľkosti hliny a budov v pozadí.',
+        confidence: {
+          typeConfidence: 'high',
+          brandConfidence: 'low',
+          modelConfidence: 'low',
+        },
+        isMachine: true,
+        isToyOrModel: false,
+        machineType: 'pásové rýpadlo',
+        brand: 'CAT',
+        model: '320',
+        exactName: 'CAT 320',
+        visualNotes: 'Žltý pásový bager z diaľky bez čitateľného loga.',
+      },
+      {
+        visualClues: {
+          markingsAndLogos: 'Bez čitateľných nápisov',
+          colorSchemeAndDesign: 'Žltá karoséria',
+          chassisAndWorkPart: 'Oceľové pásy a podkopová lyžica',
+          environmentAndScale: 'Skutočný bager na stavenisku',
+        },
+        brand: 'Caterpillar',
+        model: '320',
+        name: 'Caterpillar 320',
+        exactName: 'Caterpillar 320',
+        status: 'ok',
+        confidence: 'low',
+        retryHint: '',
+        isMachine: true,
+        group: 'stavba',
+        category: 'Bagre',
+        isToyOrModel: false,
+        isExactReplica: false,
+        originalMachineName: '',
+        toyManufacturer: '',
+        toyDimensions: '',
+        legoSeries: null,
+        legoSetNumber: null,
+        legoReleaseYear: null,
+        legoInfo: null,
+        detectedObjectLabel: 'pásové rýpadlo',
+        categoryEmoji: '🚜',
+        colorName: 'žltá',
+        colorHex: '#FFB800',
+        shortDescription: 'Silný pásový bager kope veľkú jamu na stavbe!',
+        detailedDescription: 'Na oceľových pásoch sa ľahko pohybuje po hline.',
+        chassis: 'Pásový',
+        weight: '20 t',
+        capacityOrReach: '1,0 m³',
+        stats: [
+          { label: 'Výkon motora', value: '160 HP', stars: 3 },
+          { label: 'Hmotnosť', value: '20 t', stars: 3 },
+          { label: 'Objem lyžice', value: '1,0 m³', stars: 3 },
+        ],
+      },
+    ];
+
+    const resLowBrand = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resLowBrand
+    );
+
+    assert.equal(resLowBrand.out.statusCode, 200);
+    assert.equal(resLowBrand.out.body.result.brand, '');
+    assert.equal(resLowBrand.out.body.result.model, '');
+    assert.equal(resLowBrand.out.body.result.exactName, 'Pásové rýpadlo');
+    assert.equal(resLowBrand.out.body.result.name, 'Pásové rýpadlo');
+    assert.equal(resLowBrand.out.body.confidence, 'low');
+    assert.deepEqual(resLowBrand.out.body.confidenceBreakdown, {
+      typeConfidence: 'high',
+      brandConfidence: 'low',
+      modelConfidence: 'low',
+    });
+    assert.deepEqual(resLowBrand.out.body.visibleText, []);
+    assert.match(recordedStep2Prompts[0], /ZÁKAZ VYMÝŠĽANIA ZNAČKY/);
+
+    // Scenario 2: brandConfidence === 'high', modelConfidence === 'low' -> keeps Zetor, suppresses guessed 7745
+    callIndex = 0;
+    scenarioResponses = [
+      {
+        visibleText: ['ZETOR'],
+        visualCues: {
+          chassis: 'kolesá (2 nápravy, zadné veľké)',
+          workTool: 'trojbodový záves',
+          dominantColor: 'červená',
+          environment: 'pole',
+        },
+        scaleAssessment: 'Skutočný poľnohospodársky traktor na poli.',
+        confidence: {
+          typeConfidence: 'high',
+          brandConfidence: 'high',
+          modelConfidence: 'low',
+        },
+        isMachine: true,
+        isToyOrModel: false,
+        machineType: 'poľnohospodársky traktor',
+        brand: 'Zetor',
+        model: '7745',
+        exactName: 'Zetor 7745',
+        visualNotes: 'Červený traktor Zetor s čitateľným logom na kapote.',
+      },
+      {
+        visualClues: {
+          markingsAndLogos: 'ZETOR',
+          colorSchemeAndDesign: 'Červený traktor Zetor',
+          chassisAndWorkPart: 'Kolesový traktor s veľkými zadnými kolesami',
+          environmentAndScale: 'Skutočný traktor na poli',
+        },
+        brand: 'Zetor',
+        model: '7745',
+        name: 'Zetor 7745',
+        exactName: 'Zetor 7745',
+        status: 'ok',
+        confidence: 'medium',
+        retryHint: '',
+        isMachine: true,
+        group: 'pole-les',
+        category: 'Traktory',
+        isToyOrModel: false,
+        isExactReplica: false,
+        originalMachineName: '',
+        toyManufacturer: '',
+        toyDimensions: '',
+        legoSeries: null,
+        legoSetNumber: null,
+        legoReleaseYear: null,
+        legoInfo: null,
+        detectedObjectLabel: 'poľnohospodársky traktor',
+        categoryEmoji: '🚜',
+        colorName: 'červená',
+        colorHex: '#DC2626',
+        shortDescription: 'Červený traktor Zetor pomáha na poli!',
+        detailedDescription: 'Má veľké zadné kolesá, aby neuviazol v blate.',
+        chassis: 'Kolesový 4×4',
+        weight: '4 t',
+        capacityOrReach: '4 t',
+        stats: [
+          { label: 'Výkon motora', value: '80 HP', stars: 3 },
+          { label: 'Hmotnosť', value: '4 t', stars: 2 },
+          { label: 'Ťažná sila', value: '4 t', stars: 3 },
+        ],
+      },
+    ];
+
+    const resLowModel = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resLowModel
+    );
+
+    assert.equal(resLowModel.out.statusCode, 200);
+    assert.equal(resLowModel.out.body.result.brand, 'Zetor');
+    assert.equal(resLowModel.out.body.result.model, '');
+    assert.equal(resLowModel.out.body.result.exactName, 'Zetor');
+    assert.equal(resLowModel.out.body.confidence, 'medium');
+    assert.deepEqual(resLowModel.out.body.visibleText, ['ZETOR']);
+    assert.deepEqual(resLowModel.out.body.confidenceBreakdown, {
+      typeConfidence: 'high',
+      brandConfidence: 'high',
+      modelConfidence: 'low',
+    });
+
+    // Diagnostics normalization preserves visibleText & confidenceBreakdown AND stays backwards-compatible
+    const diagNew = normalizeAiDiagnostics({
+      modelUsed: 'gemini-4-neon',
+      confidence: 'medium',
+      confidenceBreakdown: resLowModel.out.body.confidenceBreakdown,
+      visibleText: resLowModel.out.body.visibleText,
+      visualClues: 'Nápisy a logá: ZETOR',
+    });
+    assert.deepEqual(diagNew.confidenceBreakdown, {
+      typeConfidence: 'high',
+      brandConfidence: 'high',
+      modelConfidence: 'low',
+    });
+    assert.deepEqual(diagNew.visibleText, ['ZETOR']);
+
+    const diagLegacy = normalizeAiDiagnostics({
+      modelUsed: 'gemini-4-neon',
+      confidence: 'high',
+      visualClues: 'Legacy záznam bez rozdelenej istoty',
+    });
+    assert.equal(diagLegacy.confidence, 'high');
+    assert.equal(diagLegacy.confidenceBreakdown, undefined);
+    assert.equal(diagLegacy.visibleText, undefined);
+
+    // UI source checks for AiDiagnosticsPanel.jsx
+    const diagPanelSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+      'utf8'
+    );
+    assert.match(diagPanelSrc, /data-ai-confidence-breakdown/);
+    assert.match(diagPanelSrc, /data-ai-type-confidence/);
+    assert.match(diagPanelSrc, /data-ai-brand-confidence/);
+    assert.match(diagPanelSrc, /data-ai-model-confidence/);
+    assert.match(diagPanelSrc, /data-ai-visible-text/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+  }
+});
+
 
 
 

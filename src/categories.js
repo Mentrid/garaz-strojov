@@ -899,8 +899,41 @@ function normalizeInputImagesDiagnostics(raw) {
   };
 }
 
+function normalizeConfidenceBreakdown(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const pickLevel = (val) => {
+    if (typeof val !== 'string') return null;
+    const clean = val.trim().toLowerCase();
+    return clean === 'high' || clean === 'medium' || clean === 'low' ? clean : null;
+  };
+  const typeConfidence = pickLevel(raw.typeConfidence);
+  const brandConfidence = pickLevel(raw.brandConfidence);
+  const modelConfidence = pickLevel(raw.modelConfidence);
+  if (!typeConfidence && !brandConfidence && !modelConfidence) return null;
+  return {
+    typeConfidence: typeConfidence || 'medium',
+    brandConfidence: brandConfidence || 'low',
+    modelConfidence: modelConfidence || 'low',
+  };
+}
+
+function normalizeVisibleTextList(raw) {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const clean = String(item ?? '').replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
 /**
- * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `visualClues`, `rebrickableStatus`, `inputImages`)
+ * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `confidenceBreakdown`, `visibleText`, `visualClues`, `rebrickableStatus`, `inputImages`)
  * z objektu odpovede API, draftu alebo uloženého stroja/fotografie.
  * Ak záznam nemá diagnostické údaje (napr. staršie stroje pred pridaním funkcie), vráti `null`.
  */
@@ -932,6 +965,16 @@ export function normalizeAiDiagnostics(source) {
     base.status ?? source.status ?? 'ok'
   );
 
+  const confidenceBreakdown = normalizeConfidenceBreakdown(
+    base.confidenceBreakdown ??
+      source.confidenceBreakdown ??
+      source.pipeline?.step1?.confidenceBreakdown
+  );
+
+  const visibleText = normalizeVisibleTextList(
+    base.visibleText ?? source.visibleText ?? source.pipeline?.step1?.visibleText
+  );
+
   const rawNotes = base.diagnosticNotes ?? source.diagnosticNotes;
   const diagnosticNotes = Array.isArray(rawNotes)
     ? rawNotes.map((n) => String(n || '').trim()).filter(Boolean)
@@ -952,6 +995,8 @@ export function normalizeAiDiagnostics(source) {
     modelUsed: modelUsed || 'neznámy model',
     escalated: Boolean(base.escalated ?? source.escalated),
     confidence,
+    ...(confidenceBreakdown ? { confidenceBreakdown } : {}),
+    ...(visibleText !== null ? { visibleText } : {}),
     visualClues: visualCluesText,
     ...(visualCluesDetails ? { visualCluesDetails } : {}),
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),

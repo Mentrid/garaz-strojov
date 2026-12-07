@@ -445,49 +445,126 @@ export function buildStep1VisionPrompt({ hasFocusCrop = false } = {}) {
     ? `\nVSTUPNÉ OBRÁZKY (2 zábery z jednej fotografie):\n- Obrázok 1 (celý záber): slúži na určenie celkového typu stroja, podvozku, pracovnej nadstavby, mierky a prostredia (skutočný stroj vs. hračka).\n- Obrázok 2 (Focus Crop – priblížený detail stredu tej istej fotky): použi ho na presné prečítanie loga výrobcu, značky, čísla modelu a typových štítkov/nápisov na stroji. Oba obrázky zobrazujú ten istý stroj.\n`
     : '';
 
-  return `Si expert na presnú vizuálnu identifikáciu stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských a zimných pracovných strojov (a ich fyzických 3D hračiek/makiet ako Bruder, SIKU, LEGO Technic).
+  return `Si expert na presnú vizuálnu identifikáciu stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských a zimných pracovných strojov (a ich fyzických 3D hračiek/makiet ako Bruder, Siku, LEGO, Lena).
 ${focusCropBlock}
-Tvoja JEDINÁ úloha v tomto kroku je maximálne presne určiť, či je na fotke pracovný stroj, či ide o hračku/model, a identifikovať PÔVODNÉHO VÝROBCU (brand), PRESNÝ MODEL (model) a TYP STROJA (machineType).
+Tvoja úloha je postupovať STRIKTNE OD VIZUÁLNYCH DÔKAZOV K ZÁVERU (Evidence-First) a najprv zaznamenať len to, čo na fotke skutočne vidíš, až potom určiť typ stroja, pôvodného výrobcu (brand) a presný model (model).
 
-PRÍSNE PRAVIDLÁ:
-1. NAJPRV vyplň "visualNotes" (stručný technický rozbor):
-   - Všetky čitateľné nápisy, logá a výrobné štítky.
-   - Hlavná viditeľná farba stroja z fotky.
-   - Konštrukčné detaily: tvar kabíny a dverí, profil kapoty a vetracích mriežok, tvar protizávažia (zero-tail vs. klasické), geometria a výrezy na ramene, podvozok (gumené/oceľové pásy vs. kolesá, počet náprav) a hlavné pracovné náradie/nadstavba (predná lopata + zadný podkop = traktor bager, miešací bubon, cisterna, radlica, tiltrotátor, lyžica, žeriav).
-   - Prostredie a mierka (skutočný exteriér vs. interiér/koberec/stôl/plastové spoje = hračka; alebo fotka obrazovky/monitoru/2D obrázka).
+POSTUP A POVINNÉ PORADIE POLÍ (EVIDENCE-FIRST):
+1. "visibleText" (pole string[]):
+   - Vypíš VÝHRADNE presné nápisy, čísla, výrobné štítky a logá, ktoré na stroji skutočne a čitateľne vidíš (napr. ["JCB", "4CX"], ["ZETOR", "7745"], ["LOXAM"]).
+   - NIKDY si nápisy nedomýšľaj ani nedopĺňaj nečitateľné znaky. Ak na fotke nie je žiadny čitateľný text/logo, vráť prázdne pole [].
 
-2. PRAVIDLO „TVAR NAD FARBOU“ — POŽIČOVNE STROJOV:
-   - ÚPLNE IGNORUJ firemné farby a polepy požičovní ako LOXAM (červená), RAMIRENT (sivá/modrá), BOELS (oranžová), Kiloutou (žltá/červená), Loxam, Boels, Ramirent a pod.!
-   - Do polí "brand", "model" a "exactName" NIKDY nepíš názov požičovne (LOXAM/RAMIRENT/BOELS), pokiaľ sa dá konštrukčne určiť pôvodný výrobca!
-   - Urči pôvodného výrobcu a model (napr. Yanmar ViO57-6, Wacker Neuson EZ50, Kubota KX057-4, Takeuchi TB260, JCB 4CX, Caterpillar 320, Komatsu PC138US, Volvo ECR58, Bobcat E55, Liebherr, Hitachi, Zetor, Tatra) VÝHRADNE podľa konštrukčných detailov kabíny, kapoty, vetracích otvorov, protizávažia, geometrie ramena, podvozku a malých výrobných štítkov.
+2. "visualCues" (objekt objektívnych pozorovaní):
+   - "chassis": podvozok (gumené/oceľové pásy, kolesá + počet náprav, kĺbový podvozok, koľajnice).
+   - "workTool": hlavný pracovný nástroj/nadstavba (podkopová lyžica, predná lopata + zadný podkop = traktor bager, radlica, hák, žeriavové rameno, miešací bubon, cisterna, kosačka, lis na odpad, tiltrotátor).
+   - "dominantColor": dominantná viditeľná farba stroja z fotky.
+   - "environment": prostredie (stavenisko, asfalt, hlina, pole, les, zjazdovka, pieskovisko, koberec, stôl, interiér, obrazovka).
 
-3. KEDY NASTAVIŤ "isMachine": false:
-   - Ak na fotke NIE JE pracovný stroj ani jeho 3D hračka (napr. bežné osobné auto, SUV, bežná dodávka bez pracovnej nadstavby, človek/tvár, zviera, nábytok, jedlo), ALEBO ak ide o odfotenú obrazovku/monitor/2D tlačený obrázok, ALEBO je fotka príliš rozmazaná na rozpoznanie → nastav "isMachine": false, "isToyOrModel": false, "brand": "", "model": "", "exactName": "", "machineType": "", "confidence": "low".
-   - Ochrana súkromia: pri človeku/tvári neopisuj osobu, uveď iba "nie je pracovný stroj".
+3. "scaleAssessment" (skutočný stroj vs. hračka/model):
+   - Vyhodnoť mierku na základe okolia, textúry podkladu (zrnká piesku, koberec, drevený stôl, dlažba, detská ruka vs. skutočný asfalt, hlina, budovy, stromy), hrúbky a lesku plastových dielov, viditeľných skrutiek/spojov a detailov hydrauliky.
+   - Daj si obzvlášť pozor na odlíšenie kvalitných hračiek (Bruder, Siku, LEGO, Lena) fotených vonku na pieskovisku alebo tráve od skutočných strojov!
 
-4. PRAVOPIS A NÁZOV:
-   - "exactName": čistá značka + model (napr. "Yanmar ViO57-6", "JCB 4CX") alebo iba značka ("Wacker Neuson"), bez všeobecného typu stroja, ak je značka známa.
-   - "confidence": "high" (čitateľný OEM štítok alebo jednoznačný model), "medium" (spoľahlivá značka, model orientačný), "low" (prelakovaný stroj bez OEM štítku alebo neistý výrobca/model).
-   - Nikdy nepoužívaj nesprávny tvar „traktorbagor“ – vždy „traktor bager“.
+4. "confidence" (rozdelená istota: "high" | "medium" | "low"):
+   - "typeConfidence": istota určenia typu/kategórie stroja.
+   - "brandConfidence": istota určenia pôvodného výrobcu/značky (bez čitateľného loga alebo jednoznačného konštrukčného znaku značky MUSÍ byť "low").
+   - "modelConfidence": istota určenia presného číselného/typového označenia modelu (bez jasného označenia alebo jednoznačného rozpoznania generácie MUSÍ byť "low").
 
-5. HRAČKY ZNAČKY LEGO ("isToyOrModel": true a značka je LEGO):
-   - Ak rozpoznáš stavebnicu LEGO (napr. LEGO City, LEGO Technic, LEGO Duplo, LEGO Creator), doplň:
-     * "legoSeries": názov série/sady bez slova „LEGO“ (napr. "City", "Technic", "Duplo", "Creator"),
-     * "legoSetNumber": presné číslo setu (napr. "60420"), IBA ak je spoľahlivo rozpoznateľné; ak si nie si istý, vráť null (NEHÁDAJ!),
-     * "legoReleaseYear": rok uvedenia sady na trh ako celé číslo (napr. 2026), IBA ak je spoľahlivo určiteľný (napr. séria a dizajn jasne zodpovedajú sade ako City 2026); ak si rokom nie si istý, vráť null (NEHÁDAJ!),
-     * "legoSearchQuery": krátke anglické kľúčové slová pre vyhľadávanie v LEGO katalógu Rebrickable (napr. "yellow construction excavator", "dump truck", "cement mixer", "bulldozer"), BEZ slova "LEGO" a bez názvu série.
-   - Ak stroj NIE JE hračka značky LEGO, nastav "legoSeries": null, "legoSetNumber": null, "legoReleaseYear": null, "legoSearchQuery": null.
+PRÍSNE PRAVIDLO PROTI HALUCINÁCIÁM (ZÁVÄZNÉ):
+- Ak "brandConfidence" === "low", pole "brand" NECHAJ PRÁZDNE ("") a pole "model" NECHAJ PRÁZDNE ("")! NIKDY netipuj značku len podľa farby (napr. NEHÁDAJ automaticky CAT pri každom žltom stroji ani John Deere pri každom zelenom traktore).
+- Ak "modelConfidence" === "low", pole "model" NECHAJ PRÁZDNE ("") — NIKDY nevymýšľaj presné číslo modelu!
+- Ak "brandConfidence" === "low", nechaj prázdne aj "exactName" (""). Ak je značka spoľahlivá ("high" alebo "medium"), ale "modelConfidence" === "low", do "exactName" uveď IBA samotnú značku (napr. "Wacker Neuson").
+
+REGIONÁLNY KONTEXT (SLOVENSKO / STREDNÁ EURÓPA):
+Fotky pochádzajú primárne zo Slovenska a strednej Európy — nezamieňaj európsku techniku s americkými značkami! Bežne sa tu vyskytujú:
+- Stavebné a komunálne: Tatra, Locust (UNC), Wacker Neuson, Kramer, Liebherr, JCB, CAT, Volvo, Komatsu, Kubota, Takeuchi, Bobcat, Multicar, Bucher, Aebi, MAN, Mercedes-Benz, Iveco, Scania.
+- Poľnohospodárske a lesné: Zetor, LKT, John Deere, Claas, Fendt, New Holland, Case IH, Massey Ferguson, Deutz-Fahr, Valtra.
+- Zimná technika: PistenBully, Prinoth.
+- Hračky: LEGO (City, Technic, Duplo), Bruder, Siku, Lena.
+
+ĎALŠIE PRAVIDLÁ:
+- PRAVIDLO „TVAR NAD FARBOU“ — POŽIČOVNE STROJOV:
+  * ÚPLNE IGNORUJ firemné farby a polepy požičovní ako LOXAM (červená), RAMIRENT (sivá/modrá), BOELS (oranžová), Kiloutou (žltá/červená).
+  * Do polí "brand", "model" a "exactName" NIKDY nepíš názov požičovne (LOXAM/RAMIRENT/BOELS)! Ak pôvodného výrobcu nevieš spoľahlivo určiť podľa konštrukcie kabíny, kapoty, vetracích mriežok, protizávažia a ramena, nastav "brandConfidence": "low" a "brand": "".
+- KEDY NASTAVIŤ "isMachine": false:
+  * Ak na fotke NIE JE pracovný stroj ani jeho 3D hračka (bežné osobné auto, SUV, bežná dodávka bez pracovnej nadstavby, človek/tvár, zviera, nábytok, jedlo), ALEBO ide o odfotenú obrazovku/monitor/2D tlačený obrázok, ALEBO je fotka príliš rozmazaná → nastav "isMachine": false, "isToyOrModel": false, "brand": "", "model": "", "exactName": "", "machineType": "", "confidence": {"typeConfidence": "low", "brandConfidence": "low", "modelConfidence": "low"}.
+  * Ochrana súkromia: pri človeku/tvári neopisuj osobu, uveď iba "nie je pracovný stroj".
+- PRAVOPIS: Nikdy nepoužívaj nesprávny tvar „traktorbagor“ – vždy „traktor bager“.
+- HRAČKY ZNAČKY LEGO ("isToyOrModel": true a značka je LEGO):
+  * Ak rozpoznáš stavebnicu LEGO (napr. LEGO City, LEGO Technic, LEGO Duplo, LEGO Creator), doplň:
+    - "legoSeries": názov série/sady bez slova „LEGO“ (napr. "City", "Technic", "Duplo", "Creator"),
+    - "legoSetNumber": presné číslo setu (napr. "60420"), IBA ak je spoľahlivo rozpoznateľné; inak null (NEHÁDAJ!),
+    - "legoReleaseYear": rok uvedenia sady na trh ako celé číslo (napr. 2026), IBA ak je spoľahlivo určiteľný; inak null (NEHÁDAJ!),
+    - "legoSearchQuery": krátke anglické kľúčové slová pre vyhľadávanie v LEGO katalógu Rebrickable (napr. "yellow construction excavator", "dump truck", "cement mixer", "bulldozer"), BEZ slova "LEGO" a bez názvu série.
+  * Ak stroj NIE JE hračka značky LEGO, nastav "legoSeries": null, "legoSetNumber": null, "legoReleaseYear": null, "legoSearchQuery": null.
 
 Vráť ČISTÝ JSON podľa schémy.`;
 }
 
-const STEP1_VISION_SCHEMA = {
+export const STEP1_VISION_SCHEMA = {
   type: 'OBJECT',
   properties: {
-    visualNotes: {
+    visibleText: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+      description:
+        '1. POLE (Evidence-First): zoznam presných nápisov, čísel, kódov a log, ktoré na stroji skutočne a čitateľne vidíš. Bez domýšľania; ak nič nie je čitateľné, vráť [].',
+    },
+    visualCues: {
+      type: 'OBJECT',
+      description:
+        '2. POLE (Evidence-First): stručné vizuálne pozorovania podvozku, pracovného nástroja, dominantnej farby a prostredia.',
+      properties: {
+        chassis: {
+          type: 'STRING',
+          description:
+            'Podvozok stroja (kolesá / gumené alebo oceľové pásy / koľajnice / počet náprav).',
+        },
+        workTool: {
+          type: 'STRING',
+          description:
+            'Hlavný pracovný nástroj alebo nadstavba (lyžica, predná lopata + zadný podkop, radlica, hák, žeriav, miešací bubon, kosačka, cisterna, lis na odpad a pod.).',
+        },
+        dominantColor: {
+          type: 'STRING',
+          description: 'Dominantná viditeľná farba stroja z fotky.',
+        },
+        environment: {
+          type: 'STRING',
+          description:
+            'Prostredie záberu (stavenisko, asfalt, hlina, pole, les, zjazdovka, pieskovisko, koberec, stôl, interiér, obrazovka).',
+        },
+      },
+      required: ['chassis', 'workTool', 'dominantColor', 'environment'],
+    },
+    scaleAssessment: {
       type: 'STRING',
       description:
-        'Stručný technický popis čitateľných nápisov/štítkov, hlavnej viditeľnej farby, tvaru kabíny, kapoty, vetracích mriežok, protizávažia, ramena, podvozku, pracovného náradia a mierky/prostredia.',
+        '3. POLE (Evidence-First): vyhodnotenie, či ide o skutočný stroj alebo hračku/model podľa mierky okolia, textúry podkladu (piesok/koberec/stôl vs. asfalt/hlina), hrúbky plastových dielov a spojov.',
+    },
+    confidence: {
+      type: 'OBJECT',
+      description:
+        '4. POLE (Evidence-First): rozdelená miera istoty zvlášť pre typ stroja, značku a presný model.',
+      properties: {
+        typeConfidence: {
+          type: 'STRING',
+          enum: ['high', 'medium', 'low'],
+          description: 'Istota určenia typu/kategórie stroja ("high" | "medium" | "low").',
+        },
+        brandConfidence: {
+          type: 'STRING',
+          enum: ['high', 'medium', 'low'],
+          description:
+            'Istota určenia značky/výrobcu ("high" | "medium" | "low"). Ak značka nie je jasne overiteľná, MUSÍ byť "low".',
+        },
+        modelConfidence: {
+          type: 'STRING',
+          enum: ['high', 'medium', 'low'],
+          description:
+            'Istota určenia presného modelu ("high" | "medium" | "low"). Ak model nie je jasne overiteľný, MUSÍ byť "low".',
+        },
+      },
+      required: ['typeConfidence', 'brandConfidence', 'modelConfidence'],
     },
     isMachine: {
       type: 'BOOLEAN',
@@ -497,33 +574,32 @@ const STEP1_VISION_SCHEMA = {
     isToyOrModel: {
       type: 'BOOLEAN',
       description:
-        'true ak ide o fyzickú 3D hračku alebo zberateľský model (napr. Bruder, SIKU, LEGO Technic, interiér/koberec/plastové spoje), false pre skutočný stroj.',
-    },
-    brand: {
-      type: 'STRING',
-      description:
-        'Pôvodný výrobca stroja podľa konštrukcie a štítkov (napr. "Yanmar", "Wacker Neuson", "Kubota", "Takeuchi", "JCB", "Caterpillar", "Komatsu", "Volvo", "Zetor", "Tatra", pri LEGO hračke "LEGO"). NIKDY nie požičovňa (LOXAM, RAMIRENT, BOELS). Ak nerozpoznateľný, "".',
-    },
-    model: {
-      type: 'STRING',
-      description:
-        'Presné modelové označenie stroja (napr. "ViO57-6", "EZ50", "4CX", "PC138US", "TB216"), ak je spoľahlivo rozpoznateľné; inak "".',
-    },
-    exactName: {
-      type: 'STRING',
-      description:
-        'Čistá značka a model stroja (napr. "Yanmar ViO57-6", "JCB 4CX"), alebo iba značka ak model nie je istý. Bez všeobecného typu stroja, pokiaľ je značka známa.',
+        'true ak ide o fyzickú 3D hračku alebo zberateľský model (napr. Bruder, Siku, LEGO, Lena, interiér/koberec/pieskovisko s plastovými spojmi), false pre skutočný stroj.',
     },
     machineType: {
       type: 'STRING',
       description:
         'Presný slovenský typ stroja (napr. "pásové rýpadlo", "traktor bager", "čelný nakladač", "autodomiešavač", "cestný valec", "smetiarske auto", "poľnohospodársky traktor"). Nikdy nepoužívaj slovo "traktorbagor".',
     },
-    confidence: {
+    brand: {
       type: 'STRING',
-      enum: ['high', 'medium', 'low'],
       description:
-        'Úroveň istoty určenia pôvodnej značky a modelu: "high", "medium" alebo "low".',
+        'Pôvodný výrobca stroja podľa čitateľných nápisov a jednoznačnej konštrukcie (napr. "Tatra", "Locust", "Wacker Neuson", "Zetor", "LKT", "JCB", "Takeuchi", "Kubota", "Liebherr", pri LEGO hračke "LEGO"). NIKDY nie požičovňa (LOXAM, RAMIRENT, BOELS). Ak brandConfidence === "low", MUSÍ byť "" (netipuj!).',
+    },
+    model: {
+      type: 'STRING',
+      description:
+        'Presné modelové označenie stroja (napr. "ViO57-6", "EZ50", "4CX", "815", "7745", "TB216"), IBA ak modelConfidence nie je "low"; inak MUSÍ byť "" (nevymýšľaj!).',
+    },
+    exactName: {
+      type: 'STRING',
+      description:
+        'Čistá značka a model stroja (napr. "Yanmar ViO57-6", "JCB 4CX"), alebo iba značka ak modelConfidence === "low". Ak brandConfidence === "low", MUSÍ byť "".',
+    },
+    visualNotes: {
+      type: 'STRING',
+      description:
+        'Stručné technické zhrnutie detailov konštrukcie (tvar kabíny, kapoty, vetracích mriežok, protizávažia, geometrie ramena), ktoré dopĺňa visualCues a scaleAssessment.',
     },
     legoSeries: {
       type: 'STRING',
@@ -551,14 +627,17 @@ const STEP1_VISION_SCHEMA = {
     },
   },
   required: [
-    'visualNotes',
+    'visibleText',
+    'visualCues',
+    'scaleAssessment',
+    'confidence',
     'isMachine',
     'isToyOrModel',
+    'machineType',
     'brand',
     'model',
     'exactName',
-    'machineType',
-    'confidence',
+    'visualNotes',
   ],
 };
 
@@ -574,6 +653,15 @@ function buildTaxonomyLinesFromCategories() {
 
 function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
   const taxonomyLines = buildTaxonomyLinesFromCategories();
+  const brandConf = step1?.confidenceBreakdown?.brandConfidence || step1?.confidence || 'low';
+  const modelConf = step1?.confidenceBreakdown?.modelConfidence || step1?.confidence || 'low';
+  const brandForbiddenRule =
+    brandConf === 'low'
+      ? `   - ZÁKAZ VYMÝŠĽANIA ZNAČKY (brandConfidence === "low"): V Kroku 1 nebola značka spoľahlivo určená! MUSÍŠ nechať "brand": "" a "model": "" a NESMIEŠ dodatočne vymyslieť žiadnu značku (napr. CAT, JCB, Volvo). Do "name" a "exactName" daj iba čistý slovenský názov typu stroja z "machineType" (napr. "Pásové rýpadlo", "Traktor bager") bez vymyslenej značky.`
+      : modelConf === 'low'
+      ? `   - ZÁKAZ VYMÝŠĽANIA MODELU (modelConfidence === "low"): Značka je známa ("${step1.brand || ''}"), ale presný model nie je istý! MUSÍŠ nechať "model": "" a do "name" aj "exactName" uviesť iba samotnú značku bez vymysleného čísla modelu.`
+      : `   - Ponechaj "brand", "model", "name" a "exactName" z Kroku 1 (čistá značka + model, bez typu stroja; NIKDY názov požičovne Loxam/Boels/Ramirent ako značku, ak Krok 1 určil pôvodného výrobcu).`;
+
   let rebrickableSection = '';
   if (rebrickableInfo?.exactMatch) {
     const m = rebrickableInfo.exactMatch;
@@ -606,14 +694,14 @@ ${JSON.stringify(
     rebrickableSection = `
 KANDIDÁTI Z OFICIÁLNEHO LEGO KATALÓGU REBRICKABLE (VYHĽADANÍ PODĽA "${rebrickableInfo.query || ''}"):
 ${JSON.stringify(compactCandidates, null, 2)}
-- Porovnaj "visualNotes" z Kroku 1 s týmito kandidátmi z Rebrickable.
-- Ak niektorý kandidát JEDNOZNAČNE sedí na typ stroja, farbu a sériu z "visualNotes", použi PRESNE jeho "theme_name" ako "legoSeries", jeho "set_num" bez "-1" ako "legoSetNumber" a jeho "year" ako "legoReleaseYear".
+- Porovnaj "visibleText", "visualCues" a "visualNotes" z Kroku 1 s týmito kandidátmi z Rebrickable.
+- Ak niektorý kandidát JEDNOZNAČNE sedí na typ stroja, farbu a sériu z Kroku 1, použi PRESNE jeho "theme_name" ako "legoSeries", jeho "set_num" bez "-1" ako "legoSetNumber" a jeho "year" ako "legoReleaseYear".
 - Ak ŽIADNY z kandidátov jednoznačne nesedí, NEHÁDAJ — nastav "legoSetNumber": null a "legoReleaseYear": null (ponechaj iba "legoSeries", ak je istá).
 `;
   }
 
   return `Si milý a presný sprievodca pracovnými strojmi pre 3-ročné dieťa a odborník na taxonómiu aplikácie Garáž strojov.
-Na základe výsledku vizuálnej identifikácie z Kroku 1 zaraď stroj do presnej 2-úrovňovej kategórie a priprav slovenské texty, zaujímavosť a 3 porovnávacie štatistiky.
+Na základe výsledku vizuálnej identifikácie z Kroku 1 (vrátane "visibleText", "visualCues", "scaleAssessment" a rozdelenej istoty "confidenceBreakdown") zaraď stroj do presnej 2-úrovňovej kategórie a priprav slovenské texty, zaujímavosť a 3 porovnávacie štatistiky.
 
 VÝSLEDOK KROKU 1 (VIZUÁLNA IDENTIFIKÁCIA — ZÁVÄZNÝ PODKLAD):
 ${JSON.stringify(step1, null, 2)}
@@ -622,10 +710,14 @@ ZÁVÄZNÁ 2-ÚROVŇOVÁ TAXONÓMIA (src/categories.js — 4 skupiny → 20 podk
 ${taxonomyLines}
 
 PRÍSNE PRAVIDLÁ KATEGORIZÁCIE A TEXTOV:
-1. ZACHOVAJ IDENTIFIKÁCIU Z KROKU 1:
+1. ZACHOVAJ IDENTIFIKÁCIU A VIZUÁLNE DÔKAZY Z KROKU 1:
    - Ponechaj "status": "ok", "isMachine": true, "isToyOrModel": ${Boolean(step1.isToyOrModel)}, "confidence": "${step1.confidence || 'low'}".
-   - Ponechaj "brand", "model", "name" a "exactName" z Kroku 1 (čistá značka + model, bez typu stroja; NIKDY názov požičovne Loxam/Boels/Ramirent ako značku, ak Krok 1 určil pôvodného výrobcu).
-   - "visualClues": rozdeľ technický popis z "visualNotes" prehľadne do 4 polí ("markingsAndLogos", "colorSchemeAndDesign", "chassisAndWorkPart", "environmentAndScale").
+${brandForbiddenRule}
+   - "visualClues": naplň z dôkazov Kroku 1:
+     * "markingsAndLogos" z poľa "visibleText" (ak je prázdne, uveď že na stroji neboli čitateľné nápisy/logá),
+     * "colorSchemeAndDesign" z "visualCues.dominantColor" + "visualNotes",
+     * "chassisAndWorkPart" z "visualCues.chassis" + "visualCues.workTool",
+     * "environmentAndScale" z "visualCues.environment" + "scaleAssessment".
 2. HRANIČNÉ PRAVIDLÁ TAXONÓMIE:
    - TRAKTOR BAGER (predná nakladacia lopata + zadné podkopové rameno, napr. JCB 3CX/4CX, CAT 428) → VŽDY "group": "stavba", "category": "Bagre" (NIKDY "Traktory" ani "Nakladače"). Nikdy nepíš „traktorbagor“, vždy „traktor bager“.
    - NÁKLADNÉ AUTÁ SA RADIA PODĽA PRACOVNEJ NADSTAVBY:
@@ -635,13 +727,13 @@ PRÍSNE PRAVIDLÁ KATEGORIZÁCIE A TEXTOV:
      * snežná radlica / sypač → "mesto-zima" / "Snežné pluhy a sypače"
      * zametacie kefy / kropenie → "mesto-zima" / "Zametacie a čistiace autá"
 3. DETSKÉ TEXTY A ZAUJÍMAVOSŤ (SLOVENČINA):
-   - "shortDescription": 1 veselá, výstižná slovenská veta pre 3-ročné dieťa s presným typom stroja a jeho prácou.
+   - "shortDescription": 1 veselá, výstižná slovenská veta pre 3-ročné dieťa s presným typom stroja a jeho prácou (ak je "brandConfidence" === "low", nespomínaj vymyslenú značku).
    - "detailedDescription": pri skutočnom stroji 2–3 pútavé vety o častiach stroja, jeho práci a 1 milú zaujímavosť pre malého fanúšika strojov; pri presnej replike hračky 1–2 vety o skutočnej predlohe; pri bežnej hračke "".
-   - "colorName" a "colorHex": hlavná viditeľná farba stroja z "visualNotes" (platný 6-miestny HEX s #, napr. "#DC2626", "#FFB800").
+   - "colorName" a "colorHex": hlavná viditeľná farba stroja z "visualCues.dominantColor" / "visualNotes" (platný 6-miestny HEX s #, napr. "#DC2626", "#FFB800").
    - "detectedObjectLabel": krátky slovenský názov typu stroja z "machineType".
    - "retryHint": "".
 4. HRAČKY ("isToyOrModel": true) A LEGO SADY:
-   - Nastav "categoryEmoji": "🧸", prípadne "toyManufacturer" / "isExactReplica" / "originalMachineName" / "toyDimensions" z "visualNotes", a VŽDY prázdne "chassis": "", "weight": "", "capacityOrReach": "", "stats": [].
+   - Nastav "categoryEmoji": "🧸", prípadne "toyManufacturer" / "isExactReplica" / "originalMachineName" / "toyDimensions" z "scaleAssessment" / "visualNotes", a VŽDY prázdne "chassis": "", "weight": "", "capacityOrReach": "", "stats": [].
    - Pri LEGO hračke použi overené údaje z Rebrickable katalógu (ak sa našla jednoznačná zhoda), inak prenes z Kroku 1 polia "legoSeries", "legoSetNumber", "legoReleaseYear" bez vymýšľania chýbajúcich hodnôt a doplň formátovaný reťazec "legoInfo" (napr. "City 60420 (2024)", "City 2026" alebo "City"). Pre stroje a hračky, ktoré NIE sú LEGO, nastav všetky 4 polia ("legoSeries", "legoSetNumber", "legoReleaseYear", "legoInfo") na null.
 5. SKUTOČNÝ STROJ ("isToyOrModel": false) — PRESNE 3 POROVNÁVACIE ŠTATISTIKY ("stats"):
    - Prázdne hračkárske polia ("isExactReplica": false, "originalMachineName": "", "toyManufacturer": "", "toyDimensions": "") a LEGO polia na null ("legoSeries": null, "legoSetNumber": null, "legoReleaseYear": null, "legoInfo": null).
@@ -1091,6 +1183,207 @@ export function normalizeConfidenceLevel(rawConfidence, status = 'ok') {
     return 'low';
   }
   return status === 'ok' ? 'medium' : 'low';
+}
+
+function parseStrictConfidenceToken(value) {
+  if (typeof value !== 'string') return null;
+  const clean = value.trim().toLowerCase();
+  return clean === 'high' || clean === 'medium' || clean === 'low' ? clean : null;
+}
+
+export function normalizeStep1Confidence(rawConfidence, isMachine = true) {
+  if (!isMachine) {
+    return {
+      typeConfidence: 'low',
+      brandConfidence: 'low',
+      modelConfidence: 'low',
+      overall: 'low',
+    };
+  }
+
+  if (rawConfidence && typeof rawConfidence === 'object' && !Array.isArray(rawConfidence)) {
+    const fallbackOverall = parseStrictConfidenceToken(rawConfidence.overall);
+    const typeConfidence =
+      parseStrictConfidenceToken(rawConfidence.typeConfidence) ||
+      fallbackOverall ||
+      'medium';
+    const brandConfidence =
+      parseStrictConfidenceToken(rawConfidence.brandConfidence) ||
+      fallbackOverall ||
+      'low';
+    const modelConfidence =
+      parseStrictConfidenceToken(rawConfidence.modelConfidence) ||
+      fallbackOverall ||
+      'low';
+
+    let overall = 'medium';
+    if (typeConfidence === 'low' || brandConfidence === 'low') {
+      overall = 'low';
+    } else if (
+      typeConfidence === 'high' &&
+      brandConfidence === 'high' &&
+      modelConfidence === 'high'
+    ) {
+      overall = 'high';
+    }
+
+    return {
+      typeConfidence,
+      brandConfidence,
+      modelConfidence,
+      overall,
+    };
+  }
+
+  // 100 % backwards compatibility for legacy scalar string/number/missing confidence
+  const legacyLevel = normalizeConfidenceLevel(rawConfidence, 'ok');
+  return {
+    typeConfidence: legacyLevel,
+    brandConfidence: legacyLevel,
+    modelConfidence: legacyLevel,
+    overall: legacyLevel,
+  };
+}
+
+export function normalizeStep1VisibleText(rawVisibleText) {
+  if (!Array.isArray(rawVisibleText)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of rawVisibleText) {
+    const clean = fixTraktorBagerSpelling(String(item ?? '').replace(/\s+/g, ' ').trim());
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function normalizeStep1VisualCues(rawCues) {
+  const src = rawCues && typeof rawCues === 'object' && !Array.isArray(rawCues) ? rawCues : {};
+  return {
+    chassis: fixTraktorBagerSpelling(String(src.chassis || '').trim()),
+    workTool: fixTraktorBagerSpelling(String(src.workTool || '').trim()),
+    dominantColor: fixTraktorBagerSpelling(String(src.dominantColor || '').trim()),
+    environment: fixTraktorBagerSpelling(String(src.environment || '').trim()),
+  };
+}
+
+function capitalizeFirstLetter(value) {
+  const clean = String(value || '').trim();
+  if (!clean) return '';
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+export function normalizeStep1Output(s1Raw) {
+  const raw = s1Raw && typeof s1Raw === 'object' ? s1Raw : {};
+  const isMachine = Boolean(raw.isMachine);
+  const isToyOrModel = isMachine ? Boolean(raw.isToyOrModel) : false;
+
+  const visibleText = normalizeStep1VisibleText(raw.visibleText);
+  const visualCues = normalizeStep1VisualCues(raw.visualCues);
+  const scaleAssessment = fixTraktorBagerSpelling(String(raw.scaleAssessment || '').trim());
+
+  const confNorm = normalizeStep1Confidence(raw.confidence, isMachine);
+  const confidenceBreakdown = {
+    typeConfidence: confNorm.typeConfidence,
+    brandConfidence: confNorm.brandConfidence,
+    modelConfidence: confNorm.modelConfidence,
+  };
+
+  const rawBrand = fixTraktorBagerSpelling(String(raw.brand || '').trim());
+  const rawModel = fixTraktorBagerSpelling(String(raw.model || '').trim());
+  const rawExactName = fixTraktorBagerSpelling(String(raw.exactName || '').trim());
+  const machineType = isMachine
+    ? fixTraktorBagerSpelling(String(raw.machineType || '').trim())
+    : '';
+
+  // Anti-hallucination enforcement: suppress guessed brand when brandConfidence === 'low',
+  // and suppress guessed model when modelConfidence === 'low' (or brand is suppressed).
+  const suppressBrand = !isMachine || confidenceBreakdown.brandConfidence === 'low';
+  const suppressModel = suppressBrand || confidenceBreakdown.modelConfidence === 'low';
+
+  const brand = suppressBrand ? '' : rawBrand;
+  const model = suppressModel ? '' : rawModel;
+  const combinedBrandModel =
+    brand && model
+      ? model.toLowerCase().startsWith(brand.toLowerCase())
+        ? model
+        : `${brand} ${model}`
+      : brand || model;
+
+  const exactName = !isMachine || suppressBrand
+    ? ''
+    : suppressModel
+    ? brand
+    : rawExactName || combinedBrandModel;
+
+  const synthesizedNotes = [
+    visibleText.length > 0 ? `Nápisy: ${visibleText.join(', ')}` : '',
+    visualCues.dominantColor ? `Farba: ${visualCues.dominantColor}` : '',
+    visualCues.chassis ? `Podvozok: ${visualCues.chassis}` : '',
+    visualCues.workTool ? `Nástroj: ${visualCues.workTool}` : '',
+    visualCues.environment ? `Prostredie: ${visualCues.environment}` : '',
+    scaleAssessment ? `Mierka: ${scaleAssessment}` : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+
+  const visualNotes =
+    fixTraktorBagerSpelling(String(raw.visualNotes || '').trim()) || synthesizedNotes;
+
+  const legoMeta = normalizeLegoMetadata(
+    {
+      brand,
+      exactName,
+      name: exactName,
+      legoSeries: raw.legoSeries,
+      legoSetNumber: raw.legoSetNumber,
+      legoReleaseYear: raw.legoReleaseYear,
+    },
+    { isToyOrModel }
+  );
+
+  const legoSearchQuery =
+    isToyOrModel &&
+    typeof raw.legoSearchQuery === 'string' &&
+    raw.legoSearchQuery.trim()
+      ? raw.legoSearchQuery
+          .trim()
+          .replace(/\blego\b/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim() || null
+      : null;
+
+  return {
+    visibleText,
+    visualCues,
+    scaleAssessment,
+    confidenceBreakdown,
+    confidence: confNorm.overall,
+    isMachine,
+    isToyOrModel,
+    brand,
+    model,
+    exactName,
+    machineType,
+    visualNotes,
+    legoSeries: legoMeta.legoSeries,
+    legoSetNumber: legoMeta.legoSetNumber,
+    legoReleaseYear: legoMeta.legoReleaseYear,
+    legoSearchQuery: isStep1LegoToy({
+      isMachine,
+      isToyOrModel,
+      brand,
+      exactName,
+      visualNotes,
+    })
+      ? legoSearchQuery
+      : null,
+    _suppressedBrand: Boolean(isMachine && suppressBrand && rawBrand),
+    _suppressedModel: Boolean(isMachine && suppressModel && rawModel),
+  };
 }
 
 export function resolveNumericConfidence(rawConfidence, status = 'ok') {
@@ -1659,84 +1952,44 @@ export default async function handler(req, res) {
 
   usedModel = step1Run.modelUsed;
   const s1Raw = step1Run.parsed;
-  const s1IsMachine = Boolean(s1Raw.isMachine);
-  const s1Brand = fixTraktorBagerSpelling(String(s1Raw.brand || '').trim());
-  const s1Model = fixTraktorBagerSpelling(String(s1Raw.model || '').trim());
-  const s1Combined =
-    s1Brand && s1Model
-      ? s1Model.toLowerCase().startsWith(s1Brand.toLowerCase())
-        ? s1Model
-        : `${s1Brand} ${s1Model}`
-      : s1Brand || s1Model;
-  const s1ExactName = fixTraktorBagerSpelling(
-    String(s1Raw.exactName || s1Combined || '').trim()
-  );
-  const s1MachineType = fixTraktorBagerSpelling(
-    String(s1Raw.machineType || '').trim()
-  );
-  const s1VisualNotes = fixTraktorBagerSpelling(
-    String(s1Raw.visualNotes || '').trim()
-  );
-  const s1Confidence = normalizeConfidenceLevel(
-    s1Raw.confidence,
-    s1IsMachine ? 'ok' : 'not_a_machine'
-  );
+  const {
+    _suppressedBrand: step1SuppressedBrand,
+    _suppressedModel: step1SuppressedModel,
+    ...cleanStep1
+  } = normalizeStep1Output(s1Raw);
+  step1Normalized = cleanStep1;
 
-  const s1IsToy = s1IsMachine ? Boolean(s1Raw.isToyOrModel) : false;
-  const s1Lego = normalizeLegoMetadata(
-    {
-      brand: s1Brand,
-      exactName: s1ExactName,
-      name: s1ExactName,
-      legoSeries: s1Raw.legoSeries,
-      legoSetNumber: s1Raw.legoSetNumber,
-      legoReleaseYear: s1Raw.legoReleaseYear,
-    },
-    { isToyOrModel: s1IsToy }
-  );
-
-  const s1LegoSearchQuery =
-    s1IsToy && typeof s1Raw.legoSearchQuery === 'string' && s1Raw.legoSearchQuery.trim()
-      ? s1Raw.legoSearchQuery
-          .trim()
-          .replace(/\blego\b/gi, '')
-          .replace(/\s+/g, ' ')
-          .trim() || null
-      : null;
-
-  step1Normalized = {
-    isMachine: s1IsMachine,
-    isToyOrModel: s1IsToy,
-    brand: s1IsMachine ? s1Brand : '',
-    model: s1IsMachine ? s1Model : '',
-    exactName: s1IsMachine ? s1ExactName : '',
-    machineType: s1IsMachine ? s1MachineType : '',
-    confidence: s1Confidence,
-    visualNotes: s1VisualNotes,
-    legoSeries: s1Lego.legoSeries,
-    legoSetNumber: s1Lego.legoSetNumber,
-    legoReleaseYear: s1Lego.legoReleaseYear,
-    legoSearchQuery: isStep1LegoToy({
-      isMachine: s1IsMachine,
-      isToyOrModel: s1IsToy,
-      brand: s1Brand,
-      exactName: s1ExactName,
-      visualNotes: s1VisualNotes,
-    })
-      ? s1LegoSearchQuery
-      : null,
-  };
+  if (step1SuppressedBrand) {
+    diagnosticNotes.push(
+      'Anti-halucinácia: značka z Kroku 1 potlačená (brandConfidence=low)'
+    );
+  } else if (step1SuppressedModel) {
+    diagnosticNotes.push(
+      'Anti-halucinácia: model z Kroku 1 potlačený (modelConfidence=low)'
+    );
+  }
 
   if (!step1Normalized.isMachine) {
     // Early exit: Step 2 is skipped completely when Step 1 determines this is not a working machine.
     step2Ms = 0;
     parsedResult = {
       visualClues: {
-        markingsAndLogos: '',
-        colorSchemeAndDesign: '',
-        chassisAndWorkPart: '',
+        markingsAndLogos:
+          step1Normalized.visibleText.length > 0
+            ? step1Normalized.visibleText.join(', ')
+            : '',
+        colorSchemeAndDesign: step1Normalized.visualCues.dominantColor || '',
+        chassisAndWorkPart: [
+          step1Normalized.visualCues.chassis,
+          step1Normalized.visualCues.workTool,
+        ]
+          .filter(Boolean)
+          .join(' • '),
         environmentAndScale:
-          step1Normalized.visualNotes || 'Na fotke nebol rozpoznaný pracovný stroj.',
+          step1Normalized.scaleAssessment ||
+          step1Normalized.visualCues.environment ||
+          step1Normalized.visualNotes ||
+          'Na fotke nebol rozpoznaný pracovný stroj.',
       },
       brand: '',
       model: '',
@@ -1823,24 +2076,6 @@ export default async function handler(req, res) {
     }
 
     const s2 = step2Run.parsed;
-    const anchoredBrand = step1Normalized.brand || String(s2.brand || '').trim();
-    const anchoredModel = step1Normalized.model || String(s2.model || '').trim();
-    const anchoredName =
-      step1Normalized.exactName ||
-      String(s2.exactName || s2.name || '').trim() ||
-      [anchoredBrand, anchoredModel].filter(Boolean).join(' ');
-
-    const s2Clues =
-      s2.visualClues && typeof s2.visualClues === 'object'
-        ? s2.visualClues
-        : {
-            markingsAndLogos: '',
-            colorSchemeAndDesign: step1Normalized.visualNotes,
-            chassisAndWorkPart: step1Normalized.machineType,
-            environmentAndScale: step1Normalized.isToyOrModel
-              ? 'Hračka / model'
-              : 'Reálny exteriér',
-          };
 
     // Determine authoritative LEGO catalog match (never allow Step 2 to hallucinate unverified set/year)
     let verifiedCatalogMatch = null;
@@ -1860,6 +2095,91 @@ export default async function handler(req, res) {
           ) || null;
       }
     }
+
+    // Strict anti-hallucination guard in Step 2:
+    // If Step 1 reported brandConfidence === 'low' (and no authoritative Rebrickable match exists),
+    // Step 2 MUST NOT invent a brand or model!
+    const suppressBrandInStep2 =
+      step1Normalized.confidenceBreakdown.brandConfidence === 'low' &&
+      !verifiedCatalogMatch;
+    const suppressModelInStep2 =
+      (suppressBrandInStep2 ||
+        step1Normalized.confidenceBreakdown.modelConfidence === 'low') &&
+      !verifiedCatalogMatch;
+
+    const rawS2Brand = String(s2.brand || '').trim();
+    const rawS2Model = String(s2.model || '').trim();
+
+    if (suppressBrandInStep2 && rawS2Brand) {
+      diagnosticNotes.push(
+        `Anti-halucinácia: Krok 2 nesmie doplniť značku "${rawS2Brand}" pri brandConfidence=low`
+      );
+    } else if (!suppressBrandInStep2 && suppressModelInStep2 && rawS2Model) {
+      diagnosticNotes.push(
+        `Anti-halucinácia: Krok 2 nesmie doplniť model "${rawS2Model}" pri modelConfidence=low`
+      );
+    }
+
+    const anchoredBrand = suppressBrandInStep2
+      ? ''
+      : step1Normalized.brand || rawS2Brand;
+    const anchoredModel = suppressModelInStep2
+      ? ''
+      : step1Normalized.model || rawS2Model;
+    const fallbackTypeLabel = capitalizeFirstLetter(
+      step1Normalized.machineType || String(s2.detectedObjectLabel || '').trim()
+    );
+    const anchoredName = suppressBrandInStep2
+      ? fallbackTypeLabel
+      : suppressModelInStep2
+      ? anchoredBrand
+      : step1Normalized.exactName ||
+        String(s2.exactName || s2.name || '').trim() ||
+        [anchoredBrand, anchoredModel].filter(Boolean).join(' ');
+
+    const step1CluesFallback = {
+      markingsAndLogos:
+        step1Normalized.visibleText.length > 0
+          ? step1Normalized.visibleText.join(', ')
+          : 'Bez čitateľných nápisov',
+      colorSchemeAndDesign:
+        [step1Normalized.visualCues.dominantColor, step1Normalized.visualNotes]
+          .filter(Boolean)
+          .join(' — ') || '',
+      chassisAndWorkPart:
+        [
+          step1Normalized.visualCues.chassis,
+          step1Normalized.visualCues.workTool,
+        ]
+          .filter(Boolean)
+          .join(' • ') || step1Normalized.machineType,
+      environmentAndScale:
+        [
+          step1Normalized.visualCues.environment,
+          step1Normalized.scaleAssessment,
+        ]
+          .filter(Boolean)
+          .join(' — ') ||
+        (step1Normalized.isToyOrModel ? 'Hračka / model' : 'Reálny exteriér'),
+    };
+
+    const s2Clues =
+      s2.visualClues && typeof s2.visualClues === 'object'
+        ? {
+            markingsAndLogos:
+              String(s2.visualClues.markingsAndLogos || '').trim() ||
+              step1CluesFallback.markingsAndLogos,
+            colorSchemeAndDesign:
+              String(s2.visualClues.colorSchemeAndDesign || '').trim() ||
+              step1CluesFallback.colorSchemeAndDesign,
+            chassisAndWorkPart:
+              String(s2.visualClues.chassisAndWorkPart || '').trim() ||
+              step1CluesFallback.chassisAndWorkPart,
+            environmentAndScale:
+              String(s2.visualClues.environmentAndScale || '').trim() ||
+              step1CluesFallback.environmentAndScale,
+          }
+        : step1CluesFallback;
 
     const anchoredLego = verifiedCatalogMatch
       ? normalizeLegoMetadata(
@@ -2157,6 +2477,10 @@ export default async function handler(req, res) {
     usedModel,
     escalated,
     confidence: finalConfidence,
+    confidenceBreakdown: step1Normalized?.confidenceBreakdown || null,
+    visibleText: Array.isArray(step1Normalized?.visibleText)
+      ? step1Normalized.visibleText
+      : [],
     visualClues: visualCluesText,
     inputImages,
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),

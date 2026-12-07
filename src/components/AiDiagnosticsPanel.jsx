@@ -136,6 +136,52 @@ export default function AiDiagnosticsPanel({
             </span>
           </div>
 
+          {diag.confidenceBreakdown && (
+            <div
+              data-ai-confidence-breakdown="true"
+              className="flex items-center justify-between gap-2 flex-wrap"
+            >
+              <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                Rozdelená istota
+              </span>
+              <div className="inline-flex items-center gap-1 flex-wrap justify-end">
+                {[
+                  {
+                    key: 'typeConfidence',
+                    label: 'Typ',
+                    attr: 'data-ai-type-confidence',
+                    value: diag.confidenceBreakdown.typeConfidence,
+                  },
+                  {
+                    key: 'brandConfidence',
+                    label: 'Značka',
+                    attr: 'data-ai-brand-confidence',
+                    value: diag.confidenceBreakdown.brandConfidence,
+                  },
+                  {
+                    key: 'modelConfidence',
+                    label: 'Model',
+                    attr: 'data-ai-model-confidence',
+                    value: diag.confidenceBreakdown.modelConfidence,
+                  },
+                ].map((item) => {
+                  const style =
+                    CONFIDENCE_STYLES[item.value] || CONFIDENCE_STYLES.low;
+                  return (
+                    <span
+                      key={item.key}
+                      {...{ [item.attr]: item.value }}
+                      className={`px-1.5 py-0.5 rounded-full border text-[0.66rem] font-extrabold inline-flex items-center gap-1 ${style.badgeClass}`}
+                    >
+                      <span className="opacity-80">{item.label}:</span>
+                      <span>{style.label}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {diag.inputImages && (
             <div
               data-ai-focus-crop={diag.inputImages.focusCropUsed ? 'true' : 'false'}
@@ -162,6 +208,33 @@ export default function AiDiagnosticsPanel({
                   </>
                 )}
               </span>
+            </div>
+          )}
+
+          {Array.isArray(diag.visibleText) && (
+            <div
+              data-ai-visible-text="true"
+              className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1"
+            >
+              <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                Prečítané nápisy (visibleText)
+              </span>
+              {diag.visibleText.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {diag.visibleText.map((txt, idx) => (
+                    <code
+                      key={`${txt}-${idx}`}
+                      className="px-1.5 py-0.5 rounded-[7px] bg-elevated border border-highest/70 text-[0.71rem] font-extrabold text-ink"
+                    >
+                      {txt}
+                    </code>
+                  ))}
+                </div>
+              ) : (
+                <span className="text-[0.72rem] font-semibold text-muted">
+                  Žiadne čitateľné nápisy
+                </span>
+              )}
             </div>
           )}
 

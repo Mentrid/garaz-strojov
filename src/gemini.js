@@ -810,10 +810,18 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     : [];
   const resolvedRebrickableStatus = extra?.rebrickableStatus || null;
   const resolvedInputImages = extra?.inputImages || null;
+  const resolvedConfidenceBreakdown = extra?.confidenceBreakdown || null;
+  const resolvedVisibleText = Array.isArray(extra?.visibleText)
+    ? extra.visibleText
+    : null;
   const aiDiagnostics = normalizeAiDiagnostics({
     modelUsed: resolvedModelUsed,
     escalated: resolvedEscalated,
     confidence: resolvedConfidenceLevel,
+    ...(resolvedConfidenceBreakdown
+      ? { confidenceBreakdown: resolvedConfidenceBreakdown }
+      : {}),
+    ...(resolvedVisibleText !== null ? { visibleText: resolvedVisibleText } : {}),
     visualClues: resolvedVisualClues,
     visualCluesDetails:
       parsed?.visualClues && typeof parsed.visualClues === 'object'
@@ -836,6 +844,10 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     status,
     confidence,
     confidenceLevel: resolvedConfidenceLevel,
+    ...(resolvedConfidenceBreakdown
+      ? { confidenceBreakdown: resolvedConfidenceBreakdown }
+      : {}),
+    ...(resolvedVisibleText !== null ? { visibleText: resolvedVisibleText } : {}),
     visualClues: resolvedVisualClues,
     ...(resolvedDiagnosticNotes.length > 0
       ? { diagnosticNotes: resolvedDiagnosticNotes }
@@ -1032,6 +1044,15 @@ async function identifyViaServerEndpoint(
       payload?.modelUsed || payload?.usedModel || 'gemini-4-neon';
     const resolvedInputImages =
       payload?.inputImages || payload?.pipeline?.inputImages || null;
+    const resolvedConfidenceBreakdown =
+      payload?.confidenceBreakdown ||
+      payload?.pipeline?.step1?.confidenceBreakdown ||
+      null;
+    const resolvedVisibleText = Array.isArray(payload?.visibleText)
+      ? payload.visibleText
+      : Array.isArray(payload?.pipeline?.step1?.visibleText)
+      ? payload.pipeline.step1.visibleText
+      : null;
 
     return normalizeParsedMachine(
       payload.result,
@@ -1041,6 +1062,12 @@ async function identifyViaServerEndpoint(
         modelUsed: resolvedModelUsed,
         escalated: Boolean(payload?.escalated),
         confidenceLevel: payload?.confidence,
+        ...(resolvedConfidenceBreakdown
+          ? { confidenceBreakdown: resolvedConfidenceBreakdown }
+          : {}),
+        ...(resolvedVisibleText !== null
+          ? { visibleText: resolvedVisibleText }
+          : {}),
         visualClues: payload?.visualClues,
         rebrickableStatus: payload?.pipeline?.rebrickable?.status || null,
         ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
