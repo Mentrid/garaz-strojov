@@ -43,7 +43,12 @@ import {
   loadParkedPhotosFromDB,
   saveParkedPhotoToDB,
   deleteParkedPhotoFromDB,
+  isNeverIdentifiedMachine,
 } from './db.js';
+import {
+  useAutoIdentifyParking,
+  canAutoIdentifyOnWifi,
+} from './hooks/useAutoIdentifyParking.js';
 import {
   analyzeMachineWithGemini,
   getGeminiApiKey,
@@ -215,6 +220,7 @@ export default function App() {
   const toastTimerRef = useRef(null);
   const parkingBatchRunningRef = useRef(parkingBatchRunning);
   const parkingActiveIdRef = useRef(parkingActiveId);
+  const autoIdentifyingRef = useRef(false);
   const hasSyncedOrMutatedRef = useRef(false);
 
   useEffect(() => {
@@ -371,6 +377,8 @@ export default function App() {
         gpsSource: locInfo?.gpsSource || 'GPS',
         needsReverseGeocode: Boolean(locInfo?.needsReverseGeocode),
         status: 'pending',
+        aiAttempted: false,
+        aiStatus: 'pending',
         errorMessage: '',
         rejectReason: '',
         pendingConfirmDraft: null,
@@ -2063,7 +2071,13 @@ export default function App() {
         showToast('Pre AI rozpoznanie sa najprv pripoj na internet.');
         return;
       }
-      if (parkingBatchRunningRef.current || parkingActiveIdRef.current) return;
+      if (
+        parkingBatchRunningRef.current ||
+        parkingActiveIdRef.current ||
+        autoIdentifyingRef.current
+      ) {
+        return;
+      }
 
       const item = parkedPhotosRef.current.find((p) => p.id === id);
       if (!item) return;
@@ -2094,6 +2108,7 @@ export default function App() {
         await updateParkedItemInStateAndDB({
           ...item,
           status: 'error',
+          aiAttempted: Boolean(item.aiAttempted),
           errorMessage:
             'Stratilo sa pripojenie na internet. Skús to znova, keď budeš online.',
           rejectReason: '',
@@ -2106,6 +2121,7 @@ export default function App() {
         await updateParkedItemInStateAndDB({
           ...item,
           status: 'error',
+          aiAttempted: Boolean(item.aiAttempted),
           errorMessage:
             aiResult.errorMessage || 'Nepodarilo sa dokončiť AI rozpoznanie.',
           rejectReason: '',
@@ -2129,11 +2145,15 @@ export default function App() {
         aiResult?.confidenceBreakdown?.typeConfidence ||
         aiResult?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
         null;
+      const brandConf =
+        aiResult?.confidenceBreakdown?.brandConfidence ||
+        aiResult?.aiDiagnostics?.confidenceBreakdown?.brandConfidence ||
+        null;
       const needsCategoryConfirm =
-        typeConf !== 'high' &&
-        (typeConf === 'low' ||
-          (Array.isArray(aiResult?.alternativeSubcategories) &&
-            aiResult.alternativeSubcategories.length > 0));
+        (typeConf && typeConf !== 'high') ||
+        brandConf === 'low' ||
+        (Array.isArray(aiResult?.alternativeSubcategories) &&
+          aiResult.alternativeSubcategories.length > 0);
 
       if (status === 'ok' && confidence >= 0.65 && !needsCategoryConfirm) {
         await persistDraftMachineAndOpenDetail(nextDraft);
@@ -2146,6 +2166,11 @@ export default function App() {
           ...locInfo,
           needsReverseGeocode: false,
           status: 'confirm',
+          aiAttempted: true,
+          aiStatus: 'uncertain',
+          matchStatus: 'review',
+          yellowWarning: true,
+          aiDiagnostics: aiResult.aiDiagnostics || null,
           errorMessage: '',
           rejectReason: '',
           pendingConfirmDraft: nextDraft,
@@ -2168,6 +2193,9 @@ export default function App() {
       await updateParkedItemInStateAndDB({
         ...item,
         status: 'rejected',
+        aiAttempted: true,
+        aiStatus: 'rejected',
+        aiDiagnostics: aiResult.aiDiagnostics || null,
         errorMessage: '',
         rejectReason,
         pendingConfirmDraft: null,
@@ -2186,7 +2214,13 @@ export default function App() {
 
   const confirmParkedPhotoToGarage = useCallback(
     async (id) => {
-      if (parkingBatchRunningRef.current || parkingActiveIdRef.current) return;
+      if (
+        parkingBatchRunningRef.current ||
+        parkingActiveIdRef.current ||
+        autoIdentifyingRef.current
+      ) {
+        return;
+      }
       const item = parkedPhotosRef.current.find((p) => p.id === id);
       if (!item?.pendingConfirmDraft) return;
       await persistDraftMachineAndOpenDetail({
@@ -2205,7 +2239,13 @@ export default function App() {
       showToast('Pre preparkovanie sa najprv pripoj na internet.');
       return;
     }
-    if (parkingBatchRunningRef.current || parkingActiveIdRef.current) return;
+    if (
+      parkingBatchRunningRef.current ||
+      parkingActiveIdRef.current ||
+      autoIdentifyingRef.current
+    ) {
+      return;
+    }
 
     const queue = parkedPhotosRef.current.filter(
       (item) => item.status === 'pending' || item.status === 'error'
@@ -2250,6 +2290,7 @@ export default function App() {
         await updateParkedItemInStateAndDB({
           ...current,
           status: 'error',
+          aiAttempted: Boolean(current.aiAttempted),
           errorMessage: 'Stratilo sa pripojenie na internet.',
         });
         stoppedMsg =
@@ -2261,6 +2302,7 @@ export default function App() {
         await updateParkedItemInStateAndDB({
           ...current,
           status: 'error',
+          aiAttempted: Boolean(current.aiAttempted),
           errorMessage:
             aiResult.errorMessage || 'Nepodarilo sa dokončiť AI rozpoznanie.',
         });
@@ -2286,11 +2328,15 @@ export default function App() {
         aiResult?.confidenceBreakdown?.typeConfidence ||
         aiResult?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
         null;
+      const batchBrandConf =
+        aiResult?.confidenceBreakdown?.brandConfidence ||
+        aiResult?.aiDiagnostics?.confidenceBreakdown?.brandConfidence ||
+        null;
       const batchNeedsCategoryConfirm =
-        batchTypeConf !== 'high' &&
-        (batchTypeConf === 'low' ||
-          (Array.isArray(aiResult?.alternativeSubcategories) &&
-            aiResult.alternativeSubcategories.length > 0));
+        (batchTypeConf && batchTypeConf !== 'high') ||
+        batchBrandConf === 'low' ||
+        (Array.isArray(aiResult?.alternativeSubcategories) &&
+          aiResult.alternativeSubcategories.length > 0);
 
       if (status === 'ok' && confidence >= 0.65 && !batchNeedsCategoryConfirm) {
         await persistDraftMachineAndOpenDetail(nextDraft, {
@@ -2303,6 +2349,11 @@ export default function App() {
           ...locInfo,
           needsReverseGeocode: false,
           status: 'confirm',
+          aiAttempted: true,
+          aiStatus: 'uncertain',
+          matchStatus: 'review',
+          yellowWarning: true,
+          aiDiagnostics: aiResult.aiDiagnostics || null,
           errorMessage: '',
           rejectReason: '',
           pendingConfirmDraft: nextDraft,
@@ -2319,6 +2370,9 @@ export default function App() {
         await updateParkedItemInStateAndDB({
           ...current,
           status: 'rejected',
+          aiAttempted: true,
+          aiStatus: 'rejected',
+          aiDiagnostics: aiResult.aiDiagnostics || null,
           errorMessage: '',
           rejectReason,
           pendingConfirmDraft: null,
@@ -2353,6 +2407,127 @@ export default function App() {
     showToast,
     updateParkedItemInStateAndDB,
   ]);
+
+  // =========================================================
+  // AUTOMATICKÁ IDENTIFIKÁCIA PARKOVISKA NA POZADÍ NA WI-FI
+  // =========================================================
+  const customGeminiKeyNow = getGeminiApiKey();
+  const canRunBackgroundParkingAi = Boolean(
+    currentUser || auth.currentUser || customGeminiKeyNow
+  );
+  const autoIdentifyAuthKey = `${currentUser?.uid || ''}:${
+    customGeminiKeyNow ? 'key' : ''
+  }`;
+
+  const {
+    currentlyIdentifyingId: autoIdentifyingId,
+    autoIdentifying,
+  } = useAutoIdentifyParking({
+    parkedPhotos,
+    parkedPhotosRef,
+    canRunAi: canRunBackgroundParkingAi,
+    manualBusy: parkingBatchRunning || Boolean(parkingActiveId),
+    authKey: autoIdentifyAuthKey,
+    identifyItem: async (item) => {
+      const [locInfo, aiResult] = await Promise.all([
+        resolveParkedLocationOnline(item),
+        analyzeMachineWithGemini(
+          item.aiBase64,
+          item.mimeType || 'image/jpeg',
+          auth.currentUser || currentUserRef.current,
+          item.cropImageBase64
+            ? {
+                cropImageBase64: item.cropImageBase64,
+                cropMimeType: item.cropMimeType || 'image/jpeg',
+              }
+            : null
+        ),
+      ]);
+      applyQuotaFromAiResult(aiResult);
+      return { aiResult, locInfo };
+    },
+    onMoveToGarage: async (item, aiResult, locInfo) => {
+      const nextDraft = buildDraftFromParkedItem(item, aiResult, locInfo);
+      await persistDraftMachineAndOpenDetail(nextDraft, {
+        silentNavigation: true,
+      });
+    },
+    onMarkUncertain: async (item, aiResult, locInfo) => {
+      const nextDraft = buildDraftFromParkedItem(item, aiResult, locInfo);
+      await updateParkedItemInStateAndDB({
+        ...item,
+        ...(locInfo || {}),
+        needsReverseGeocode: false,
+        status: 'confirm',
+        aiAttempted: true,
+        aiStatus: 'uncertain',
+        matchStatus: 'review',
+        yellowWarning: true,
+        aiDiagnostics: aiResult.aiDiagnostics || null,
+        errorMessage: '',
+        rejectReason: '',
+        pendingConfirmDraft: nextDraft,
+      });
+    },
+    onMarkRejected: async (item, aiResult) => {
+      const status =
+        aiResult.status ||
+        (aiResult.isMachine === false ? 'not_a_machine' : 'blurry');
+      const rejectReason =
+        (aiResult.retryHint || '').trim() ||
+        (status === 'screen_or_picture'
+          ? 'Aha, tento stroj je len na obrazovke alebo na obrázku! Poďme odfotiť ozajstný stroj vonku alebo tvoju hračku.'
+          : status === 'not_a_machine'
+          ? 'Na fotke sa nepodarilo rozpoznať pracovný stroj.'
+          : 'Fotka je rozmazaná alebo stroj nie je dobre viditeľný.');
+      await updateParkedItemInStateAndDB({
+        ...item,
+        status: 'rejected',
+        aiAttempted: true,
+        aiStatus: 'rejected',
+        aiDiagnostics: aiResult.aiDiagnostics || null,
+        errorMessage: '',
+        rejectReason,
+        pendingConfirmDraft: null,
+      });
+    },
+    onNetworkError: async () => {
+      // Neoznačujeme stroj ako žltý ani ako aiAttempted — skúsi sa znova pri ďalšom Wi-Fi
+      setIsOnline(
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : false
+      );
+      setWifiStatus(isOnWifi());
+    },
+    onRateLimit: async (_item, aiResult) => {
+      if (aiResult?.mode === 'rate-limit') {
+        showToast(
+          aiResult.errorMessage ||
+            'Denný AI limit bol vyčerpaný — automatická identifikácia Parkoviska pozastavená.'
+        );
+      }
+    },
+    onQueueCompleted: (summary) => {
+      if (!summary) return;
+      const movedCount = summary.movedIds?.length || 0;
+      const uncertainCount = summary.uncertainIds?.length || 0;
+      if (movedCount > 0 && uncertainCount > 0) {
+        showToast(
+          `Parkovisko (Wi-Fi): preparkované ${movedCount} • na potvrdenie ${uncertainCount} ☁️`
+        );
+      } else if (movedCount > 0) {
+        showToast(
+          `Automaticky rozpoznané a preparkované do Garáže: ${movedCount} ☁️⭐`
+        );
+      } else if (uncertainCount > 0) {
+        showToast(
+          `Parkovisko (Wi-Fi): ${uncertainCount} na ručné potvrdenie (neistá zhoda)`
+        );
+      }
+    },
+  });
+
+  autoIdentifyingRef.current = autoIdentifying;
+  const currentlyIdentifyingId = autoIdentifyingId || parkingActiveId || null;
 
   // =========================================================
   // NICKNAME & GOOGLE AUTH HANDLERS
@@ -2497,11 +2672,22 @@ export default function App() {
         }
       }
       if (parkedPhotosRef.current.length > 0) {
-        showToast(
-          `Si opäť online! Na Parkovisku čaká ${formatParkedCountLabel(
-            parkedPhotosRef.current.length
-          )}.`
-        );
+        const neverIdentifiedCount = parkedPhotosRef.current.filter((item) =>
+          isNeverIdentifiedMachine(item)
+        ).length;
+        if (neverIdentifiedCount > 0 && canAutoIdentifyOnWifi()) {
+          showToast(
+            `Pripojené na Wi-Fi — automaticky identifikujem ${formatParkedCountLabel(
+              neverIdentifiedCount
+            )} na Parkovisku...`
+          );
+        } else {
+          showToast(
+            `Si opäť online! Na Parkovisku čaká ${formatParkedCountLabel(
+              parkedPhotosRef.current.length
+            )}.`
+          );
+        }
       }
     };
 
@@ -3401,7 +3587,9 @@ export default function App() {
           wifiStatus={wifiStatus}
           batchRunning={parkingBatchRunning}
           batchProgress={parkingBatchProgress}
-          activeItemId={parkingActiveId}
+          activeItemId={currentlyIdentifyingId}
+          currentlyIdentifyingId={currentlyIdentifyingId}
+          autoIdentifying={autoIdentifying}
           onBack={handleGoHome}
           onIdentifyAll={() => {
             triggerHaptic(22);

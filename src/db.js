@@ -2763,6 +2763,80 @@ export async function clearLocalSessionCacheOnLogout(uid = null) {
 /* =========================================================
    LOKÁLNE PARKOVISKO (OFFLINE FRONT FOTIEK V INDEXEDDB)
    ========================================================= */
+
+const ATTEMPTED_PARKING_STATUSES = new Set([
+  'confirm',
+  'rejected',
+  'identified',
+  'uncertain',
+  'yellow',
+  'review',
+  'matched',
+  'done',
+  'completed',
+]);
+
+/**
+ * Vyberie iba stroje na Parkovisku, ktoré ešte NIKDY neprešli AI identifikáciou
+ * (napr. uložené v offline režime alebo bez predchádzajúceho AI pokusu).
+ * Stroje, ktoré už AI raz vyhodnotila (vrátane žltých / neistých alebo zamietnutých),
+ * vracia ako `false`, aby nevznikla nekonečná slučka.
+ */
+export function isNeverIdentifiedMachine(machine) {
+  if (!machine || typeof machine !== 'object') return false;
+
+  if (machine.aiAttempted === true) return false;
+  if (machine.yellowWarning === true) return false;
+
+  const rawAiStatus = String(machine.aiStatus || '').trim().toLowerCase();
+  if (rawAiStatus && ATTEMPTED_PARKING_STATUSES.has(rawAiStatus)) {
+    return false;
+  }
+
+  const rawStatus = String(machine.status || '').trim().toLowerCase();
+  if (rawStatus && ATTEMPTED_PARKING_STATUSES.has(rawStatus)) {
+    return false;
+  }
+
+  const rawMatchStatus = String(machine.matchStatus || '').trim().toLowerCase();
+  if (rawMatchStatus === 'review' || rawMatchStatus === 'matched') {
+    return false;
+  }
+
+  if (machine.pendingConfirmDraft && typeof machine.pendingConfirmDraft === 'object') {
+    return false;
+  }
+
+  if (machine.aiDiagnostics && typeof machine.aiDiagnostics === 'object') {
+    return false;
+  }
+
+  if (machine.aiMetadata && typeof machine.aiMetadata === 'object') {
+    if (
+      machine.aiMetadata.attempted === true ||
+      Boolean(machine.aiMetadata.modelUsed) ||
+      Boolean(machine.aiMetadata.confidence) ||
+      Boolean(machine.aiMetadata.status)
+    ) {
+      return false;
+    }
+  }
+
+  // Ak je to už riadne identifikovaný záznam zaradený do kategórie mimo Parkoviska
+  const groupStr = String(machine.group || machine.groupId || '').trim().toLowerCase();
+  const isAlreadyCategorizedOutsideParking =
+    Boolean(groupStr) &&
+    groupStr !== 'parkovisko' &&
+    groupStr !== 'group-parkovisko' &&
+    Boolean(machine.category) &&
+    Boolean(machine.exactName || machine.name);
+  if (isAlreadyCategorizedOutsideParking) {
+    return false;
+  }
+
+  return true;
+}
+
 export async function loadParkedPhotosFromDB() {
   try {
     const db = await openDB();

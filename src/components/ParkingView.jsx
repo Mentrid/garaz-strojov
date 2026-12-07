@@ -13,6 +13,8 @@ export default function ParkingView({
   batchRunning,
   batchProgress,
   activeItemId,
+  currentlyIdentifyingId = null,
+  autoIdentifying = false,
   onBack,
   onIdentifyAll,
   onIdentifySingle,
@@ -21,15 +23,18 @@ export default function ParkingView({
   onDeleteItem,
   onOpenCamera,
 }) {
+  const effectiveActiveId = currentlyIdentifyingId || activeItemId || null;
   const actionableItems = items.filter(
     (item) => item.status === 'pending' || item.status === 'error'
   );
-  const busy = batchRunning || Boolean(activeItemId);
+  const busy = batchRunning || autoIdentifying || Boolean(effectiveActiveId);
   const batchDisabled = !isOnline || busy || actionableItems.length === 0;
   const onMobileData = Boolean(isOnline && wifiStatus === false);
 
   let batchBtnLabel = 'Rozpoznať a preparkovať všetky';
-  if (batchRunning && batchProgress) {
+  if (autoIdentifying && !batchRunning) {
+    batchBtnLabel = 'Automatická identifikácia na Wi-Fi...';
+  } else if (batchRunning && batchProgress) {
     batchBtnLabel = `Rozpoznávam ${batchProgress.done} / ${batchProgress.total}...`;
   } else if (!isOnline) {
     batchBtnLabel = 'Čaká na internet (Offline)';
@@ -97,6 +102,21 @@ export default function ParkingView({
           </div>
         </div>
 
+        {autoIdentifying && (
+          <div
+            data-parking-auto-identify-banner="true"
+            role="status"
+            aria-live="polite"
+            className="rounded-[18px] px-3.5 py-2.5 bg-sky-500/12 border border-sky-400/45 text-[0.8rem] font-extrabold text-sky-300 flex items-center gap-2.5"
+          >
+            <span
+              className="w-4 h-4 rounded-full border-2 border-sky-400/35 border-t-sky-400 animate-spin shrink-0"
+              aria-hidden="true"
+            />
+            <span>Na Wi-Fi prebieha automatická identifikácia na pozadí...</span>
+          </div>
+        )}
+
         {items.length > 0 && (
           <div className="flex flex-col gap-2">
             <button
@@ -111,8 +131,8 @@ export default function ParkingView({
             </button>
             {!isOnline && (
               <p className="m-0 text-[0.8rem] font-bold leading-[1.38] text-muted text-center px-1.5">
-                Keď sa telefón pripojí na internet, budeš môcť všetky zaparkované
-                stroje rozpoznať a preparkovať do garáže.
+                Keď sa telefón pripojí na Wi-Fi, zaparkované stroje sa automaticky
+                rozpoznajú a preparkujú do garáže.
               </p>
             )}
           </div>
@@ -142,7 +162,7 @@ export default function ParkingView({
         ) : (
           <div className="flex flex-col gap-3">
             {items.map((item) => {
-              const isCheckingNow = activeItemId === item.id;
+              const isCheckingNow = effectiveActiveId === item.id;
               const tsLabel = formatShortTimestamp(item.createdAt);
               const locLabel = (item.location || '').trim();
               const isRejected = item.status === 'rejected';
@@ -154,25 +174,58 @@ export default function ParkingView({
                 <article
                   key={item.id}
                   data-capture-source={item.captureSource || 'camera'}
-                  className={`rounded-[24px] p-3.5 flex flex-col gap-2.5 border-2 surface-card-shadow min-w-0 max-w-full ${
-                    isRejected
+                  data-identifying-now={isCheckingNow ? 'true' : 'false'}
+                  aria-busy={isCheckingNow ? 'true' : undefined}
+                  className={`rounded-[24px] p-3.5 flex flex-col gap-2.5 border-2 surface-card-shadow min-w-0 max-w-full transition-all ${
+                    isCheckingNow
+                      ? 'border-sky-400 bg-surface ring-2 ring-sky-400/35 animate-pulse'
+                      : isRejected
                       ? 'border-red-400/70 bg-red-500/10'
                       : isConfirm
-                      ? 'border-brand-yellow/70 bg-surface'
+                      ? 'border-amber-400/80 bg-surface'
                       : 'border-elevated bg-surface'
                   }`}
                 >
                   <div className="flex gap-3 items-start min-w-0">
-                    <img
-                      src={item.photoDataUrl}
-                      alt="Zaparkovaná fotka stroja"
-                      loading="lazy"
-                      className="w-[88px] h-[88px] rounded-[18px] object-cover shrink-0 bg-[#0d1016]"
-                    />
+                    <div className="relative shrink-0">
+                      <img
+                        src={item.photoDataUrl}
+                        alt="Zaparkovaná fotka stroja"
+                        loading="lazy"
+                        className="w-[88px] h-[88px] rounded-[18px] object-cover block bg-[#0d1016]"
+                      />
+                      {isCheckingNow && (
+                        <div className="absolute inset-0 rounded-[18px] bg-black/45 flex items-center justify-center">
+                          <span
+                            className="w-6 h-6 rounded-full border-[3px] border-white/30 border-t-sky-400 animate-spin"
+                            aria-hidden="true"
+                          />
+                        </div>
+                      )}
+                      {!isCheckingNow && isConfirm && (
+                        <span
+                          title="Neistá zhoda pri identifikácii"
+                          aria-label="Neistá zhoda pri identifikácii"
+                          className="absolute top-1.5 right-1.5 w-3 h-3 rounded-full bg-amber-400 ring-2 ring-black/75"
+                        />
+                      )}
+                    </div>
 
                     <div className="flex-1 min-w-0 flex flex-col gap-1.5">
                       <div className="flex items-center flex-wrap gap-1.5 text-[0.78rem] font-extrabold text-muted">
                         <span>{tsLabel || 'Zaparkovaná fotka'}</span>
+                        {isCheckingNow && (
+                          <span
+                            data-identifying-badge="true"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-400 border border-sky-400/45 text-[0.68rem] font-black"
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border-2 border-sky-400/35 border-t-sky-400 animate-spin"
+                              aria-hidden="true"
+                            />
+                            <span>Identifikujem...</span>
+                          </span>
+                        )}
                         {item.captureSource === 'gallery-test' && (
                           <span className="px-1.5 py-0.5 rounded-full bg-amber-400/20 text-brand-yellow border border-amber-400/40 text-[0.65rem] font-black">
                             🧪 Test
@@ -187,18 +240,28 @@ export default function ParkingView({
                       )}
 
                       {isCheckingNow ? (
-                        <div className="rounded-[14px] px-2.5 py-2 text-[0.79rem] font-extrabold bg-blue-500/15 text-blue-400">
-                          AI práve kontroluje stroj...
+                        <div className="rounded-[14px] px-2.5 py-2 text-[0.79rem] font-extrabold bg-sky-500/15 text-sky-400 border border-sky-400/35 inline-flex items-center gap-2">
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border-2 border-sky-400/35 border-t-sky-400 animate-spin shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>Identifikujem...</span>
                         </div>
                       ) : isConfirm ? (
-                        <div className="rounded-[14px] px-2.5 py-2 text-[0.79rem] font-bold bg-brand-yellow/15 text-heading flex flex-col gap-0.5 break-words">
-                          <strong>
-                            Je toto{' '}
-                            {item.pendingConfirmDraft?.exactName || 'pracovný stroj'}?
+                        <div className="rounded-[14px] px-2.5 py-2 text-[0.79rem] font-bold bg-amber-500/15 text-heading border border-amber-400/45 flex flex-col gap-0.5 break-words">
+                          <strong className="inline-flex items-center gap-1.5">
+                            <span
+                              className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              Je toto{' '}
+                              {item.pendingConfirmDraft?.exactName || 'pracovný stroj'}?
+                            </span>
                           </strong>
                           {item.pendingConfirmDraft?.category && (
                             <span>
-                              Kategória: {item.pendingConfirmDraft.category}
+                              Neistá zhoda • Kategória: {item.pendingConfirmDraft.category}
                             </span>
                           )}
                         </div>
@@ -218,8 +281,10 @@ export default function ParkingView({
                       ) : (
                         <div className="rounded-[14px] px-2.5 py-2 text-[0.79rem] font-bold bg-elevated text-muted">
                           {isOnline
-                            ? 'Pripravené na AI kontrolu a preparkovanie do garáže'
-                            : 'Čaká na pripojenie na internet'}
+                            ? onMobileData
+                              ? 'Čaká na Wi-Fi pre automatickú identifikáciu (alebo spusti ručne)'
+                              : 'Pripravené na AI kontrolu a preparkovanie do garáže'
+                            : 'Čaká na pripojenie na Wi-Fi'}
                         </div>
                       )}
                     </div>
@@ -230,9 +295,13 @@ export default function ParkingView({
                       <button
                         type="button"
                         disabled
-                        className="flex-1 min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black btn-3d-yellow opacity-55 cursor-not-allowed"
+                        className="flex-1 min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black bg-sky-500/20 text-sky-300 border border-sky-400/40 inline-flex items-center justify-center gap-2 cursor-not-allowed"
                       >
-                        Kontrolujem...
+                        <span
+                          className="w-4 h-4 rounded-full border-2 border-sky-400/35 border-t-sky-400 animate-spin"
+                          aria-hidden="true"
+                        />
+                        <span>Identifikujem...</span>
                       </button>
                     ) : isConfirm ? (
                       <>
@@ -244,6 +313,14 @@ export default function ParkingView({
                         >
                           <SvgIcon name="ui-confirm-yes" className="w-[18px] h-[18px]" />
                           <span>Áno, preparkovať</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isOnline || busy}
+                          onClick={() => onIdentifySingle(item.id)}
+                          className="min-h-[44px] border-0 rounded-[15px] px-3 text-[0.82rem] font-black bg-elevated text-ink inline-flex items-center justify-center gap-1.5 cursor-pointer btn-3d-pill disabled:opacity-50"
+                        >
+                          <span>Identifikovať znova</span>
                         </button>
                         <button
                           type="button"

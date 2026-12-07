@@ -83,7 +83,13 @@ import {
   extractStoragePathFromUrl,
   extractStoragePathsFromMachine,
   deleteStoragePathsBestEffort,
+  isNeverIdentifiedMachine,
 } from '../src/db.js';
+import {
+  canAutoIdentifyOnWifi,
+  classifyAutoIdentifyOutcome,
+  processAutoIdentifyParkingQueue,
+} from '../src/hooks/useAutoIdentifyParking.js';
 import { ICONS, renderIcon } from '../src/icons.js';
 import {
   evaluateLocalDetections,
@@ -6101,6 +6107,387 @@ test('dual-photo machine saves both optimized photos and both originals ({id}.jp
   );
   assert.match(diagSrc, /data-ai-secondary-photo=/);
 });
+
+test('isNeverIdentifiedMachine selects only never-identified Parking items and skips attempted, yellow/uncertain, rejected, and categorized machines', () => {
+  // Never-identified Parking items -> true
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'park-1',
+      status: 'pending',
+      aiBase64: 'ZmFrZQ==',
+    }),
+    true
+  );
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'park-2',
+      status: 'pending',
+      aiAttempted: false,
+      aiStatus: 'pending',
+      photoDataUrl: 'data:image/jpeg;base64,ZmFrZQ==',
+    }),
+    true
+  );
+  // Offline network-error retry without prior AI evaluation -> still eligible on next Wi-Fi
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'park-net-err',
+      status: 'error',
+      aiAttempted: false,
+      errorMessage: 'Stratilo sa pripojenie na internet.',
+    }),
+    true
+  );
+
+  // Already attempted / yellow / uncertain / rejected / categorized -> false (prevents infinite loops!)
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'park-attempted',
+      status: 'pending',
+      aiAttempted: true,
+    }),
+    false
+  );
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'park-yellow-confirm',
+      status: 'confirm',
+      aiAttempted: true,
+      aiStatus: 'uncertain',
+      yellowWarning: true,
+      pendingConfirmDraft: { exactName: 'Pásové rýpadlo', category: 'Bagre' },
+    }),
+    false
+  );
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'park-yellow-legacy',
+      status: 'confirm',
+      pendingConfirmDraft: { exactName: 'Bager' },
+    }),
+    false
+  );
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'park-rejected',
+      status: 'rejected',
+      rejectReason: 'Na fotke nie je pracovný stroj.',
+    }),
+    false
+  );
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'park-with-diag',
+      status: 'pending',
+      aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'low' },
+    }),
+    false
+  );
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'park-with-meta',
+      status: 'pending',
+      aiMetadata: { modelUsed: 'gemini-4-neon', attempted: true },
+    }),
+    false
+  );
+  assert.equal(
+    isNeverIdentifiedMachine({
+      id: 'machine-in-garage',
+      group: 'stavba',
+      category: 'Bagre',
+      exactName: 'JCB 4CX',
+    }),
+    false
+  );
+  assert.equal(isNeverIdentifiedMachine(null), false);
+});
+
+test('canAutoIdentifyOnWifi enforces connection.type === wifi when supported and safely falls back to navigator.onLine when unsupported', () => {
+  // Offline always returns false (even if connection.type claims wifi)
+  assert.equal(
+    canAutoIdentifyOnWifi({ onLine: false, connection: { type: 'wifi' } }),
+    false
+  );
+  assert.equal(canAutoIdentifyOnWifi({ onLine: false }), false);
+
+  // Android Chrome / browsers supporting navigator.connection.type: require strictly 'wifi'
+  assert.equal(
+    canAutoIdentifyOnWifi({ onLine: true, connection: { type: 'wifi' } }),
+    true
+  );
+  assert.equal(
+    canAutoIdentifyOnWifi({ onLine: true, connection: { type: 'cellular' } }),
+    false
+  );
+  assert.equal(
+    canAutoIdentifyOnWifi({ onLine: true, connection: { type: 'none' } }),
+    false
+  );
+  assert.equal(
+    canAutoIdentifyOnWifi({ onLine: true, connection: { type: 'bluetooth' } }),
+    false
+  );
+
+  // Desktop / Safari where navigator.connection.type is missing or 'unknown': fallback to onLine === true
+  assert.equal(canAutoIdentifyOnWifi({ onLine: true }), true);
+  assert.equal(
+    canAutoIdentifyOnWifi({ onLine: true, connection: { effectiveType: '4g' } }),
+    true
+  );
+  assert.equal(
+    canAutoIdentifyOnWifi({ onLine: true, connection: { type: 'unknown' } }),
+    true
+  );
+});
+
+test('processAutoIdentifyParkingQueue runs sequentially, moves confident machines to Garage, keeps yellow/uncertain on Parking without looping, and pauses on Wi-Fi loss / network error / rate limit', async () => {
+  // 1. Confident move vs yellow/uncertain stay on Parking + already-attempted skipped
+  let parkedState = [
+    {
+      id: 'park-confident',
+      status: 'pending',
+      aiAttempted: false,
+      aiBase64: 'AAA=',
+      photoDataUrl: 'data:image/jpeg;base64,AAA=',
+    },
+    {
+      id: 'park-yellow',
+      status: 'pending',
+      aiAttempted: false,
+      aiBase64: 'BBB=',
+      photoDataUrl: 'data:image/jpeg;base64,BBB=',
+    },
+    {
+      id: 'park-already-yellow',
+      status: 'confirm',
+      aiAttempted: true,
+      aiStatus: 'uncertain',
+      yellowWarning: true,
+      aiBase64: 'CCC=',
+      pendingConfirmDraft: { exactName: 'Starý bager' },
+    },
+  ];
+  const garageMachines = [];
+  const activeTimeline = [];
+  let inFlightCount = 0;
+  let maxConcurrent = 0;
+
+  const firstRun = await processAutoIdentifyParkingQueue({
+    items: parkedState,
+    getLatestItem: (id) => parkedState.find((p) => p.id === id) || null,
+    isWifiReady: () => true,
+    onStartItem: (id) => activeTimeline.push(`start:${id}`),
+    onFinishItem: (id) => activeTimeline.push(`finish:${id}`),
+    identifyItem: async (item) => {
+      inFlightCount += 1;
+      maxConcurrent = Math.max(maxConcurrent, inFlightCount);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlightCount -= 1;
+
+      if (item.id === 'park-confident') {
+        return {
+          aiResult: {
+            mode: 'gemini',
+            status: 'ok',
+            isMachine: true,
+            confidence: 0.9,
+            confidenceBreakdown: {
+              typeConfidence: 'high',
+              brandConfidence: 'high',
+              modelConfidence: 'high',
+            },
+            exactName: 'JCB 4CX',
+            group: 'stavba',
+            category: 'Bagre',
+          },
+          locInfo: { location: 'Poprad' },
+        };
+      }
+      return {
+        aiResult: {
+          mode: 'gemini',
+          status: 'ok',
+          isMachine: true,
+          confidence: 0.55,
+          confidenceBreakdown: {
+            typeConfidence: 'medium',
+            brandConfidence: 'low',
+            modelConfidence: 'low',
+          },
+          exactName: 'Pásové rýpadlo',
+          group: 'stavba',
+          category: 'Bagre',
+          aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'low' },
+        },
+        locInfo: { location: 'Poprad' },
+      };
+    },
+    onMoveToGarage: async (item, aiResult) => {
+      garageMachines.push({
+        id: `machine-from-${item.id}`,
+        exactName: aiResult.exactName,
+        group: aiResult.group,
+        category: aiResult.category,
+      });
+      parkedState = parkedState.filter((p) => p.id !== item.id);
+    },
+    onMarkUncertain: async (item, aiResult) => {
+      parkedState = parkedState.map((p) =>
+        p.id === item.id
+          ? {
+              ...p,
+              status: 'confirm',
+              aiAttempted: true,
+              aiStatus: 'uncertain',
+              yellowWarning: true,
+              matchStatus: 'review',
+              aiDiagnostics: aiResult.aiDiagnostics || null,
+              pendingConfirmDraft: { exactName: aiResult.exactName, category: aiResult.category },
+            }
+          : p
+      );
+    },
+  });
+
+  // Strictly sequential (never > 1 concurrent)
+  assert.equal(maxConcurrent, 1);
+  assert.deepEqual(activeTimeline, [
+    'start:park-confident',
+    'finish:park-confident',
+    'start:park-yellow',
+    'finish:park-yellow',
+  ]);
+  assert.deepEqual(firstRun.movedIds, ['park-confident']);
+  assert.deepEqual(firstRun.uncertainIds, ['park-yellow']);
+  // Confident machine moved to Garage category & removed from Parking
+  assert.equal(garageMachines.length, 1);
+  assert.equal(garageMachines[0].exactName, 'JCB 4CX');
+  assert.equal(garageMachines[0].category, 'Bagre');
+  assert.equal(
+    parkedState.some((p) => p.id === 'park-confident'),
+    false
+  );
+  // Uncertain/yellow machine stays on Parking marked aiAttempted=true so it will NEVER auto-loop
+  const yellowAfter = parkedState.find((p) => p.id === 'park-yellow');
+  assert.ok(yellowAfter);
+  assert.equal(yellowAfter.status, 'confirm');
+  assert.equal(yellowAfter.aiAttempted, true);
+  assert.equal(yellowAfter.yellowWarning, true);
+  assert.equal(isNeverIdentifiedMachine(yellowAfter), false);
+
+  // Second run on updated Parking state MUST do 0 API calls (no infinite loop!)
+  let secondRunCalls = 0;
+  const secondRun = await processAutoIdentifyParkingQueue({
+    items: parkedState,
+    isWifiReady: () => true,
+    identifyItem: async () => {
+      secondRunCalls += 1;
+      return { mode: 'gemini', status: 'ok', confidence: 0.9 };
+    },
+  });
+  assert.equal(secondRunCalls, 0);
+  assert.deepEqual(secondRun.processedIds, []);
+
+  // 2. Network error leaves item unmarked (still eligible for next Wi-Fi) & pauses queue immediately
+  const netQueue = [
+    { id: 'park-net-1', status: 'pending', aiAttempted: false, aiBase64: 'AAA=' },
+    { id: 'park-net-2', status: 'pending', aiAttempted: false, aiBase64: 'BBB=' },
+  ];
+  let netCalls = 0;
+  const netRun = await processAutoIdentifyParkingQueue({
+    items: netQueue,
+    isWifiReady: () => true,
+    identifyItem: async () => {
+      netCalls += 1;
+      return { mode: 'api-error', isNetworkError: true };
+    },
+  });
+  assert.equal(netCalls, 1);
+  assert.equal(netRun.stoppedReason, 'network_error');
+  assert.equal(isNeverIdentifiedMachine(netQueue[0]), true);
+
+  // 3. Switching off Wi-Fi mid-queue immediately stops before next item
+  let wifiAvailable = true;
+  let wifiCalls = 0;
+  const wifiRun = await processAutoIdentifyParkingQueue({
+    items: [
+      { id: 'park-w1', status: 'pending', aiBase64: 'AAA=' },
+      { id: 'park-w2', status: 'pending', aiBase64: 'BBB=' },
+    ],
+    isWifiReady: () => wifiAvailable,
+    identifyItem: async () => {
+      wifiCalls += 1;
+      wifiAvailable = false; // switched to cellular after 1st photo
+      return {
+        mode: 'gemini',
+        status: 'ok',
+        confidence: 0.9,
+        confidenceBreakdown: {
+          typeConfidence: 'high',
+          brandConfidence: 'high',
+          modelConfidence: 'high',
+        },
+      };
+    },
+  });
+  assert.equal(wifiCalls, 1);
+  assert.equal(wifiRun.stoppedReason, 'wifi_lost');
+  assert.deepEqual(wifiRun.movedIds, ['park-w1']);
+
+  // 4. Daily AI rate limit pauses queue immediately without marking as yellow
+  let limitCalls = 0;
+  const limitRun = await processAutoIdentifyParkingQueue({
+    items: [
+      { id: 'park-rl1', status: 'pending', aiBase64: 'AAA=' },
+      { id: 'park-rl2', status: 'pending', aiBase64: 'BBB=' },
+    ],
+    isWifiReady: () => true,
+    identifyItem: async () => {
+      limitCalls += 1;
+      return { mode: 'rate-limit', errorMessage: 'Denný limit vyčerpaný' };
+    },
+  });
+  assert.equal(limitCalls, 1);
+  assert.equal(limitRun.stoppedReason, 'rate-limit');
+  assert.deepEqual(limitRun.uncertainIds, []);
+
+  // 5. Verify classifyAutoIdentifyOutcome & UI wiring in ParkingView.jsx and App.jsx
+  assert.equal(
+    classifyAutoIdentifyOutcome({
+      mode: 'gemini',
+      status: 'ok',
+      confidence: 0.9,
+      confidenceBreakdown: { typeConfidence: 'high', brandConfidence: 'high' },
+    }).action,
+    'move_to_garage'
+  );
+  assert.equal(
+    classifyAutoIdentifyOutcome({
+      mode: 'gemini',
+      status: 'ok',
+      confidence: 0.72,
+      confidenceBreakdown: { typeConfidence: 'medium', brandConfidence: 'high' },
+    }).action,
+    'mark_uncertain'
+  );
+
+  const parkingViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/ParkingView.jsx'),
+    'utf8'
+  );
+  assert.match(parkingViewSrc, /currentlyIdentifyingId/);
+  assert.match(parkingViewSrc, /data-identifying-now=/);
+  assert.match(parkingViewSrc, /Identifikujem\.\.\./);
+  assert.match(parkingViewSrc, /animate-pulse/);
+  assert.match(parkingViewSrc, /animate-spin/);
+  assert.match(parkingViewSrc, /Identifikovať znova/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /useAutoIdentifyParking/);
+  assert.match(appSrc, /currentlyIdentifyingId=\{currentlyIdentifyingId\}/);
+});
+
 
 
 
