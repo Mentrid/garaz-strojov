@@ -195,6 +195,46 @@ export function formatParkedCountLabel(count) {
   return `${count} strojov čaká na preparkovanie`;
 }
 
+/**
+ * Spojí offline zaparkované fotky a uložené žlté stroje do jedného zoznamu
+ * zoradeného podľa času odfotenia od najnovšieho (`createdAt` zostupne).
+ */
+export function buildUnifiedParkingEntries(
+  parkedItems = [],
+  yellowMachines = []
+) {
+  const combined = [];
+  if (Array.isArray(parkedItems)) {
+    for (const item of parkedItems) {
+      if (!item || typeof item !== 'object') continue;
+      combined.push({
+        kind: 'offline',
+        key: `offline-${item.id}`,
+        id: item.id,
+        createdAt: Number(item.createdAt) || 0,
+        item,
+      });
+    }
+  }
+  if (Array.isArray(yellowMachines)) {
+    for (const machine of yellowMachines) {
+      if (!machine || typeof machine !== 'object') continue;
+      combined.push({
+        kind: 'yellow',
+        key: `yellow-${machine.id}`,
+        id: machine.id,
+        createdAt: Number(machine.createdAt) || 0,
+        machine,
+      });
+    }
+  }
+  combined.sort((a, b) => {
+    if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+    return String(a.key).localeCompare(String(b.key));
+  });
+  return combined;
+}
+
 export function formatShortTimestamp(ts) {
   if (!ts) return '';
   try {

@@ -1498,6 +1498,37 @@ export function getIdentificationMatchStatus(machine, entry = null) {
 }
 
 /**
+ * Určí, či má uložený stroj žltú indikáciu (`low_confidence`, `lego_unverified`
+ * alebo `missing_diagnostics`) a patrí na Parkovisko až do overenia / opravy.
+ */
+export function isYellowParkedMachine(machine) {
+  if (!machine || typeof machine !== 'object') return false;
+  return getIdentificationMatchStatus(machine).color === 'yellow';
+}
+
+/**
+ * Rozdelí uložené stroje na:
+ * - `garageMachines`: iba 100 % zelené (overené / vysoká istota) stroje pre hlavnú Garáž a hlavičku,
+ * - `yellowMachines`: všetky žlté stroje, ktoré patria na Parkovisko.
+ */
+export function partitionGarageMachines(machines = []) {
+  const garageMachines = [];
+  const yellowMachines = [];
+  if (!Array.isArray(machines)) {
+    return { garageMachines, yellowMachines };
+  }
+  for (const machine of machines) {
+    if (!machine || typeof machine !== 'object') continue;
+    if (isYellowParkedMachine(machine)) {
+      yellowMachines.push(machine);
+    } else {
+      garageMachines.push(machine);
+    }
+  }
+  return { garageMachines, yellowMachines };
+}
+
+/**
  * Normalizuje zdroj fotografie (`'camera'` pre priame fotenie, `'gallery-test'` pre testovací režim).
  */
 export function normalizeCaptureSource(raw) {
@@ -1631,10 +1662,10 @@ export function getMachineEntries(record) {
         const entryDiag =
           normalizeAiDiagnostics(entry.aiDiagnostics) || (idx === 0 ? topDiag : null);
         const entryVerified =
-          typeof entry.manuallyVerified === 'boolean'
+          idx === 0 && topVerified
+            ? true
+            : typeof entry.manuallyVerified === 'boolean'
             ? entry.manuallyVerified
-            : idx === 0
-            ? topVerified
             : false;
         return {
           id: entry.id || `entry-${record.id || 'm'}-${idx}`,
@@ -2284,8 +2315,7 @@ export function normalizeMachineRecord(record) {
     normalizeAiDiagnostics(record.aiDiagnostics) ||
     normalizeAiDiagnostics(cover?.aiDiagnostics);
   const normalizedManuallyVerified = Boolean(
-    cover?.manuallyVerified === true ||
-      (!cover && record.manuallyVerified === true)
+    record.manuallyVerified === true || cover?.manuallyVerified === true
   );
   const normalizedLego = normalizeLegoMetadata(
     {

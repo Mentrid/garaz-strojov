@@ -34,6 +34,8 @@ import {
   formatLegoInfo,
   normalizeLegoMetadata,
   getIdentificationMatchStatus,
+  isYellowParkedMachine,
+  partitionGarageMachines,
   normalizeCaptureSource,
 } from '../src/categories.js';
 import { generateKeyPairSync } from 'node:crypto';
@@ -103,6 +105,7 @@ import {
   getTopCategoryRankTitle,
   computeTaxonomyCounts,
   formatParkedCountLabel,
+  buildUnifiedParkingEntries,
   buildSwatchStyleObj,
   dataUrlToBlob,
   formatFileSizeMb,
@@ -6487,6 +6490,196 @@ test('processAutoIdentifyParkingQueue runs sequentially, moves confident machine
   assert.match(appSrc, /useAutoIdentifyParking/);
   assert.match(appSrc, /currentlyIdentifyingId=\{currentlyIdentifyingId\}/);
 });
+
+test('all yellow machines (low_confidence, lego_unverified, missing_diagnostics) move to Parking while Garage & Header keep 100% green machines only', async () => {
+  const greenReal = normalizeMachineRecord({
+    id: 'm-green-real',
+    exactName: 'CAT 320',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'https://example.com/cat.jpg',
+    createdAt: 1000,
+    aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'high', visualClues: 'CAT 320' },
+  });
+  const greenManual = normalizeMachineRecord({
+    id: 'm-green-manual',
+    exactName: 'Tatra 815',
+    group: 'nakladiaky',
+    category: 'Sklápače',
+    photo: 'https://example.com/tatra.jpg',
+    createdAt: 2000,
+    manuallyVerified: true,
+    aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'low', visualClues: 'Z diaľky' },
+  });
+  const yellowLowConf = normalizeMachineRecord({
+    id: 'm-yellow-low',
+    exactName: 'Neistý bager',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'https://example.com/low.jpg',
+    createdAt: 3000,
+    aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'medium', visualClues: 'Bez loga' },
+  });
+  const yellowLego = normalizeMachineRecord({
+    id: 'm-yellow-lego',
+    exactName: 'LEGO Technic 42199',
+    group: 'hracky',
+    category: 'Moje hračky',
+    isToyOrModel: true,
+    toyManufacturer: 'LEGO',
+    photo: 'https://example.com/lego.jpg',
+    createdAt: 5000,
+    aiDiagnostics: {
+      modelUsed: 'gemini-4-neon',
+      confidence: 'high',
+      visualClues: 'LEGO dieliky',
+      rebrickableStatus: 'no_match',
+    },
+  });
+  const yellowLegacy = normalizeMachineRecord({
+    id: 'm-yellow-legacy',
+    exactName: 'Starší traktor',
+    group: 'pole-les',
+    category: 'Traktory',
+    photo: 'https://example.com/old.jpg',
+    createdAt: 4000,
+  });
+
+  // 1. All 3 yellow reasons classify as yellow parked machines
+  assert.equal(isYellowParkedMachine(greenReal), false);
+  assert.equal(isYellowParkedMachine(greenManual), false);
+  assert.equal(isYellowParkedMachine(yellowLowConf), true);
+  assert.equal(isYellowParkedMachine(yellowLego), true);
+  assert.equal(isYellowParkedMachine(yellowLegacy), true);
+
+  // 2. Partition keeps only green machines in Garage and moves all 3 yellow machines to Parking
+  const allMachines = [greenReal, greenManual, yellowLowConf, yellowLego, yellowLegacy];
+  const { garageMachines, yellowMachines } = partitionGarageMachines(allMachines);
+  assert.deepEqual(
+    garageMachines.map((m) => m.id),
+    ['m-green-real', 'm-green-manual']
+  );
+  assert.deepEqual(
+    yellowMachines.map((m) => m.id),
+    ['m-yellow-low', 'm-yellow-lego', 'm-yellow-legacy']
+  );
+
+  // 3. Garage counters & Header rank ignore yellow machines; Parking count includes offline + yellow
+  const garageCounts = computeTaxonomyCounts(garageMachines);
+  assert.equal(garageCounts.total, 2);
+  assert.equal(garageCounts.toysCount, 0);
+  assert.equal(garageCounts.byGroup.get('stavba'), 1);
+  assert.equal(garageCounts.byGroup.get('nakladiaky'), 1);
+  assert.equal(garageCounts.byGroup.get('pole-les'), 0);
+  assert.equal(getTopCategoryRankTitle(garageMachines), getRankTitleForCategory('Sklápače'));
+  assert.notEqual(getTopCategoryRankTitle(garageMachines), getTopCategoryRankTitle(allMachines));
+
+  // 4. Unified Parking list merges offline photos and yellow machines newest-first by createdAt
+  const offlineItems = [
+    { id: 'off-1', createdAt: 2500, status: 'pending', photoDataUrl: 'data:image/jpeg;base64,A' },
+    { id: 'off-2', createdAt: 6000, status: 'pending', photoDataUrl: 'data:image/jpeg;base64,B' },
+  ];
+  const unified = buildUnifiedParkingEntries(offlineItems, yellowMachines);
+  assert.deepEqual(
+    unified.map((entry) => `${entry.kind}:${entry.id}`),
+    [
+      'offline:off-2',
+      'yellow:m-yellow-lego',
+      'yellow:m-yellow-legacy',
+      'yellow:m-yellow-low',
+      'offline:off-1',
+    ]
+  );
+
+  // 5. Editing a yellow machine via updateMachineMetadata turns it green and survives Firestore reload
+  // even when entries[0].manuallyVerified was previously explicitly false (e.g. after uncertain re-identify)
+  const yellowWithExplicitFalseEntry = normalizeMachineRecord({
+    id: 'm-yellow-reid',
+    exactName: 'Neistý nakladač',
+    group: 'stavba',
+    category: 'Nakladače',
+    photo: 'https://example.com/loader.jpg',
+    imageUrl: 'https://example.com/loader.jpg',
+    manuallyVerified: false,
+    aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'low', visualClues: 'Z diaľky' },
+    entries: [
+      {
+        id: 'e-1',
+        photo: 'https://example.com/loader.jpg',
+        imageUrl: 'https://example.com/loader.jpg',
+        manuallyVerified: false,
+        aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'low', visualClues: 'Z diaľky' },
+      },
+    ],
+  });
+  assert.equal(isYellowParkedMachine(yellowWithExplicitFalseEntry), true);
+
+  let capturedFsPatch = null;
+  const { machine: editedLocal } = await updateMachineMetadata(
+    yellowWithExplicitFalseEntry.id,
+    { subcategoryId: 'sub-bagre', brand: 'JCB' },
+    'uid-test',
+    {
+      existingMachine: yellowWithExplicitFalseEntry,
+      localPutFn: async () => {},
+      updateDocFn: async (_id, patch) => {
+        capturedFsPatch = patch;
+      },
+    }
+  );
+  assert.equal(isYellowParkedMachine(editedLocal), false);
+  assert.equal(capturedFsPatch?.manuallyVerified, true);
+
+  // Simulate Firestore reload on another device where entries[0].manuallyVerified is still false
+  // because updateDoc only patched top-level metadata fields
+  const reloadedFromFirestore = normalizeMachineRecord({
+    ...yellowWithExplicitFalseEntry,
+    ...capturedFsPatch,
+    entries: yellowWithExplicitFalseEntry.entries,
+  });
+  assert.equal(reloadedFromFirestore.manuallyVerified, true);
+  assert.equal(reloadedFromFirestore.entries[0].manuallyVerified, true);
+  assert.equal(getIdentificationMatchStatus(reloadedFromFirestore).color, 'green');
+  assert.equal(isYellowParkedMachine(reloadedFromFirestore), false);
+
+  // 6. Yellow saved machines are never picked up by automatic Wi-Fi identification
+  assert.equal(isNeverIdentifiedMachine(yellowLowConf), false);
+  assert.equal(isNeverIdentifiedMachine(yellowLego), false);
+  assert.equal(isNeverIdentifiedMachine(yellowLegacy), false);
+
+  // 7. Verify ParkingView.jsx & App.jsx wiring:
+  // - Yellow card shows ONLY "Identifikovať znova" and "Vymazať" inside data-yellow-card-actions
+  // - Main Garage views & Header receive green-only garageMachines
+  const parkingViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/ParkingView.jsx'),
+    'utf8'
+  );
+  const actionsMatch = parkingViewSrc.match(
+    /data-yellow-card-actions="true"[\s\S]*?<\/div>\s*<\/article>/
+  );
+  assert.ok(actionsMatch, 'Yellow card actions container should exist in ParkingView.jsx');
+  const yellowActionsBlock = actionsMatch[0];
+  const yellowButtonMatches = yellowActionsBlock.match(/<button\b/g) || [];
+  assert.equal(
+    yellowButtonMatches.length,
+    2,
+    'Yellow card on Parking must render strictly 2 action buttons'
+  );
+  assert.match(yellowActionsBlock, /Identifikovať znova/);
+  assert.match(yellowActionsBlock, /Vymazať/);
+  assert.doesNotMatch(yellowActionsBlock, /Potvrdiť|preparkovať|Galéria/i);
+  assert.match(parkingViewSrc, /onOpenYellowMachine/);
+  assert.match(parkingViewSrc, /buildUnifiedParkingEntries/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /partitionGarageMachines\(machines\)/);
+  assert.match(appSrc, /parkedCount=\{parkedPhotos\.length \+ yellowMachines\.length\}/);
+  assert.match(appSrc, /<Header[\s\S]*?machines=\{garageMachines\}/);
+  assert.match(appSrc, /<HomeGrid[\s\S]*?machines=\{garageMachines\}/);
+  assert.match(appSrc, /<SubcategoriesView[\s\S]*?machines=\{garageMachines\}/);
+  assert.match(appSrc, /<ParkingView[\s\S]*?yellowMachines=\{yellowMachines\}/);
+});
+
 
 
 

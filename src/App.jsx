@@ -23,6 +23,8 @@ import {
   normalizeAiDiagnostics,
   normalizeLegoMetadata,
   getIdentificationMatchStatus,
+  isYellowParkedMachine,
+  partitionGarageMachines,
   normalizeCaptureSource,
 } from './categories.js';
 import { getCategoryVisual } from './icons.js';
@@ -744,11 +746,13 @@ export default function App() {
       );
 
       let mergedIntoExisting = false;
+      let wasExistingYellow = false;
       if (targetDraft.isEditingExisting) {
         const existingEdited = machinesRef.current.find(
           (item) => item.id === recordId
         );
         if (existingEdited) {
+          wasExistingYellow = isYellowParkedMachine(existingEdited);
           const existingEntries = getMachineEntries(existingEdited);
           const editIdx = Math.max(
             0,
@@ -918,7 +922,11 @@ export default function App() {
         return savedRecord;
       }
 
-      if (isToy) {
+      const savedIsYellow = isYellowParkedMachine(savedRecord);
+      if (savedIsYellow) {
+        setActiveGroup(PARKING_GROUP.id);
+        setActiveSubcategory('');
+      } else if (isToy) {
         setActiveGroup(TOYS_GROUP.id);
         setActiveSubcategory('');
       } else {
@@ -931,12 +939,22 @@ export default function App() {
       setScreen('detail');
       const totalPhotos = getMachineEntries(savedRecord).length;
       showToast(
-        isReidentifySave
-          ? isToy
+        savedIsYellow
+          ? isReidentifySave
+            ? 'Stroj zostáva na Parkovisku (neistá zhoda) 🅿️'
+            : 'Uložené na Parkovisko (neistá zhoda) 🅿️'
+          : isReidentifySave
+          ? wasExistingYellow
+            ? isToy
+              ? 'Hračka bola overená a presunutá do Hračiek! 🧸'
+              : `Stroj bol znova identifikovaný a presunutý do ${savedRecord.category}! ⭐`
+            : isToy
             ? 'Hračka bola znova identifikovaná ✓'
             : 'Stroj bol znova identifikovaný ✓'
           : isManualEditSave
-          ? 'Údaje uložené a overené ✓'
+          ? wasExistingYellow
+            ? 'Údaje overené — stroj presunutý do Garáže! ⭐'
+            : 'Údaje uložené a overené ✓'
           : mergedIntoExisting
           ? `Pridaná ${totalPhotos}. fotka k „${savedRecord.exactName}“! 📸`
           : targetDraft.parkingId
@@ -1137,7 +1155,7 @@ export default function App() {
       if (analyzingDraft.isReidentifying) {
         draftRef.current = null;
         setDraft(null);
-        setScreen('detail');
+        setScreen(analyzingDraft.fromParking ? 'parking' : 'detail');
         showToast('Stratil sa signál — pôvodná karta stroja ostala nezmenená.');
         return;
       }
@@ -1175,6 +1193,7 @@ export default function App() {
             editingEntryIndex: analyzingDraft.editingEntryIndex,
             isEditingExisting: true,
             isReidentifying: true,
+            fromParking: Boolean(analyzingDraft.fromParking),
             photoDataUrl: analyzingDraft.photoDataUrl,
             thumbDataUrl: analyzingDraft.thumbDataUrl,
             imageHash: analyzingDraft.imageHash,
@@ -1199,7 +1218,7 @@ export default function App() {
   ]);
 
   const handleReidentifyMachine = useCallback(
-    async (m, entryIndex = 0) => {
+    async (m, entryIndex = 0, { fromParking = false } = {}) => {
       if (!m?.id) return;
       const onlineNow =
         typeof navigator !== 'undefined'
@@ -1257,6 +1276,7 @@ export default function App() {
         editingEntryIndex: safeIdx,
         isEditingExisting: true,
         isReidentifying: true,
+        fromParking: Boolean(fromParking),
         manuallyVerified: false,
         photoDataUrl: sourcePhotoUrl,
         thumbDataUrl: activeEntry.thumbUrl || m.thumbUrl || '',
@@ -1328,7 +1348,7 @@ export default function App() {
         );
         draftRef.current = null;
         setDraft(null);
-        setScreen('detail');
+        setScreen(fromParking ? 'parking' : 'detail');
         showToast('Stratil sa signál — pôvodná karta stroja ostala nezmenená.');
         return;
       }
@@ -1340,6 +1360,7 @@ export default function App() {
         editingEntryIndex: safeIdx,
         isEditingExisting: true,
         isReidentifying: true,
+        fromParking: Boolean(fromParking),
         manuallyVerified: false,
         photoDataUrl: reidentifyDraft.photoDataUrl,
         thumbDataUrl: reidentifyDraft.thumbDataUrl,
@@ -2247,8 +2268,8 @@ export default function App() {
       return;
     }
 
-    const queue = parkedPhotosRef.current.filter(
-      (item) => item.status === 'pending' || item.status === 'error'
+    const queue = parkedPhotosRef.current.filter((item) =>
+      isNeverIdentifiedMachine(item)
     );
     if (queue.length === 0) return;
 
@@ -3009,9 +3030,37 @@ export default function App() {
     [machines]
   );
 
+  const handleOpenYellowMachine = useCallback(
+    (machineOrId) => {
+      const machine =
+        typeof machineOrId === 'string'
+          ? machines.find((item) => item.id === machineOrId)
+          : machineOrId;
+      if (!machine) return;
+      triggerHaptic(20);
+      setActiveGroup(PARKING_GROUP.id);
+      setActiveSubcategory('');
+      setActiveMachineId(machine.id);
+      setScreen('detail');
+    },
+    [machines]
+  );
+
   const handleBackFromDetail = useCallback(() => {
     triggerHaptic(15);
     const current = machines.find((item) => item.id === activeMachineId);
+    if (current && isYellowParkedMachine(current)) {
+      setActiveGroup(PARKING_GROUP.id);
+      setActiveSubcategory('');
+      setScreen('parking');
+      return;
+    }
+    if (!current && activeGroup === PARKING_GROUP.id) {
+      setActiveGroup(PARKING_GROUP.id);
+      setActiveSubcategory('');
+      setScreen('parking');
+      return;
+    }
     if (current && isToyRecord(current)) {
       setActiveGroup(TOYS_GROUP.id);
       setActiveSubcategory('');
@@ -3031,6 +3080,7 @@ export default function App() {
   const handleQuickUpdateMachineMetadata = useCallback(
     async (targetMachine, updates) => {
       if (!targetMachine?.id) return;
+      const wasYellow = isYellowParkedMachine(targetMachine);
       const uid =
         auth.currentUser?.uid || currentUserRef.current?.uid || null;
       const { machine: updated } = await updateMachineMetadata(
@@ -3039,9 +3089,12 @@ export default function App() {
         uid,
         { existingMachine: targetMachine }
       );
-      setMachines((prev) =>
-        prev.map((item) => (item.id === updated.id ? updated : item))
+      hasSyncedOrMutatedRef.current = true;
+      const nextMachines = machinesRef.current.map((item) =>
+        item.id === updated.id ? updated : item
       );
+      machinesRef.current = nextMachines;
+      setMachines(nextMachines);
       if (isToyRecord(updated)) {
         setActiveGroup(TOYS_GROUP.id);
         setActiveSubcategory('');
@@ -3051,7 +3104,11 @@ export default function App() {
         setActiveSubcategory(subMeta.name);
       }
       triggerHaptic(20);
-      showToast('Kategória a značka boli upravené ✓');
+      showToast(
+        wasYellow && !isYellowParkedMachine(updated)
+          ? 'Stroj bol upravený a presunutý do Garáže ✓'
+          : 'Kategória a značka boli upravené ✓'
+      );
       return updated;
     },
     [showToast]
@@ -3136,12 +3193,21 @@ export default function App() {
   }, []);
 
   const handleDeleteMachine = useCallback(
-    async (m, { skipConfirm = false } = {}) => {
+    async (m, { skipConfirm = false, fromParking = false } = {}) => {
       if (!m) return;
       const label = m.exactName || m.name || 'stroj';
+      const deletingFromParking =
+        fromParking ||
+        isYellowParkedMachine(m) ||
+        screenRef.current === 'parking' ||
+        activeGroup === PARKING_GROUP.id;
       if (
         !skipConfirm &&
-        !window.confirm(`Naozaj chceš vymazať „${label}“ z garáže?`)
+        !window.confirm(
+          deletingFromParking
+            ? `Naozaj chceš vymazať „${label}“ z Parkoviska?`
+            : `Naozaj chceš vymazať „${label}“ z garáže?`
+        )
       ) {
         return;
       }
@@ -3152,21 +3218,31 @@ export default function App() {
       setMachines(nextMachines);
       setActiveMachineId(null);
 
-      if (isToyRecord(m)) {
-        const remainingToys = nextMachines.some((item) => isToyRecord(item));
-        setActiveGroup(remainingToys ? TOYS_GROUP.id : '');
+      if (deletingFromParking) {
+        setActiveGroup(PARKING_GROUP.id);
         setActiveSubcategory('');
-        setScreen(remainingToys ? 'toys' : 'home');
+        setScreen('parking');
       } else {
-        const subMeta = getSubcategoryMeta(m.category);
-        const remainingInSub = nextMachines.some(
-          (item) =>
-            !isToyRecord(item) &&
-            getSubcategoryMeta(item.category).name === subMeta.name
-        );
-        setActiveGroup(m.group || subMeta.groupId);
-        setActiveSubcategory(remainingInSub ? subMeta.name : '');
-        setScreen(remainingInSub ? 'subcategory' : 'group');
+        const { garageMachines: nextGarageMachines } =
+          partitionGarageMachines(nextMachines);
+        if (isToyRecord(m)) {
+          const remainingToys = nextGarageMachines.some((item) =>
+            isToyRecord(item)
+          );
+          setActiveGroup(remainingToys ? TOYS_GROUP.id : '');
+          setActiveSubcategory('');
+          setScreen(remainingToys ? 'toys' : 'home');
+        } else {
+          const subMeta = getSubcategoryMeta(m.category);
+          const remainingInSub = nextGarageMachines.some(
+            (item) =>
+              !isToyRecord(item) &&
+              getSubcategoryMeta(item.category).name === subMeta.name
+          );
+          setActiveGroup(m.group || subMeta.groupId);
+          setActiveSubcategory(remainingInSub ? subMeta.name : '');
+          setScreen(remainingInSub ? 'subcategory' : 'group');
+        }
       }
 
       let deleteResult = null;
@@ -3199,7 +3275,7 @@ export default function App() {
         showToast('Stroj bol odstránený');
       }
     },
-    [showToast]
+    [activeGroup, showToast]
   );
 
   const handleDeleteMachineEntry = useCallback(
@@ -3339,6 +3415,11 @@ export default function App() {
   // =========================================================
   const activeUser = auth.currentUser || currentUser;
 
+  const { garageMachines, yellowMachines } = useMemo(
+    () => partitionGarageMachines(machines),
+    [machines]
+  );
+
   const activeGroupObj = useMemo(
     () => getGroupById(activeGroup) || CATEGORY_GROUPS[0],
     [activeGroup]
@@ -3347,14 +3428,14 @@ export default function App() {
   const subcategoryMachines = useMemo(() => {
     if (!activeSubcategory) return [];
     const targetName = getSubcategoryMeta(activeSubcategory).name;
-    return machines.filter(
+    return garageMachines.filter(
       (m) => !isToyRecord(m) && getSubcategoryMeta(m.category).name === targetName
     );
-  }, [activeSubcategory, machines]);
+  }, [activeSubcategory, garageMachines]);
 
   const toyMachines = useMemo(
-    () => machines.filter((m) => isToyRecord(m)),
-    [machines]
+    () => garageMachines.filter((m) => isToyRecord(m)),
+    [garageMachines]
   );
 
   const activeMachine = useMemo(
@@ -3374,6 +3455,14 @@ export default function App() {
 
   const renderMainScreen = () => {
     if (screen === 'analysis' && draft) {
+      const resolveDraftExitScreen = () =>
+        draft.fromParking
+          ? 'parking'
+          : draft.isEditingExisting
+          ? 'detail'
+          : draft.parkingId
+          ? 'parking'
+          : 'home';
       return (
         <AnalyzeModal
           draft={draft}
@@ -3391,11 +3480,7 @@ export default function App() {
             });
           }}
           onBack={() => {
-            const backScreen = draft.isEditingExisting
-              ? 'detail'
-              : draft.parkingId
-              ? 'parking'
-              : 'home';
+            const backScreen = resolveDraftExitScreen();
             draftRef.current = null;
             setDraft(null);
             setScreen(backScreen);
@@ -3408,22 +3493,14 @@ export default function App() {
           onAddSecondaryPhoto={openSecondaryPhotoCamera}
           onCancel={() => {
             triggerHaptic(15);
-            const nextScreen = draft.isEditingExisting
-              ? 'detail'
-              : draft.parkingId
-              ? 'parking'
-              : 'home';
+            const nextScreen = resolveDraftExitScreen();
             draftRef.current = null;
             setDraft(null);
             setScreen(nextScreen);
           }}
           onRetake={() => {
             triggerHaptic(22);
-            const nextScreen = draft.isEditingExisting
-              ? 'detail'
-              : draft.parkingId
-              ? 'parking'
-              : 'home';
+            const nextScreen = resolveDraftExitScreen();
             draftRef.current = null;
             setDraft(null);
             setScreen(nextScreen);
@@ -3516,7 +3593,7 @@ export default function App() {
       return (
         <SubcategoriesView
           group={activeGroupObj}
-          machines={machines}
+          machines={garageMachines}
           onBack={handleGoHome}
           onOpenSubcategory={handleOpenSubcategory}
           onOpenCamera={() => {
@@ -3583,12 +3660,14 @@ export default function App() {
       return (
         <ParkingView
           items={parkedPhotos}
+          yellowMachines={yellowMachines}
           isOnline={isOnline}
           wifiStatus={wifiStatus}
           batchRunning={parkingBatchRunning}
           batchProgress={parkingBatchProgress}
           activeItemId={currentlyIdentifyingId}
           currentlyIdentifyingId={currentlyIdentifyingId}
+          reidentifyingMachineId={reidentifyingMachineId}
           autoIdentifying={autoIdentifying}
           onBack={handleGoHome}
           onIdentifyAll={() => {
@@ -3618,6 +3697,13 @@ export default function App() {
             await removeParkedPhotoById(id);
             showToast('Fotka bola odstránená z Parkoviska');
           }}
+          onOpenYellowMachine={handleOpenYellowMachine}
+          onReidentifyYellowMachine={(machine) =>
+            handleReidentifyMachine(machine, 0, { fromParking: true })
+          }
+          onDeleteYellowMachine={(machine) =>
+            handleDeleteMachine(machine, { fromParking: true })
+          }
           onOpenCamera={() => {
             triggerHaptic(22);
             openCameraExperience();
@@ -3628,8 +3714,8 @@ export default function App() {
 
     return (
       <HomeGrid
-        machines={machines}
-        parkedCount={parkedPhotos.length}
+        machines={garageMachines}
+        parkedCount={parkedPhotos.length + yellowMachines.length}
         isOnline={isOnline}
         onOpenGroup={handleOpenGroup}
         onOpenToys={handleOpenToys}
@@ -3659,7 +3745,7 @@ export default function App() {
         theme={theme}
         user={activeUser}
         userNickname={userNickname}
-        machines={machines}
+        machines={garageMachines}
         onGoHome={handleGoHome}
         onOpenCamera={() => {
           triggerHaptic(22);
@@ -3715,7 +3801,7 @@ export default function App() {
           user={activeUser}
           userNickname={userNickname}
           pendingNickname={pendingNickname}
-          machines={machines}
+          machines={garageMachines}
           dailyQuota={dailyQuota}
           syncInfo={syncInfo}
           authBusy={authBusy}
@@ -3740,7 +3826,7 @@ export default function App() {
       {nicknameModalOpen && (
         <NicknameModal
           initialValue={nicknameModalInitial}
-          machines={machines}
+          machines={garageMachines}
           onSave={async (val) => {
             const clean = await persistUserNickname(val);
             triggerHaptic(22);

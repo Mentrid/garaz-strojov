@@ -1,19 +1,28 @@
 import React from 'react';
-import { PARKING_GROUP } from '../categories.js';
 import {
+  PARKING_GROUP,
+  getIdentificationMatchStatus,
+  getMachineEntries,
+} from '../categories.js';
+import { isNeverIdentifiedMachine } from '../db.js';
+import {
+  buildUnifiedParkingEntries,
   formatParkedCountLabel,
   formatShortTimestamp,
+  isToyRecord,
 } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
 
 export default function ParkingView({
-  items,
+  items = [],
+  yellowMachines = [],
   isOnline,
   wifiStatus = null,
   batchRunning,
   batchProgress,
   activeItemId,
   currentlyIdentifyingId = null,
+  reidentifyingMachineId = null,
   autoIdentifying = false,
   onBack,
   onIdentifyAll,
@@ -21,13 +30,22 @@ export default function ParkingView({
   onConfirmToGarage,
   onSaveToGallery,
   onDeleteItem,
+  onOpenYellowMachine,
+  onReidentifyYellowMachine,
+  onDeleteYellowMachine,
   onOpenCamera,
 }) {
   const effectiveActiveId = currentlyIdentifyingId || activeItemId || null;
-  const actionableItems = items.filter(
-    (item) => item.status === 'pending' || item.status === 'error'
+  const actionableItems = items.filter((item) =>
+    isNeverIdentifiedMachine(item)
   );
-  const busy = batchRunning || autoIdentifying || Boolean(effectiveActiveId);
+  const totalParkedCount = items.length + yellowMachines.length;
+  const unifiedEntries = buildUnifiedParkingEntries(items, yellowMachines);
+  const busy =
+    batchRunning ||
+    autoIdentifying ||
+    Boolean(effectiveActiveId) ||
+    Boolean(reidentifyingMachineId);
   const batchDisabled = !isOnline || busy || actionableItems.length === 0;
   const onMobileData = Boolean(isOnline && wifiStatus === false);
 
@@ -97,7 +115,7 @@ export default function ParkingView({
               Parkovisko
             </h2>
             <p className="m-0 text-[0.84rem] font-bold text-muted">
-              {formatParkedCountLabel(items.length)}
+              {formatParkedCountLabel(totalParkedCount)}
             </p>
           </div>
         </div>
@@ -138,7 +156,7 @@ export default function ParkingView({
           </div>
         )}
 
-        {items.length === 0 ? (
+        {totalParkedCount === 0 ? (
           <div className="bg-surface rounded-[28px] p-6 flex flex-col items-center text-center gap-3 surface-card-shadow mt-2">
             <div className="w-24 h-24 rounded-[26px] bg-elevated p-3 flex items-center justify-center">
               <SvgIcon name="group-parkovisko" className="w-full h-full" />
@@ -147,8 +165,8 @@ export default function ParkingView({
               Parkovisko je prázdne
             </h2>
             <p className="m-0 text-[0.86rem] font-bold leading-[1.45] text-muted">
-              0 strojov. Keď odfotíš stroj bez internetu alebo pri slabom signále,
-              bezpečne sa zaparkuje sem.
+              0 strojov. Sem patria fotky bez internetu aj stroje označené žltou,
+              ktoré ešte čakajú na overenie alebo presnejšiu identifikáciu.
             </p>
             <button
               type="button"
@@ -161,7 +179,176 @@ export default function ParkingView({
           </div>
         ) : (
           <div className="flex flex-col gap-3">
-            {items.map((item) => {
+            {unifiedEntries.map((entry) => {
+              if (entry.kind === 'yellow') {
+                const machine = entry.machine;
+                const isReidentifyingNow = reidentifyingMachineId === machine.id;
+                const matchStatus = getIdentificationMatchStatus(machine);
+                const photoEntries = getMachineEntries(machine);
+                const photoCount = photoEntries.length;
+                const thumbSrc =
+                  machine.thumbUrl || machine.imageUrl || machine.photo || '';
+                const tsLabel = formatShortTimestamp(machine.createdAt);
+                const isToy = isToyRecord(machine);
+                const locLabel = isToy ? '' : (machine.location || '').trim();
+                const categoryLabel = isToy
+                  ? 'Moje hračky'
+                  : machine.category || 'Pracovný stroj';
+                const title =
+                  machine.exactName || machine.name || 'Pracovný stroj';
+
+                return (
+                  <article
+                    key={entry.key}
+                    data-yellow-parked-machine={machine.id}
+                    data-capture-source={machine.captureSource || 'camera'}
+                    data-identifying-now={isReidentifyingNow ? 'true' : 'false'}
+                    aria-busy={isReidentifyingNow ? 'true' : undefined}
+                    className={`rounded-[24px] p-3.5 flex flex-col gap-2.5 border-2 surface-card-shadow min-w-0 max-w-full transition-all ${
+                      isReidentifyingNow
+                        ? 'border-sky-400 bg-surface ring-2 ring-sky-400/35 animate-pulse'
+                        : 'border-amber-400/80 bg-surface'
+                    }`}
+                  >
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onOpenYellowMachine?.(machine)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onOpenYellowMachine?.(machine);
+                        }
+                      }}
+                      aria-label={`Otvoriť detail stroja ${title}`}
+                      className="flex gap-3 items-start min-w-0 cursor-pointer rounded-[16px] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-yellow"
+                    >
+                      <div className="relative shrink-0">
+                        <img
+                          src={thumbSrc}
+                          alt={title}
+                          loading="lazy"
+                          className="w-[88px] h-[88px] rounded-[18px] object-cover block bg-[#0d1016]"
+                        />
+                        {isReidentifyingNow ? (
+                          <div className="absolute inset-0 rounded-[18px] bg-black/45 flex items-center justify-center">
+                            <span
+                              className="w-6 h-6 rounded-full border-[3px] border-white/30 border-t-sky-400 animate-spin"
+                              aria-hidden="true"
+                            />
+                          </div>
+                        ) : (
+                          <span
+                            title={matchStatus.label}
+                            aria-label={matchStatus.label}
+                            className="absolute top-1.5 right-1.5 w-3 h-3 rounded-full bg-amber-400 ring-2 ring-black/75"
+                          />
+                        )}
+                        {photoCount > 1 && (
+                          <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-full bg-black/75 text-white text-[0.65rem] font-black leading-none">
+                            {photoCount}×
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0 flex flex-col gap-1">
+                        <div className="flex items-center flex-wrap gap-1.5 text-[0.76rem] font-extrabold text-muted">
+                          {tsLabel && <span>{tsLabel}</span>}
+                          <span className="px-2 py-0.5 rounded-full bg-elevated text-ink text-[0.68rem] font-black">
+                            {categoryLabel}
+                          </span>
+                          {isReidentifyingNow && (
+                            <span
+                              data-identifying-badge="true"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-400 border border-sky-400/45 text-[0.68rem] font-black"
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full border-2 border-sky-400/35 border-t-sky-400 animate-spin"
+                                aria-hidden="true"
+                              />
+                              <span>Identifikujem...</span>
+                            </span>
+                          )}
+                          {machine.captureSource === 'gallery-test' && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-400/20 text-brand-yellow border border-amber-400/40 text-[0.65rem] font-black">
+                              🧪 Test
+                            </span>
+                          )}
+                        </div>
+
+                        <h3 className="m-0 text-[0.98rem] font-black text-heading leading-snug break-words">
+                          {title}
+                        </h3>
+
+                        {locLabel && (
+                          <div className="inline-flex items-center gap-1 text-[0.76rem] font-extrabold text-ink min-w-0 break-words">
+                            <SvgIcon name="ui-map-pin" className="w-4 h-4 shrink-0" />
+                            <span className="break-words">{locLabel}</span>
+                          </div>
+                        )}
+
+                        {isReidentifyingNow ? (
+                          <div className="rounded-[14px] px-2.5 py-1.5 text-[0.77rem] font-extrabold bg-sky-500/15 text-sky-400 border border-sky-400/35 inline-flex items-center gap-2">
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border-2 border-sky-400/35 border-t-sky-400 animate-spin shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>Identifikujem...</span>
+                          </div>
+                        ) : (
+                          <div className="rounded-[14px] px-2.5 py-1.5 text-[0.77rem] font-bold bg-amber-500/15 text-heading border border-amber-400/45 flex flex-col gap-0.5 break-words">
+                            <strong className="inline-flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>{matchStatus.label}</span>
+                            </strong>
+                            <span className="text-[0.72rem] text-muted font-bold">
+                              Ťukni pre detail alebo úpravu
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      data-yellow-card-actions="true"
+                      className="flex flex-wrap gap-2"
+                    >
+                      <button
+                        type="button"
+                        disabled={!isOnline || busy}
+                        onClick={() => onReidentifyYellowMachine?.(machine)}
+                        className="flex-1 min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black inline-flex items-center justify-center gap-1.5 cursor-pointer btn-3d-yellow disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {isReidentifyingNow ? (
+                          <>
+                            <span
+                              className="w-4 h-4 rounded-full border-2 border-black/25 border-t-black animate-spin"
+                              aria-hidden="true"
+                            />
+                            <span>Identifikujem...</span>
+                          </>
+                        ) : (
+                          <span>Identifikovať znova</span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onDeleteYellowMachine?.(machine)}
+                        className="flex-[0.75] min-h-[44px] border-0 rounded-[15px] px-3 text-[0.85rem] font-black bg-elevated text-badge-danger inline-flex items-center justify-center gap-1.5 cursor-pointer btn-3d-pill disabled:opacity-50"
+                      >
+                        <SvgIcon name="ui-trash" className="w-[18px] h-[18px]" />
+                        <span>Vymazať</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              }
+
+              const item = entry.item;
               const isCheckingNow = effectiveActiveId === item.id;
               const tsLabel = formatShortTimestamp(item.createdAt);
               const locLabel = (item.location || '').trim();
@@ -172,7 +359,7 @@ export default function ParkingView({
 
               return (
                 <article
-                  key={item.id}
+                  key={entry.key}
                   data-capture-source={item.captureSource || 'camera'}
                   data-identifying-now={isCheckingNow ? 'true' : 'false'}
                   aria-busy={isCheckingNow ? 'true' : undefined}
