@@ -1442,7 +1442,43 @@ export function normalizeAiDiagnostics(source) {
       Number(rawWebSearch.durationMs) >= 0
         ? Math.round(Number(rawWebSearch.durationMs))
         : null;
-    if (used || candidateSetNums.length > 0 || verifiedSetNum) {
+    const wsModelUsed =
+      typeof rawWebSearch.modelUsed === 'string' && rawWebSearch.modelUsed.trim()
+        ? rawWebSearch.modelUsed.trim()
+        : null;
+    const retried = Boolean(rawWebSearch.retried);
+    const retryCount =
+      Number.isFinite(Number(rawWebSearch.retryCount)) &&
+      Number(rawWebSearch.retryCount) > 0
+        ? Math.trunc(Number(rawWebSearch.retryCount))
+        : retried
+        ? 1
+        : 0;
+    const fallbackModelUsed = Boolean(rawWebSearch.fallbackModelUsed);
+    const retryReason =
+      typeof rawWebSearch.retryReason === 'string' && rawWebSearch.retryReason.trim()
+        ? rawWebSearch.retryReason.trim().slice(0, 140)
+        : null;
+    const wsBudgetRemainingMs =
+      rawWebSearch.budgetRemainingMs !== null &&
+      rawWebSearch.budgetRemainingMs !== undefined &&
+      Number.isFinite(Number(rawWebSearch.budgetRemainingMs)) &&
+      Number(rawWebSearch.budgetRemainingMs) >= 0
+        ? Math.round(Number(rawWebSearch.budgetRemainingMs))
+        : null;
+    const timeoutAppliedMs =
+      rawWebSearch.timeoutAppliedMs !== null &&
+      rawWebSearch.timeoutAppliedMs !== undefined &&
+      Number.isFinite(Number(rawWebSearch.timeoutAppliedMs)) &&
+      Number(rawWebSearch.timeoutAppliedMs) >= 0
+        ? Math.round(Number(rawWebSearch.timeoutAppliedMs))
+        : null;
+    if (
+      used ||
+      candidateSetNums.length > 0 ||
+      verifiedSetNum ||
+      status === 'skipped_budget'
+    ) {
       legoWebSearch = {
         used,
         status,
@@ -1452,6 +1488,14 @@ export function normalizeAiDiagnostics(source) {
         ...(verifiedSetYear ? { verifiedSetYear } : {}),
         ...(verifiedSetUrl ? { verifiedSetUrl } : {}),
         ...(durationMs !== null ? { durationMs } : {}),
+        ...(wsModelUsed ? { modelUsed: wsModelUsed } : {}),
+        ...(retried ? { retried: true, retryCount } : {}),
+        ...(fallbackModelUsed ? { fallbackModelUsed: true } : {}),
+        ...(retryReason ? { retryReason } : {}),
+        ...(timeoutAppliedMs !== null ? { timeoutAppliedMs } : {}),
+        ...(wsBudgetRemainingMs !== null
+          ? { budgetRemainingMs: wsBudgetRemainingMs }
+          : {}),
       };
     }
   } else if (base.legoWebSearchUsed === true || source.legoWebSearchUsed === true) {
@@ -1461,6 +1505,18 @@ export function normalizeAiDiagnostics(source) {
       candidateSetNums: [],
     };
   }
+
+  const rawStep2Budget =
+    base.step2BudgetRemainingMs ??
+    source.step2BudgetRemainingMs ??
+    source.pipeline?.step2BudgetRemainingMs;
+  const step2BudgetRemainingMs =
+    rawStep2Budget !== null &&
+    rawStep2Budget !== undefined &&
+    Number.isFinite(Number(rawStep2Budget)) &&
+    Number(rawStep2Budget) >= 0
+      ? Math.round(Number(rawStep2Budget))
+      : null;
 
   return {
     modelUsed: modelUsed || 'neznámy model',
@@ -1475,6 +1531,7 @@ export function normalizeAiDiagnostics(source) {
     ...(legoWebSearch
       ? { legoWebSearchUsed: Boolean(legoWebSearch.used), legoWebSearch }
       : {}),
+    ...(step2BudgetRemainingMs !== null ? { step2BudgetRemainingMs } : {}),
     ...(inputImages ? { inputImages } : {}),
     ...(deterministicOverride ? { deterministicOverride } : {}),
     ...(candidateModels.length >= 2 ? { candidateModels } : {}),

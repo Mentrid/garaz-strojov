@@ -133,6 +133,10 @@ import identifyHandler, {
   STEP1_MAX_OUTPUT_TOKENS,
   STEP2_MAX_OUTPUT_TOKENS,
   REQUEST_BUDGET_MS,
+  LEGO_WEB_SEARCH_FALLBACK_MODEL,
+  LEGO_WEB_SEARCH_MIN_REMAINING_MS,
+  STEP2_BUDGET_RESERVE_MS,
+  isTransientCapacityError,
   normalizeConfidenceLevel,
   normalizeStep1Confidence,
   normalizeStep1Output,
@@ -145,6 +149,7 @@ import identifyHandler, {
   estimateBase64Kb,
   buildStep1VisionPrompt,
   buildStep2EnrichmentPrompt,
+  buildStep2ResponseSchema,
   STEP1_VISION_SCHEMA,
 } from '../api/identify.js';
 
@@ -8208,6 +8213,415 @@ test('60. Audit fixes: Rebrickable LEGO green promotion, 60s budget guard, 100% 
   const rulesSrc = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
   assert.doesNotMatch(rulesSrc, /firebase-admin/i);
 });
+
+test('61. LEGO Web Search high-demand retry/fallback, 55s time budget (<18s skip & timeout clamping), slim Step 2 schema, and diagnostics UI', async () => {
+  // 1. Transient capacity error detector
+  assert.equal(isTransientCapacityError(503, ''), true);
+  assert.equal(isTransientCapacityError(429, ''), true);
+  assert.equal(
+    isTransientCapacityError(200, 'This model is currently experiencing high demand.'),
+    true
+  );
+  assert.equal(isTransientCapacityError(500, 'Service overloaded, please retry'), true);
+  assert.equal(isTransientCapacityError(500, 'Backend temporarily unavailable'), true);
+  assert.equal(isTransientCapacityError(400, 'Invalid JSON schema'), false);
+  assert.equal(isTransientCapacityError(404, 'Not found'), false);
+
+  assert.equal(REQUEST_BUDGET_MS, 55000);
+  assert.equal(LEGO_WEB_SEARCH_MIN_REMAINING_MS, 18000);
+  assert.equal(STEP2_BUDGET_RESERVE_MS, 14000);
+
+  // 2. Slim Step 2 schema & prompt checks
+  const realStep2Schema = buildStep2ResponseSchema({
+    isToyOrModel: false,
+    brand: 'Caterpillar',
+    confidence: 'high',
+    confidenceBreakdown: {
+      typeConfidence: 'high',
+      brandConfidence: 'high',
+      modelConfidence: 'high',
+    },
+  });
+  assert.ok(realStep2Schema.properties.stats);
+  assert.equal(realStep2Schema.properties.legoSeries, undefined);
+  assert.equal(realStep2Schema.properties.toyManufacturer, undefined);
+  assert.equal(realStep2Schema.properties.visualClues, undefined);
+
+  const toyStep2Schema = buildStep2ResponseSchema({
+    isMachine: true,
+    isToyOrModel: true,
+    brand: 'LEGO',
+    confidence: 'high',
+    confidenceBreakdown: {
+      typeConfidence: 'high',
+      brandConfidence: 'high',
+      modelConfidence: 'high',
+    },
+  });
+  assert.equal(toyStep2Schema.properties.stats, undefined);
+  assert.equal(toyStep2Schema.properties.chassis, undefined);
+  assert.ok(toyStep2Schema.properties.isExactReplica);
+  assert.ok(toyStep2Schema.properties.legoSetNumber);
+
+  const slimPrompt = buildStep2EnrichmentPrompt({
+    isToyOrModel: true,
+    machineType: 'traktor',
+    brand: 'LEGO',
+    visualNotes: 'A'.repeat(400),
+    scaleAssessment: 'B'.repeat(200),
+    focusCropUsed: true,
+    cropImageKb: 999,
+  });
+  assert.ok(!slimPrompt.includes('focusCropUsed'));
+  assert.ok(!slimPrompt.includes('A'.repeat(200)));
+
+  // 3. End-to-end identifyHandler:
+  //    Case A: "high demand" (503) on primary gemini-4-neon -> 1 fast retry on fallback model (gemini-2.5-flash)
+  //            -> double-verified in Rebrickable API -> HTTP 200, high confidence, retried+fallback telemetry
+  //    Case B: remainingMs < 18000 -> skips LEGO Web Search cleanly (status='skipped_budget')
+  //    Case C: remainingMs between 18000 and 22000 (19500) -> runs LEGO Web Search with shortened timeout <= remainingMs - 14000
+  const prevFetch = globalThis.fetch;
+  const prevEnv = {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    FIREBASE_WEB_API_KEY: process.env.FIREBASE_WEB_API_KEY,
+    REBRICKABLE_API_KEY: process.env.REBRICKABLE_API_KEY,
+    FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT,
+    IDENTIFY_REQUEST_BUDGET_MS: process.env.IDENTIFY_REQUEST_BUDGET_MS,
+    LEGO_WEB_SEARCH_RETRY_DELAY_MS: process.env.LEGO_WEB_SEARCH_RETRY_DELAY_MS,
+    LEGO_WEB_SEARCH_TIMEOUT_MS: process.env.LEGO_WEB_SEARCH_TIMEOUT_MS,
+  };
+  process.env.GEMINI_API_KEY = 'fake-gemini-key-61';
+  process.env.FIREBASE_WEB_API_KEY = 'fake-firebase-key-61';
+  process.env.REBRICKABLE_API_KEY = 'fake-rebrickable-key-61';
+  process.env.LEGO_WEB_SEARCH_RETRY_DELAY_MS = '0';
+  delete process.env.FIREBASE_SERVICE_ACCOUNT;
+  delete process.env.LEGO_WEB_SEARCH_TIMEOUT_MS;
+  resetRebrickableThemeCacheForTests();
+  resetAmbiguityRetryGuardForTests();
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader(k, v) {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  let scenario = 'high_demand_fallback';
+  let webSearchAttempts = [];
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit.googleapis.com')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          users: [{ localId: 'u-budget-61', email: 'ipistej@gmail.com' }],
+        }),
+      };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/sets/60498-1/')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          set_num: '60498-1',
+          name: 'Tractor',
+          year: 2026,
+          theme_id: 52,
+          num_parts: 204,
+          set_img_url: 'https://cdn.rebrickable.com/media/sets/60498-1.jpg',
+          set_url: 'https://rebrickable.com/sets/60498-1/tractor/',
+        }),
+      };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/sets/?')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ count: 0, results: [] }),
+      };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/themes/52/')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 52, name: 'City', parent_id: null }),
+      };
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      const reqBody = JSON.parse(opts.body || '{}');
+      const isWebSearch =
+        Array.isArray(reqBody.tools) &&
+        reqBody.tools.some((t) => t && Object.prototype.hasOwnProperty.call(t, 'googleSearch'));
+      if (isWebSearch) {
+        const modelMatch = u.match(/\/models\/([^:]+):generateContent/);
+        const calledModel = modelMatch ? decodeURIComponent(modelMatch[1]) : '';
+        webSearchAttempts.push({
+          model: calledModel,
+          thinkingLevel: reqBody?.generationConfig?.thinkingConfig?.thinkingLevel || null,
+          maxOutputTokens: reqBody?.generationConfig?.maxOutputTokens || 0,
+          hasSignal: Boolean(opts.signal),
+        });
+
+        if (scenario === 'high_demand_fallback' && webSearchAttempts.length === 1) {
+          return {
+            ok: false,
+            status: 503,
+            json: async () => ({
+              error: {
+                code: 503,
+                message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary.',
+                status: 'UNAVAILABLE',
+              },
+            }),
+          };
+        }
+
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        bestSetNumber: '60498-1',
+                        candidateSetNumbers: ['60498-1'],
+                        reasoning: 'LEGO City 60498-1 Tractor (2026)',
+                      }),
+                    },
+                  ],
+                },
+                groundingMetadata: {
+                  groundingChunks: [
+                    {
+                      web: {
+                        uri: 'https://rebrickable.com/sets/60498-1/tractor/',
+                        title: 'LEGO Set 60498-1 Tractor',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      const parts = reqBody?.contents?.[0]?.parts || [];
+      const hasInlineImage = parts.some((p) => p && p.inlineData);
+      if (hasInlineImage) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        isMachine: true,
+                        isToyOrModel: true,
+                        machineType: 'traktor',
+                        brand: 'LEGO',
+                        model: '',
+                        exactName: 'LEGO City Traktor',
+                        legoSeries: 'City',
+                        legoSetNumber: null,
+                        legoReleaseYear: null,
+                        primaryColor: 'tyrkysovo-čierna',
+                        confidence: {
+                          typeConfidence: 'high',
+                          brandConfidence: 'high',
+                          modelConfidence: 'low',
+                        },
+                        scaleAssessment: 'Stavebnica LEGO.',
+                        visibleText: ['LEGO'],
+                        visualCues: {
+                          dominantColor: 'tyrkysová, čierna',
+                          chassis: 'veľké kolesá s bielymi diskami',
+                          workTool: 'predný nárazník',
+                          environment: 'stôl',
+                        },
+                        visualNotes: 'Tyrkysový LEGO City traktor.',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      // Step 2: slim JSON output (without redundant visualClues/status/brand fields)
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      group: 'hracky',
+                      category: 'Hračky',
+                      detectedObjectLabel: 'traktor',
+                      categoryEmoji: '🧸',
+                      colorName: 'Tyrkysovo-čierna',
+                      colorHex: '#00B8D9',
+                      shortDescription: 'Tyrkysový LEGO City traktor pripravený na prácu!',
+                      detailedDescription: '',
+                      isExactReplica: false,
+                      originalMachineName: 'Traktor',
+                      toyManufacturer: 'LEGO',
+                      toyDimensions: 'cca 17 cm',
+                      legoSeries: 'City',
+                      legoSetNumber: '60498',
+                      legoReleaseYear: 2026,
+                      legoInfo: 'City 60498 (2026)',
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    }
+    throw new Error(`Unexpected fetch URL in Test 61: ${u}`);
+  };
+
+  try {
+    // Case A: "high demand" on primary gemini-4-neon -> 1 fast retry on fallback gemini-2.5-flash -> Rebrickable verified
+    scenario = 'high_demand_fallback';
+    webSearchAttempts = [];
+    delete process.env.IDENTIFY_REQUEST_BUDGET_MS;
+    const resFallback = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resFallback
+    );
+    assert.equal(resFallback.out.statusCode, 200);
+    assert.equal(webSearchAttempts.length, 2);
+    assert.equal(webSearchAttempts[0].model, 'gemini-4-neon');
+    assert.equal(webSearchAttempts[0].thinkingLevel, 'low');
+    assert.ok(webSearchAttempts[0].maxOutputTokens >= 4096);
+    assert.equal(webSearchAttempts[0].hasSignal, true);
+    assert.equal(webSearchAttempts[1].model, LEGO_WEB_SEARCH_FALLBACK_MODEL);
+    assert.ok(webSearchAttempts[1].maxOutputTokens >= 4096);
+    assert.equal(webSearchAttempts[1].hasSignal, true);
+
+    assert.equal(resFallback.out.body.legoWebSearchUsed, true);
+    assert.equal(resFallback.out.body.legoWebSearch.retried, true);
+    assert.equal(resFallback.out.body.legoWebSearch.retryCount, 1);
+    assert.equal(resFallback.out.body.legoWebSearch.fallbackModelUsed, true);
+    assert.equal(resFallback.out.body.legoWebSearch.modelUsed, LEGO_WEB_SEARCH_FALLBACK_MODEL);
+    assert.equal(resFallback.out.body.legoWebSearch.verifiedSetNum, '60498-1');
+    assert.equal(resFallback.out.body.result.confidence, 'high');
+    assert.equal(typeof resFallback.out.body.step2BudgetRemainingMs, 'number');
+    assert.ok(resFallback.out.body.step2BudgetRemainingMs > 0);
+    assert.equal(resFallback.out.body.pipeline.requestBudgetMs, 55000);
+    assert.ok(
+      resFallback.out.body.diagnosticNotes.some((n) =>
+        n.includes(`fallback ${LEGO_WEB_SEARCH_FALLBACK_MODEL}`)
+      )
+    );
+
+    const normFallbackDiag = normalizeAiDiagnostics(resFallback.out.body);
+    assert.equal(normFallbackDiag.legoWebSearch.retried, true);
+    assert.equal(normFallbackDiag.legoWebSearch.fallbackModelUsed, true);
+    assert.equal(normFallbackDiag.legoWebSearch.modelUsed, LEGO_WEB_SEARCH_FALLBACK_MODEL);
+    assert.equal(typeof normFallbackDiag.step2BudgetRemainingMs, 'number');
+
+    // Case B: remainingMs < 18000 -> skips LEGO Web Search cleanly (status='skipped_budget')
+    scenario = 'normal';
+    webSearchAttempts = [];
+    process.env.IDENTIFY_REQUEST_BUDGET_MS = '17500';
+    const resSkip = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resSkip
+    );
+    assert.equal(resSkip.out.statusCode, 200);
+    assert.equal(webSearchAttempts.length, 0);
+    assert.equal(resSkip.out.body.legoWebSearchUsed, false);
+    assert.equal(resSkip.out.body.legoWebSearch.status, 'skipped_budget');
+    assert.equal(typeof resSkip.out.body.step2BudgetRemainingMs, 'number');
+
+    const normSkipDiag = normalizeAiDiagnostics(resSkip.out.body);
+    assert.equal(normSkipDiag.legoWebSearch.status, 'skipped_budget');
+    assert.equal(typeof normSkipDiag.step2BudgetRemainingMs, 'number');
+
+    // Case C: remainingMs between 18000 and 22000 (19500) -> clamps LEGO Web Search timeout to <= remainingMs - 14000
+    scenario = 'normal';
+    webSearchAttempts = [];
+    process.env.IDENTIFY_REQUEST_BUDGET_MS = '19500';
+    const resClamped = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resClamped
+    );
+    assert.equal(resClamped.out.statusCode, 200);
+    assert.equal(webSearchAttempts.length, 1);
+    assert.ok(
+      resClamped.out.body.legoWebSearch.timeoutAppliedMs <= 5500,
+      `Expected shortened timeout <= 5500ms, got ${resClamped.out.body.legoWebSearch.timeoutAppliedMs}`
+    );
+    assert.ok(resClamped.out.body.legoWebSearch.timeoutAppliedMs >= 1000);
+  } finally {
+    globalThis.fetch = prevFetch;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+
+  // 4. Diagnostics UI panel wiring check
+  const diagPanelSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+    'utf8'
+  );
+  assert.match(diagPanelSrc, /data-ai-lego-web-search-retry="true"/);
+  assert.match(diagPanelSrc, /Fallback model:/);
+  assert.match(diagPanelSrc, /data-ai-step2-budget="true"/);
+  assert.match(diagPanelSrc, /Rozpočet pred Krokom 2/);
+});
+
 
 
 

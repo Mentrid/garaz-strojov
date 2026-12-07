@@ -43,11 +43,13 @@ const PRO_ESCALATION_TIMEOUT_MS = 40000;
 
 const REBRICKABLE_API_BASE = 'https://rebrickable.com/api/v3/lego';
 export const REBRICKABLE_TIMEOUT_MS = 5000;
-export const LEGO_WEB_SEARCH_TIMEOUT_MS = 9000;
+export const LEGO_WEB_SEARCH_TIMEOUT_MS = 8000;
 export const LEGO_WEB_SEARCH_MAX_OUTPUT_TOKENS = 4096;
+export const LEGO_WEB_SEARCH_FALLBACK_MODEL = 'gemini-2.5-flash';
+export const LEGO_WEB_SEARCH_RETRY_DELAY_MS = 450;
 export const REQUEST_BUDGET_MS = 55000;
-const MIN_STEP2_RESERVE_MS = 10000;
-const MIN_WEB_SEARCH_BUDGET_MS = 3000;
+export const LEGO_WEB_SEARCH_MIN_REMAINING_MS = 18000;
+export const STEP2_BUDGET_RESERVE_MS = 14000;
 
 // Anti-abuse guard for 1 free ambiguity retry with a 2nd photo (15 min TTL, max 1x per ambiguous 1st result)
 const AMBIGUITY_RETRY_TTL_MS = 15 * 60 * 1000;
@@ -749,9 +751,25 @@ export function shouldRunLegoWebSearchFallback(step1, rebrickableResult = null) 
 }
 
 /**
+ * Deteguje dočasné chyby preťaženia / kapacity Gemini API (HTTP 503/429 alebo textové hlásenia
+ * „high demand“, „overloaded“, „unavailable“, „resource exhausted“).
+ */
+export function isTransientCapacityError(status, message = '') {
+  const numStatus = Number(status);
+  if (numStatus === 503 || numStatus === 429) return true;
+  const text = String(message || '').trim();
+  if (!text) return false;
+  return /\b(?:503|429)\b|high\s*demand|overload(?:ed)?|unavailable|resource[_\s-]*exhausted|temporarily\s+unavailable|service\s+unavailable|try\s+again\s+later/i.test(
+    text
+  );
+}
+
+/**
  * Cielené webové vyhľadávanie LEGO setu cez Gemini API (`gemini-4-neon`, `thinkingLevel: 'low'`,
  * `maxOutputTokens >= 4096`) so zapnutým `tools: [{ googleSearch: {} }]` a `AbortController` timeoutom.
- * Nikdy nevyhodí výnimku — pri chybe alebo timeoute vráti bezpečný fallback objekt.
+ * Pri dočasnej chybe kapacity (`503`, `429`, „high demand“, „overloaded“, „unavailable“) vykoná
+ * 1 rýchly retry (po ~450 ms) na záložný model podporujúci `googleSearch` (`gemini-2.5-flash`),
+ * ak zostáva dostatok času v rozpočte. Nikdy nevyhodí výnimku.
  */
 export async function runLegoWebSearchFallback({
   step1,
@@ -759,12 +777,17 @@ export async function runLegoWebSearchFallback({
   timeoutMs = LEGO_WEB_SEARCH_TIMEOUT_MS,
   imageBase64 = '',
   mimeType = 'image/jpeg',
+  fallbackModel = process.env.LEGO_WEB_SEARCH_FALLBACK_MODEL ||
+    LEGO_WEB_SEARCH_FALLBACK_MODEL,
+  retryDelayMs = null,
 } = {}) {
   const t0 = performance.now();
+  const startedAtMs = Date.now();
   const effectiveTimeoutMs = Math.max(
     1000,
     Math.min(Number(timeoutMs) || LEGO_WEB_SEARCH_TIMEOUT_MS, 15000)
   );
+  const overallDeadlineMs = startedAtMs + effectiveTimeoutMs;
 
   if (!geminiApiKey) {
     return {
@@ -775,102 +798,182 @@ export async function runLegoWebSearchFallback({
       summary: '',
       sources: [],
       durationMs: 0,
+      modelUsed: PRIMARY_MODEL,
+      retried: false,
+      retryCount: 0,
+      fallbackModelUsed: false,
       error: 'Chýba GEMINI_API_KEY',
     };
   }
 
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller
-    ? setTimeout(() => {
-        try {
-          controller.abort();
-        } catch {
-          // Ignore abort errors
-        }
-      }, effectiveTimeoutMs)
-    : null;
+  const promptText = buildLegoWebSearchPrompt(step1);
+  const parts = [{ text: promptText }];
+  if (imageBase64) {
+    parts.push({
+      inlineData: {
+        mimeType: mimeType || 'image/jpeg',
+        data: imageBase64,
+      },
+    });
+  }
 
-  try {
-    const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(
-      PRIMARY_MODEL
-    )}:generateContent`;
-    const parts = [{ text: buildLegoWebSearchPrompt(step1) }];
-    if (imageBase64) {
-      parts.push({
-        inlineData: {
-          mimeType: mimeType || 'image/jpeg',
-          data: imageBase64,
-        },
-      });
-    }
+  const invokeOnce = async (modelId, attemptTimeoutMs) => {
+    const safeAttemptTimeout = Math.max(500, Math.round(attemptTimeoutMs));
+    const controller =
+      typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller
+      ? setTimeout(() => {
+          try {
+            controller.abort();
+          } catch {
+            // Ignore abort errors
+          }
+        }, safeAttemptTimeout)
+      : null;
 
-    const requestBody = JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      tools: [{ googleSearch: {} }],
-      generationConfig: {
+    try {
+      const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(
+        modelId
+      )}:generateContent`;
+      const generationConfig = {
         temperature: 0.1,
-        thinkingConfig: { thinkingLevel: 'low' },
+        ...(modelId === PRIMARY_MODEL
+          ? { thinkingConfig: { thinkingLevel: 'low' } }
+          : {}),
         maxOutputTokens: Math.max(4096, LEGO_WEB_SEARCH_MAX_OUTPUT_TOKENS),
-      },
-    });
-
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': geminiApiKey,
-      },
-      body: requestBody,
-      ...(controller ? { signal: controller.signal } : {}),
-    });
-
-    const durationMs = Math.max(0, Math.round(performance.now() - t0));
-    if (!res.ok) {
-      const errJson = await res.json().catch(() => ({}));
-      const errMsg = errJson?.error?.message || `HTTP ${res.status}`;
-      return {
-        used: true,
-        status: 'error',
-        candidateSetNums: [],
-        bestSetNum: null,
-        summary: '',
-        sources: [],
-        durationMs,
-        error: errMsg,
       };
-    }
+      const requestBody = JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        tools: [{ googleSearch: {} }],
+        generationConfig,
+      });
 
-    const geminiJson = await res.json().catch(() => null);
-    const extracted = extractLegoSetCandidatesFromWebSearch(geminiJson);
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiApiKey,
+        },
+        body: requestBody,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        const errMsg = errJson?.error?.message || `HTTP ${res.status}`;
+        return {
+          ok: false,
+          httpStatus: res.status,
+          status: 'error',
+          error: errMsg,
+          modelId,
+        };
+      }
+
+      const geminiJson = await res.json().catch(() => null);
+      const extracted = extractLegoSetCandidatesFromWebSearch(geminiJson);
+      return {
+        ok: true,
+        httpStatus: 200,
+        extracted,
+        modelId,
+      };
+    } catch (err) {
+      const isAbort =
+        err?.name === 'AbortError' ||
+        /abort|timeout/i.test(String(err?.message || ''));
+      return {
+        ok: false,
+        httpStatus: 0,
+        status: isAbort ? 'timeout' : 'error',
+        error: isAbort
+          ? `Webové vyhľadávanie prekročilo časový limit (${safeAttemptTimeout} ms)`
+          : err?.message || 'sieťová chyba webového vyhľadávania',
+        modelId,
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  let attempt = await invokeOnce(PRIMARY_MODEL, effectiveTimeoutMs);
+  let retried = false;
+  let retryCount = 0;
+  let fallbackModelUsed = false;
+  let retryReason = null;
+
+  // Pri dočasnej chybe kapacity (503, 429, "high demand", "overloaded", "unavailable")
+  // sprav 1 rýchly retry (po ~450 ms) s fallbackom na menej vyťažený model podporujúci googleSearch.
+  if (
+    !attempt.ok &&
+    attempt.status !== 'timeout' &&
+    isTransientCapacityError(attempt.httpStatus, attempt.error)
+  ) {
+    const rawDelay = Number(
+      retryDelayMs ??
+        process.env.LEGO_WEB_SEARCH_RETRY_DELAY_MS ??
+        LEGO_WEB_SEARCH_RETRY_DELAY_MS
+    );
+    const waitMs = Number.isFinite(rawDelay) && rawDelay >= 0 ? Math.min(rawDelay, 1000) : LEGO_WEB_SEARCH_RETRY_DELAY_MS;
+    const remainingForRetryMs = overallDeadlineMs - Date.now();
+
+    if (remainingForRetryMs >= waitMs + 1000) {
+      if (waitMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+      const nextTimeoutMs = Math.max(800, overallDeadlineMs - Date.now());
+      const cleanFallback =
+        typeof fallbackModel === 'string' &&
+        fallbackModel.trim() &&
+        fallbackModel.trim().toLowerCase() !== 'none'
+          ? fallbackModel.trim()
+          : PRIMARY_MODEL;
+
+      retried = true;
+      retryCount = 1;
+      retryReason = attempt.error || `HTTP ${attempt.httpStatus || 503}`;
+      fallbackModelUsed = cleanFallback !== PRIMARY_MODEL;
+      attempt = await invokeOnce(cleanFallback, nextTimeoutMs);
+    }
+  }
+
+  const durationMs = Math.max(0, Math.round(performance.now() - t0));
+  const usedModel = attempt.modelId || PRIMARY_MODEL;
+
+  if (!attempt.ok) {
     return {
       used: true,
-      status: extracted.candidateSetNums.length > 0 ? 'found_candidates' : 'no_candidates',
-      candidateSetNums: extracted.candidateSetNums,
-      bestSetNum: extracted.bestSetNum,
-      summary: extracted.summary,
-      sources: extracted.sources,
-      durationMs,
-      error: null,
-    };
-  } catch (err) {
-    const durationMs = Math.max(0, Math.round(performance.now() - t0));
-    const isAbort =
-      err?.name === 'AbortError' || /abort|timeout/i.test(String(err?.message || ''));
-    return {
-      used: true,
-      status: isAbort ? 'timeout' : 'error',
+      status: attempt.status || 'error',
       candidateSetNums: [],
       bestSetNum: null,
       summary: '',
       sources: [],
       durationMs,
-      error: isAbort
-        ? `Webové vyhľadávanie prekročilo časový limit (${effectiveTimeoutMs} ms)`
-        : err?.message || 'sieťová chyba webového vyhľadávania',
+      modelUsed: usedModel,
+      retried,
+      retryCount,
+      fallbackModelUsed,
+      ...(retryReason ? { retryReason } : {}),
+      error: attempt.error || 'Chyba webového vyhľadávania',
     };
-  } finally {
-    if (timer) clearTimeout(timer);
   }
+
+  const extracted = attempt.extracted;
+  return {
+    used: true,
+    status: extracted.candidateSetNums.length > 0 ? 'found_candidates' : 'no_candidates',
+    candidateSetNums: extracted.candidateSetNums,
+    bestSetNum: extracted.bestSetNum,
+    summary: extracted.summary,
+    sources: extracted.sources,
+    durationMs,
+    modelUsed: usedModel,
+    retried,
+    retryCount,
+    fallbackModelUsed,
+    ...(retryReason ? { retryReason } : {}),
+    error: null,
+  };
 }
 
 /**
@@ -1309,37 +1412,64 @@ function buildTaxonomyLinesFromCategories() {
   }).join('\n');
 }
 
-function buildCompactStep1ForStep2(step1 = {}) {
+function truncateStep2Field(value, maxLen = 100) {
+  const s = String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s) return '';
+  return s.length > maxLen ? `${s.slice(0, maxLen - 1).trimEnd()}…` : s;
+}
+
+function buildCompactStep1ForStep2(step1 = {}, rebrickableInfo = null) {
   const cues = step1?.visualCues || {};
   const compactCues = {};
-  if (cues.chassis) compactCues.chassis = cues.chassis;
-  if (cues.workTool) compactCues.workTool = cues.workTool;
-  if (cues.dominantColor) compactCues.dominantColor = cues.dominantColor;
-  if (cues.environment) compactCues.environment = cues.environment;
+  const chassis = truncateStep2Field(cues.chassis, 70);
+  const workTool = truncateStep2Field(cues.workTool, 70);
+  const dominantColor = truncateStep2Field(cues.dominantColor, 50);
+  const environment = truncateStep2Field(cues.environment, 50);
+  if (chassis) compactCues.chassis = chassis;
+  if (workTool) compactCues.workTool = workTool;
+  if (dominantColor) compactCues.dominantColor = dominantColor;
+  if (environment) compactCues.environment = environment;
+
+  const hasExactRebrickable = Boolean(rebrickableInfo?.exactMatch);
+  const visibleText = Array.isArray(step1.visibleText)
+    ? step1.visibleText
+        .map((t) => truncateStep2Field(t, 40))
+        .filter(Boolean)
+        .slice(0, 6)
+    : [];
+  const scaleAssessment = truncateStep2Field(step1.scaleAssessment, 90);
+  const visualNotes = truncateStep2Field(step1.visualNotes, 150);
+  const photoTip = truncateStep2Field(step1.photoTip, 120);
 
   const compact = {
     isToyOrModel: Boolean(step1.isToyOrModel),
-    machineType: step1.machineType || '',
-    ...(step1.brand ? { brand: step1.brand } : {}),
-    ...(step1.model ? { model: step1.model } : {}),
-    ...(step1.exactName ? { exactName: step1.exactName } : {}),
+    machineType: truncateStep2Field(step1.machineType, 60),
+    ...(step1.brand ? { brand: truncateStep2Field(step1.brand, 50) } : {}),
+    ...(step1.model ? { model: truncateStep2Field(step1.model, 50) } : {}),
+    ...(step1.exactName ? { exactName: truncateStep2Field(step1.exactName, 70) } : {}),
     confidence: step1.confidence || 'low',
-    ...(step1.confidenceBreakdown
-      ? { confidenceBreakdown: step1.confidenceBreakdown }
-      : {}),
-    visibleText: Array.isArray(step1.visibleText) ? step1.visibleText : [],
+    ...(visibleText.length > 0 ? { visibleText } : {}),
     ...(Object.keys(compactCues).length > 0 ? { visualCues: compactCues } : {}),
-    ...(step1.scaleAssessment ? { scaleAssessment: step1.scaleAssessment } : {}),
-    ...(step1.visualNotes ? { visualNotes: step1.visualNotes } : {}),
-    ...(step1.photoTip ? { photoTip: step1.photoTip } : {}),
-    ...(Array.isArray(step1.candidateModels) && step1.candidateModels.length >= 2
-      ? { candidateModels: step1.candidateModels }
+    ...(scaleAssessment ? { scaleAssessment } : {}),
+    ...(visualNotes ? { visualNotes } : {}),
+    ...(!hasExactRebrickable && photoTip ? { photoTip } : {}),
+    ...(!hasExactRebrickable &&
+    Array.isArray(step1.candidateModels) &&
+    step1.candidateModels.length >= 2
+      ? {
+          candidateModels: step1.candidateModels.slice(0, 4).map((c) => ({
+            name: truncateStep2Field(c?.name, 60),
+            ...(c?.hint ? { hint: truncateStep2Field(c.hint, 80) } : {}),
+          })),
+        }
       : {}),
   };
 
   if (step1.isToyOrModel) {
-    if (step1.legoSeries) compact.legoSeries = step1.legoSeries;
-    if (step1.legoSetNumber) compact.legoSetNumber = step1.legoSetNumber;
+    if (step1.legoSeries) compact.legoSeries = truncateStep2Field(step1.legoSeries, 40);
+    if (step1.legoSetNumber) compact.legoSetNumber = truncateStep2Field(step1.legoSetNumber, 20);
     if (step1.legoReleaseYear) compact.legoReleaseYear = step1.legoReleaseYear;
   }
 
@@ -1348,107 +1478,86 @@ function buildCompactStep1ForStep2(step1 = {}) {
 
 export function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
   const taxonomyLines = buildTaxonomyLinesFromCategories();
-  const compactStep1 = buildCompactStep1ForStep2(step1);
+  const compactStep1 = buildCompactStep1ForStep2(step1, rebrickableInfo);
   const isToy = Boolean(step1?.isToyOrModel);
+  const hasExactRebrickable = Boolean(rebrickableInfo?.exactMatch);
+  const typeConf =
+    step1?.confidenceBreakdown?.typeConfidence || step1?.confidence || 'medium';
   const brandConf =
     step1?.confidenceBreakdown?.brandConfidence || step1?.confidence || 'low';
   const modelConf =
     step1?.confidenceBreakdown?.modelConfidence || step1?.confidence || 'low';
 
   const brandRule =
-    brandConf === 'low'
-      ? `- ZÁKAZ VYMÝŠĽANIA ZNAČKY (brandConfidence="low"): nechaj "brand":"", "model":"" a do "name"/"exactName" daj iba čistý slovenský typ z "machineType" (bez vymyslenej značky).`
-      : modelConf === 'low'
-      ? `- ZÁKAZ VYMÝŠĽANIA MODELU (modelConfidence="low"): nechaj "model":"" a do "name"/"exactName" daj iba značku "${step1.brand || ''}".`
-      : `- Ponechaj "brand", "model", "name", "exactName" z Kroku 1 (bez typu stroja, nikdy názov požičovne Loxam/Boels/Ramirent).`;
+    brandConf === 'low' && !hasExactRebrickable
+      ? '- ZÁKAZ VYMÝŠĽANIA ZNAČKY (brandConfidence="low"): použi len typ z machineType.'
+      : modelConf === 'low' && !hasExactRebrickable
+      ? `- ZÁKAZ VYMÝŠĽANIA MODELU (modelConfidence="low"): použi len značku "${step1?.brand || ''}".`
+      : '- Zachovaj značku/model z Kroku 1 (nikdy požičovne Loxam/Boels/Ramirent, nikdy "traktorbagor" → vždy "traktor bager").';
 
   let rebrickableSection = '';
   if (rebrickableInfo?.exactMatch) {
     const m = rebrickableInfo.exactMatch;
-    rebrickableSection = `\nREBRICKABLE PRIAMY HIT: ${JSON.stringify({
-      set_num: m.set_num,
-      name: m.name,
-      year: m.year,
-      theme_name: m.theme_name,
-      num_parts: m.num_parts,
-    })}\n- Použi PRESNE legoSeries="${m.theme_name || ''}", legoSetNumber="${m.setNumber || ''}", legoReleaseYear=${m.year ?? 'null'}.`;
+    rebrickableSection = `\nREBRICKABLE HIT: set=${m.set_num}, name="${m.name || ''}", series="${m.theme_name || ''}", year=${m.year ?? 'null'}, parts=${m.num_parts ?? 'null'}. Použi presne legoSeries="${m.theme_name || ''}", legoSetNumber="${m.setNumber || ''}", legoReleaseYear=${m.year ?? 'null'}.`;
   } else if (
     Array.isArray(rebrickableInfo?.candidates) &&
     rebrickableInfo.candidates.length > 0
   ) {
-    const compactCandidates = rebrickableInfo.candidates.slice(0, 5).map((c) => ({
+    const compactCandidates = rebrickableInfo.candidates.slice(0, 4).map((c) => ({
       set_num: c.set_num,
-      name: c.name,
+      name: truncateStep2Field(c.name, 50),
       year: c.year,
-      theme_name: c.theme_name,
+      theme: c.theme_name,
     }));
-    rebrickableSection = `\nREBRICKABLE KANDIDÁTI ("${rebrickableInfo.query || ''}"): ${JSON.stringify(
-      compactCandidates
-    )}\n- Ak kandidát jednoznačne sedí na Krok 1, použi jeho theme_name/set_num(bez -1)/year; inak nastav legoSetNumber:null, legoReleaseYear:null a uveď 2–4 najpravdepodobnejšie LEGO sady do "candidateModels".`;
+    rebrickableSection = `\nREBRICKABLE KANDIDÁTI: ${JSON.stringify(compactCandidates)} — ak jeden jednoznačne sedí, použi ho; inak nechaj legoSetNumber:null a daj 2–4 sady do candidateModels.`;
   }
 
-  const modeSpecificRules = isToy
-    ? `4. HRAČKA (isToyOrModel=true, skupina group-hracky):
-- categoryEmoji="🧸", chassis="", weight="", capacityOrReach="", stats=[].
-- Pri presnej replike doplň isExactReplica=true, originalMachineName, toyManufacturer a 1-2 vety do detailedDescription; inak detailedDescription="".
-- Pri LEGO použi Rebrickable zhodu alebo polia z Kroku 1 (nehádaj chýbajúce) + formátované legoInfo (napr. "City 60420 (2024)", "City 2026", "City"). Pre ne-LEGO nechaj všetky 4 lego* polia null.`
-    : `4. SKUTOČNÝ STROJ (isToyOrModel=false) — 3 ŠTATISTIKY:
-- Hračkárske polia prázdne (isExactReplica=false, originalMachineName="", toyManufacturer="", toyDimensions=""), všetky 4 lego* polia null.
-- chassis, weight, capacityOrReach: stručné reálne odhady.
-- stats: PRESNE 3 položky (stars 1=mini..5=gigant): 1) "Výkon motora" (HP), 2) "Hmotnosť" (t), 3) podľa podkategórie:
-  Bagre→"Objem lyžice" (m³), Nakladače→"Nosnosť nakladača" (t), Buldozéry→"Šírka radlice" (m), Žeriavy a plošiny→"Nosnosť / Dosah" (m/t), Miešačky a betón→"Objem bubna" (m³), Valce a cestári→"Šírka valca" (m), Špeciálne stroje→"Pracovný dosah" (m/t), Sklápače→"Nosnosť korby" (t), Kamióny a valníky→"Nosnosť nákladu" (t), Cisterny→"Objem nádrže" (tis. l), Odťahovky a prepravníky→"Nosnosť plošiny" (t), Vysokozdvižné vozíky→"Nosnosť vidiel" (t), Traktory→"Ťažná sila" (t), Kombajny a zberače→"Šírka lišty" (m), Lesné stroje→"Dosah ramena" (m), Kosačky a záhrada→"Šírka záberu" (m), Smetiari→"Objem nadstavby" (m³), Zametacie a čistiace autá→"Objem zásobníka" (m³), Snežné pluhy a sypače→"Šírka radlice" (m), Ratraky a horské stroje→"Šírka radlice" (m).`;
-
-  const typeConf =
-    step1?.confidenceBreakdown?.typeConfidence || step1?.confidence || 'medium';
-  const hasModelDilemmaEligible =
-    brandConf !== 'low' && modelConf !== 'high' && Boolean(step1?.brand);
+  const extraRules = [];
+  if (typeConf !== 'high') {
+    extraRules.push(
+      '- alternativeSubcategories: 2–3 iné platné subcategoryId (napr. ["sub-nakladace","sub-bagre"]).'
+    );
+  }
+  const hasModelDilemma =
+    !hasExactRebrickable &&
+    brandConf !== 'low' &&
+    modelConf !== 'high' &&
+    Boolean(step1?.brand);
+  if (hasModelDilemma) {
+    extraRules.push(
+      `- candidateModels: ak váhaš medzi modelmi značky "${step1.brand}", uveď 2–4 {"name":"${step1.brand} ...","hint":"krátky rozdiel"}; inak [].`
+    );
+  }
   const needsPhotoTip =
-    typeConf !== 'high' ||
-    brandConf === 'low' ||
-    (hasModelDilemmaEligible &&
-      Array.isArray(step1?.candidateModels) &&
-      step1.candidateModels.length >= 2);
-  const alternativesRule =
-    typeConf !== 'high'
-      ? `- ALTERNATÍVY (typeConfidence="${typeConf}"): do poľa "alternativeSubcategories" uveď 2–3 najpravdepodobnejšie alternatívne platné subcategoryId (napr. ["sub-nakladace", "sub-bagre"]), okrem hlavnej podkategórie.`
-      : `- ALTERNATÍVY (typeConfidence="high"): nastav "alternativeSubcategories": [].`;
-  const candidateModelsRule = hasModelDilemmaEligible
-    ? `- KANDIDÁTSKE MODELY JEDNEJ ZNAČKY (brand="${step1.brand}", modelConfidence="${modelConf}"): ak váhaš medzi viacerými podobnými modelmi značky "${step1.brand}", uveď do "candidateModels" 2–4 objekty {"name": "${step1.brand} ...", "hint": "krátka slovenská nápoveda na odlíšenie"}. Všetky položky MUSIA patriť značke "${step1.brand}"; inak vráť [].`
-    : `- KANDIDÁTSKE MODELY: nastav "candidateModels": [].`;
-  const photoTipRule = needsPhotoTip
-    ? `- TIP NA 2. FOTKU: do poľa "photoTip" uveď krátky praktický 1-vetný tip v slovenčine (využi alebo spresni photoTip z Kroku 1, napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene.").`
-    : `- TIP NA 2. FOTKU: nastav "photoTip": null.`;
+    !hasExactRebrickable &&
+    (typeConf !== 'high' ||
+      brandConf === 'low' ||
+      (hasModelDilemma &&
+        Array.isArray(step1?.candidateModels) &&
+        step1.candidateModels.length >= 2));
+  if (needsPhotoTip) {
+    extraRules.push('- photoTip: 1 krátka praktická SK veta ako odfotiť 2. uhol.');
+  }
 
-  return `Si sprievodca pracovnými strojmi pre 3-ročné dieťa a odborník na taxonómiu Garáže strojov. Z výsledku Kroku 1 vráť ČISTÝ slovenský JSON podľa schémy.
+  const modeRules = isToy
+    ? `HRAČKA (group-hracky): categoryEmoji="🧸", pri replike doplň isExactReplica/originalMachineName/toyManufacturer a max 1–2 vety detailedDescription (inak ""). Pri LEGO doplň legoInfo (napr. "City 60498 (2026)"), pre ne-LEGO nechaj lego* null.`
+    : `SKUTOČNÝ STROJ: stručné chassis, weight, capacityOrReach + stats (3 položky, stars 1–5): 1) "Výkon motora" (HP), 2) "Hmotnosť" (t), 3) práca podľa podkategórie (Bagre: Objem lyžice m³, Nakladače: Nosnosť nakladača t, Buldozéry/Pluhy/Ratraky: Šírka radlice m, Žeriavy: Nosnosť/Dosah m/t, Miešačky: Objem bubna m³, Valce: Šírka valca m, Sklápače/Kamióny/Odťahovky/VZV: Nosnosť t, Cisterny: Objem nádrže tis. l, Traktory: Ťažná sila t, Kombajny: Šírka lišty m, Lesné: Dosah ramena m, Kosačky: Šírka záberu m, Smetiari/Zametacie: Objem m³, Špeciálne: Pracovný dosah m/t).`;
 
-KROK 1 (ZÁVÄZNÝ PODKLAD):
-${JSON.stringify(compactStep1)}${rebrickableSection}
+  return `Rýchla kategorizácia a stručné SK texty pre Garáž strojov (3-ročné dieťa). Vráť iba kompaktný JSON podľa schémy.
 
-PLATNÁ TAXONÓMIA (group → "category" [subcategoryId]):
+KROK 1: ${JSON.stringify(compactStep1)}${rebrickableSection}
+
+TAXONÓMIA:
 ${taxonomyLines}
 
-PRIORITNÁ ROZHODOVACIA TABUĽKA (HRANIČNÉ / HYBRIDNÉ STROJE):
-1. Hračkárske znaky (scaleAssessment / isToyOrModel=true) → VŽDY hračka (isToyOrModel=true, skupina group-hracky, nikdy skutočný stroj).
-2. Snežná radlica alebo posýpač (aj na traktore, Multicar alebo nákladiaku) → VŽDY sub-snezne-pluhy (mesto-zima / "Snežné pluhy a sypače").
-3. Pásy + radlica na úpravu zjazdoviek (ratrak, PistenBully, Prinoth, Kässbohrer) → VŽDY sub-ratraky (mesto-zima / "Ratraky a horské stroje").
-4. Rýpadlo-nakladač / traktor bager (vpredu lyžica + vzadu podkopové rameno, napr. JCB 3CX/4CX, CAT 428) → VŽDY sub-bagre (stavba / "Bagre"). Nikdy nepíš „traktorbagor“, vždy „traktor bager“.
-5. Miešací bubon na betón / betónpumpa → VŽDY sub-miesacky-beton (stavba / "Miešačky a betón").
-6. Zametacie kefy / čistiace auto → VŽDY sub-zametacie (mesto-zima / "Zametacie a čistiace autá").
-7. Ostatné nadstavby a jednoznačné stroje: cisterna → sub-cisterny, lis na odpad → sub-smetiari, LKT → sub-lesne-stroje, Locust/UNC → sub-nakladace.
+PRIORITY: hračka/scaleAssessment→group-hracky; snežná radlica/posýpač→sub-snezne-pluhy; ratrak/PistenBully/Prinoth→sub-ratraky; traktor bager (vpredu lyžica+vzadu podkop)→sub-bagre; miešačka/betónpumpa→sub-miesacky-beton; zametacie kefy→sub-zametacie; cisterna→sub-cisterny; smetiari→sub-smetiari; LKT→sub-lesne-stroje; Locust/UNC→sub-nakladace.
 
 PRAVIDLÁ:
-1. status="ok", isMachine=true, isToyOrModel=${isToy}, confidence="${step1.confidence || 'low'}", retryHint="".
 ${brandRule}
-${alternativesRule}
-${candidateModelsRule}
-${photoTipRule}
-2. visualClues: markingsAndLogos z visibleText, colorSchemeAndDesign z dominantColor+visualNotes, chassisAndWorkPart z chassis+workTool, environmentAndScale z environment+scaleAssessment.
-3. TEXTY (SK): shortDescription = 1 veselá veta pre 3-ročné dieťa (pri brandConfidence="low" bez vymyslenej značky); detailedDescription = ${
-    isToy
-      ? '1-2 vety iba pri replike, inak ""'
-      : '2-3 pútavé vety o práci stroja + 1 zaujímavosť'
-  }; colorName + colorHex (#RRGGBB) z farby stroja; detectedObjectLabel z machineType.
-${modeSpecificRules}`;
+- Texty (SK, veľmi stručne): shortDescription = 1 krátka veselá veta (max 15 slov); detailedDescription = ${
+    isToy ? '1 veta iba pri replike, inak ""' : '2 krátke vety (max 30 slov)'
+  }; colorName + colorHex (#RRGGBB); detectedObjectLabel z machineType.
+- ${modeRules}${extraRules.length > 0 ? `\n${extraRules.join('\n')}` : ''}`;
 }
 
 const SCHEMA_SUBCATEGORY_ID_ENUM = (
@@ -1653,6 +1762,138 @@ const RESPONSE_SCHEMA = {
     'stats',
   ],
 };
+
+/**
+ * Zostaví odľahčenú JSON schému pre Krok 2 (bez dlhých popisov a bez polí už pevne
+ * ukotvených z Kroku 1 / Rebrickable), čím výrazne zrýchli generovanie odpovede.
+ */
+export function buildStep2ResponseSchema(step1 = {}, rebrickableInfo = null) {
+  const isToy = Boolean(step1?.isToyOrModel);
+  const isLego = isStep1LegoToy(step1);
+  const hasExactRebrickable = Boolean(rebrickableInfo?.exactMatch);
+  const typeConf =
+    step1?.confidenceBreakdown?.typeConfidence || step1?.confidence || 'medium';
+  const brandConf =
+    step1?.confidenceBreakdown?.brandConfidence || step1?.confidence || 'low';
+  const modelConf =
+    step1?.confidenceBreakdown?.modelConfidence || step1?.confidence || 'low';
+
+  const properties = {
+    group: {
+      type: 'STRING',
+      enum: SCHEMA_GROUP_ENUM,
+      nullable: true,
+    },
+    category: {
+      type: 'STRING',
+      enum: SCHEMA_CATEGORY_ENUM,
+      nullable: true,
+    },
+    detectedObjectLabel: { type: 'STRING' },
+    categoryEmoji: { type: 'STRING' },
+    colorName: { type: 'STRING' },
+    colorHex: { type: 'STRING' },
+    shortDescription: { type: 'STRING' },
+    detailedDescription: { type: 'STRING' },
+  };
+
+  const required = [
+    'group',
+    'category',
+    'detectedObjectLabel',
+    'categoryEmoji',
+    'colorName',
+    'colorHex',
+    'shortDescription',
+    'detailedDescription',
+  ];
+
+  if (isToy) {
+    properties.isExactReplica = { type: 'BOOLEAN' };
+    properties.originalMachineName = { type: 'STRING' };
+    properties.toyManufacturer = { type: 'STRING' };
+    properties.toyDimensions = { type: 'STRING' };
+    required.push(
+      'isExactReplica',
+      'originalMachineName',
+      'toyManufacturer',
+      'toyDimensions'
+    );
+    if (isLego) {
+      properties.legoSeries = { type: 'STRING', nullable: true };
+      properties.legoSetNumber = { type: 'STRING', nullable: true };
+      properties.legoReleaseYear = { type: 'INTEGER', nullable: true };
+      properties.legoInfo = { type: 'STRING', nullable: true };
+    }
+  } else {
+    properties.chassis = { type: 'STRING' };
+    properties.weight = { type: 'STRING' };
+    properties.capacityOrReach = { type: 'STRING' };
+    properties.stats = {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          label: { type: 'STRING' },
+          value: { type: 'STRING' },
+          stars: { type: 'INTEGER' },
+        },
+        required: ['label', 'value', 'stars'],
+      },
+    };
+    required.push('chassis', 'weight', 'capacityOrReach', 'stats');
+  }
+
+  if (typeConf !== 'high') {
+    properties.alternativeSubcategories = {
+      type: 'ARRAY',
+      nullable: true,
+      items: {
+        type: 'STRING',
+        ...(SCHEMA_SUBCATEGORY_ID_ENUM.length > 0
+          ? { enum: SCHEMA_SUBCATEGORY_ID_ENUM }
+          : {}),
+      },
+    };
+  }
+
+  const hasModelDilemma =
+    !hasExactRebrickable &&
+    brandConf !== 'low' &&
+    modelConf !== 'high' &&
+    Boolean(step1?.brand);
+  if (hasModelDilemma) {
+    properties.candidateModels = {
+      type: 'ARRAY',
+      nullable: true,
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          hint: { type: 'STRING' },
+        },
+        required: ['name'],
+      },
+    };
+  }
+
+  const needsPhotoTip =
+    !hasExactRebrickable &&
+    (typeConf !== 'high' ||
+      brandConf === 'low' ||
+      (hasModelDilemma &&
+        Array.isArray(step1?.candidateModels) &&
+        step1.candidateModels.length >= 2));
+  if (needsPhotoTip) {
+    properties.photoTip = { type: 'STRING', nullable: true };
+  }
+
+  return {
+    type: 'OBJECT',
+    properties,
+    required,
+  };
+}
 
 // In-memory cache for Google Service Account OAuth2 token across warm invocations
 let cachedServiceToken = {
@@ -2264,6 +2505,19 @@ function getTodayUtcDateString() {
 }
 
 export default async function handler(req, res) {
+  const requestStartMs = Date.now();
+  const rawBudgetMs = Number(
+    process.env.IDENTIFY_REQUEST_BUDGET_MS ?? REQUEST_BUDGET_MS
+  );
+  const requestBudgetMs =
+    Number.isFinite(rawBudgetMs) && rawBudgetMs > 0
+      ? rawBudgetMs
+      : REQUEST_BUDGET_MS;
+  const getRemainingMs = () =>
+    Math.max(0, requestBudgetMs - (Date.now() - requestStartMs));
+  const getRemainingBudgetMs = (reserveMs = 0) =>
+    Math.max(0, getRemainingMs() - Math.max(0, reserveMs));
+
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -2432,14 +2686,6 @@ export default async function handler(req, res) {
   };
 
   // 5. Two-step Gemini REST API pipeline (Step 1: focused vision with image -> Step 2: text-only taxonomy & copy)
-  const rawBudgetMs = Number(process.env.IDENTIFY_REQUEST_BUDGET_MS ?? REQUEST_BUDGET_MS);
-  const requestBudgetMs = Number.isFinite(rawBudgetMs) && rawBudgetMs > 0
-    ? rawBudgetMs
-    : REQUEST_BUDGET_MS;
-  const requestDeadlineMs = performance.now() + requestBudgetMs;
-  const getRemainingBudgetMs = (reserveMs = 0) =>
-    Math.max(0, Math.floor(requestDeadlineMs - performance.now() - Math.max(0, reserveMs)));
-
   let parsedResult = null;
   let usedModel = SERVER_MODEL_CHAIN[0];
   let lastApiErr = null;
@@ -2448,6 +2694,7 @@ export default async function handler(req, res) {
   let step1Ms = 0;
   let rebrickableMs = 0;
   let step2Ms = 0;
+  let step2BudgetRemainingMs = null;
   let step1Normalized = null;
   let rebrickableSummary = null;
   let legoWebSearchSummary = null;
@@ -2858,7 +3105,7 @@ export default async function handler(req, res) {
     thinkingLevel: 'low',
     maxOutputTokens: STEP1_MAX_OUTPUT_TOKENS,
     timeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
-    reserveBudgetMs: MIN_STEP2_RESERVE_MS,
+    reserveBudgetMs: STEP2_BUDGET_RESERVE_MS,
   });
   step1Ms = step1Run.durationMs;
 
@@ -2969,7 +3216,7 @@ export default async function handler(req, res) {
       const rawRebrickableTimeout = Number(
         process.env.REBRICKABLE_TIMEOUT_MS ?? REBRICKABLE_TIMEOUT_MS
       );
-      const budgetForRebrickable = getRemainingBudgetMs(MIN_STEP2_RESERVE_MS);
+      const budgetForRebrickable = getRemainingBudgetMs(STEP2_BUDGET_RESERVE_MS);
       const rebrickableTimeout = Math.max(
         500,
         Math.min(rawRebrickableTimeout, budgetForRebrickable || 500)
@@ -2987,8 +3234,8 @@ export default async function handler(req, res) {
         const rawWebSearchTimeout = Number(
           process.env.LEGO_WEB_SEARCH_TIMEOUT_MS ?? LEGO_WEB_SEARCH_TIMEOUT_MS
         );
-        const remainingForWeb = getRemainingBudgetMs(MIN_STEP2_RESERVE_MS);
-        if (remainingForWeb < MIN_WEB_SEARCH_BUDGET_MS) {
+        const remainingBeforeWebMs = getRemainingMs();
+        if (remainingBeforeWebMs < LEGO_WEB_SEARCH_MIN_REMAINING_MS) {
           legoWebSearchSummary = {
             used: false,
             status: 'skipped_budget',
@@ -3000,14 +3247,19 @@ export default async function handler(req, res) {
             verifiedSetImgUrl: null,
             sources: [],
             durationMs: 0,
+            modelUsed: PRIMARY_MODEL,
+            retried: false,
+            retryCount: 0,
+            fallbackModelUsed: false,
+            budgetRemainingMs: remainingBeforeWebMs,
           };
           diagnosticNotes.push(
-            `LEGO Web Search (Google Grounding): preskočené pre nedostatok časovej rezervy (${remainingForWeb} ms pred Krokom 2)`
+            `LEGO Web Search (Google Grounding): preskočené pre nízky zostávajúci rozpočet (${remainingBeforeWebMs} ms < ${LEGO_WEB_SEARCH_MIN_REMAINING_MS} ms pred Krokom 2)`
           );
         } else {
           const webSearchTimeout = Math.max(
             1000,
-            Math.min(rawWebSearchTimeout, remainingForWeb)
+            Math.min(rawWebSearchTimeout, remainingBeforeWebMs - STEP2_BUDGET_RESERVE_MS)
           );
           const webSearchRes = await runLegoWebSearchFallback({
             step1: step1Normalized,
@@ -3025,7 +3277,7 @@ export default async function handler(req, res) {
             error: webSearchRes.error || null,
           };
           if (webSearchRes.candidateSetNums.length > 0) {
-            const remainingForVerify = getRemainingBudgetMs(MIN_STEP2_RESERVE_MS);
+            const remainingForVerify = getRemainingBudgetMs(STEP2_BUDGET_RESERVE_MS);
             const verifyTimeout = Math.max(
               1000,
               Math.min(rawRebrickableTimeout, remainingForVerify || 1000)
@@ -3045,97 +3297,117 @@ export default async function handler(req, res) {
           if (verifyRes.exactMatch) {
             rebrickableResult = {
               ...rebrickableResult,
-            called: true,
-            status: 'exact_match',
-            method: 'web_search_rebrickable',
-            durationMs: rebrickableMs,
-            exactMatch: verifyRes.exactMatch,
-            candidates: verifyRes.verifiedSets,
-            error: null,
-          };
-        } else if (verifyRes.verifiedSets.length > 0) {
-          const existingCandidates = Array.isArray(rebrickableResult?.candidates)
-            ? rebrickableResult.candidates
-            : [];
-          const mergedMap = new Map();
-          for (const s of [...verifyRes.verifiedSets, ...existingCandidates]) {
-            if (s?.set_num && !mergedMap.has(s.set_num)) {
-              mergedMap.set(s.set_num, s);
+              called: true,
+              status: 'exact_match',
+              method: 'web_search_rebrickable',
+              durationMs: rebrickableMs,
+              exactMatch: verifyRes.exactMatch,
+              candidates: verifyRes.verifiedSets,
+              error: null,
+            };
+          } else if (verifyRes.verifiedSets.length > 0) {
+            const existingCandidates = Array.isArray(rebrickableResult?.candidates)
+              ? rebrickableResult.candidates
+              : [];
+            const mergedMap = new Map();
+            for (const s of [...verifyRes.verifiedSets, ...existingCandidates]) {
+              if (s?.set_num && !mergedMap.has(s.set_num)) {
+                mergedMap.set(s.set_num, s);
+              }
             }
+            rebrickableResult = {
+              ...rebrickableResult,
+              called: true,
+              status: 'candidates',
+              method: 'web_search_rebrickable',
+              durationMs: rebrickableMs,
+              exactMatch: null,
+              candidates: Array.from(mergedMap.values()).slice(0, 5),
+              error: null,
+            };
           }
-          rebrickableResult = {
-            ...rebrickableResult,
-            called: true,
-            status: 'candidates',
-            method: 'web_search_rebrickable',
-            durationMs: rebrickableMs,
-            exactMatch: null,
-            candidates: Array.from(mergedMap.values()).slice(0, 5),
-            error: null,
+
+          const verifiedPrimary = verifyRes.exactMatch || null;
+          const retryTag = webSearchRes.retried
+            ? webSearchRes.fallbackModelUsed
+              ? ` [retry → fallback ${webSearchRes.modelUsed}]`
+              : ` [retry ×${webSearchRes.retryCount || 1}]`
+            : '';
+          legoWebSearchSummary = {
+            used: Boolean(webSearchRes.used),
+            status: verifyRes.status || webSearchRes.status,
+            candidateSetNums: webSearchRes.candidateSetNums,
+            verifiedSetNum: verifiedPrimary?.set_num || null,
+            verifiedSetName: verifiedPrimary?.name || null,
+            verifiedSetYear: verifiedPrimary?.year ?? null,
+            verifiedSetUrl: verifiedPrimary?.set_url || null,
+            verifiedSetImgUrl: verifiedPrimary?.set_img_url || null,
+            sources: webSearchRes.sources || [],
+            durationMs: totalWebMs,
+            modelUsed: webSearchRes.modelUsed || PRIMARY_MODEL,
+            retried: Boolean(webSearchRes.retried),
+            retryCount: Number(webSearchRes.retryCount) || 0,
+            fallbackModelUsed: Boolean(webSearchRes.fallbackModelUsed),
+            ...(webSearchRes.retryReason ? { retryReason: webSearchRes.retryReason } : {}),
+            timeoutAppliedMs: webSearchTimeout,
+            budgetRemainingMs: remainingBeforeWebMs,
+            ...(webSearchRes.error ? { error: webSearchRes.error } : {}),
           };
-        }
 
-        const verifiedPrimary = verifyRes.exactMatch || null;
-        legoWebSearchSummary = {
-          used: Boolean(webSearchRes.used),
-          status: verifyRes.status || webSearchRes.status,
-          candidateSetNums: webSearchRes.candidateSetNums,
-          verifiedSetNum: verifiedPrimary?.set_num || null,
-          verifiedSetName: verifiedPrimary?.name || null,
-          verifiedSetYear: verifiedPrimary?.year ?? null,
-          verifiedSetUrl: verifiedPrimary?.set_url || null,
-          verifiedSetImgUrl: verifiedPrimary?.set_img_url || null,
-          sources: webSearchRes.sources || [],
-          durationMs: totalWebMs,
-          ...(webSearchRes.error ? { error: webSearchRes.error } : {}),
-        };
-
-        if (verifiedPrimary) {
-          diagnosticNotes.push(
-            `LEGO Web Search (Google Grounding): nájdené [${webSearchRes.candidateSetNums.join(
-              ', '
-            )}] → overené v Rebrickable API: ${verifiedPrimary.set_num} – ${
-              verifiedPrimary.name
-            }${verifiedPrimary.year ? ` (${verifiedPrimary.year})` : ''} (${totalWebMs} ms)`
-          );
-        } else if (verifyRes.verifiedSets.length > 0) {
-          diagnosticNotes.push(
-            `LEGO Web Search (Google Grounding): overení kandidáti v Rebrickable API: ${verifyRes.verifiedSets
-              .map((s) => s.set_num)
-              .join(', ')} (${totalWebMs} ms)`
-          );
-        } else if (webSearchRes.status === 'timeout') {
-          diagnosticNotes.push(
-            `LEGO Web Search (Google Grounding): timeout po ${totalWebMs} ms – použitý pôvodný fallback`
-          );
-        } else if (webSearchRes.candidateSetNums.length > 0) {
-          diagnosticNotes.push(
-            `LEGO Web Search (Google Grounding): kandidáti [${webSearchRes.candidateSetNums.join(
-              ', '
-            )}] neoverení v Rebrickable API (${verifyRes.status}, ${totalWebMs} ms)`
-          );
-        } else if (webSearchRes.error) {
-          diagnosticNotes.push(
-            `LEGO Web Search (Google Grounding): chyba (${webSearchRes.error}, ${totalWebMs} ms)`
-          );
+          if (verifiedPrimary) {
+            diagnosticNotes.push(
+              `LEGO Web Search (Google Grounding)${retryTag}: nájdené [${webSearchRes.candidateSetNums.join(
+                ', '
+              )}] → overené v Rebrickable API: ${verifiedPrimary.set_num} – ${
+                verifiedPrimary.name
+              }${verifiedPrimary.year ? ` (${verifiedPrimary.year})` : ''} (${totalWebMs} ms)`
+            );
+          } else if (verifyRes.verifiedSets.length > 0) {
+            diagnosticNotes.push(
+              `LEGO Web Search (Google Grounding)${retryTag}: overení kandidáti v Rebrickable API: ${verifyRes.verifiedSets
+                .map((s) => s.set_num)
+                .join(', ')} (${totalWebMs} ms)`
+            );
+          } else if (webSearchRes.status === 'timeout') {
+            diagnosticNotes.push(
+              `LEGO Web Search (Google Grounding)${retryTag}: timeout po ${totalWebMs} ms – použitý pôvodný fallback`
+            );
+          } else if (webSearchRes.candidateSetNums.length > 0) {
+            diagnosticNotes.push(
+              `LEGO Web Search (Google Grounding)${retryTag}: kandidáti [${webSearchRes.candidateSetNums.join(
+                ', '
+              )}] neoverení v Rebrickable API (${verifyRes.status}, ${totalWebMs} ms)`
+            );
+          } else if (webSearchRes.error) {
+            diagnosticNotes.push(
+              `LEGO Web Search (Google Grounding)${retryTag}: chyba (${webSearchRes.error}, ${totalWebMs} ms)`
+            );
           } else {
             diagnosticNotes.push(
-              `LEGO Web Search (Google Grounding): bez nájdených čísel setov (${totalWebMs} ms)`
+              `LEGO Web Search (Google Grounding)${retryTag}: bez nájdených čísel setov (${totalWebMs} ms)`
             );
           }
         }
       }
     }
 
-    // STEP 2: Pure text-only categorization, kid-friendly copy & 3 normalized stats (NO image)
+    // STEP 2: Pure text-only categorization, kid-friendly copy & 3 normalized stats (NO image, slim schema)
+    step2BudgetRemainingMs = getRemainingMs();
+    diagnosticNotes.push(
+      `Krok 2 (časový rozpočet): zostávalo ${step2BudgetRemainingMs} ms z ${requestBudgetMs} ms limitu`
+    );
+    const step2TimeoutMs = Math.max(
+      4000,
+      Math.min(STEP2_REQUEST_TIMEOUT_MS, step2BudgetRemainingMs || 4000)
+    );
     const step2Run = await runGeminiStep({
       stepLabel: 'Krok 2 (kategorizácia a texty)',
       promptText: buildStep2EnrichmentPrompt(step1Normalized, rebrickableResult),
-      responseSchema: RESPONSE_SCHEMA,
+      responseSchema: buildStep2ResponseSchema(step1Normalized, rebrickableResult),
       includeImage: false,
       thinkingLevel: 'low',
       maxOutputTokens: STEP2_MAX_OUTPUT_TOKENS,
-      timeoutMs: STEP2_REQUEST_TIMEOUT_MS,
+      timeoutMs: step2TimeoutMs,
     });
     step2Ms = step2Run.durationMs;
 
@@ -3807,6 +4079,9 @@ export default async function handler(req, res) {
       : {}),
     visualClues: visualCluesText,
     inputImages,
+    ...(typeof step2BudgetRemainingMs === 'number'
+      ? { step2BudgetRemainingMs }
+      : {}),
     ...(deterministicOverride ? { deterministicOverride } : {}),
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     pipeline: {
@@ -3815,6 +4090,10 @@ export default async function handler(req, res) {
       rebrickableMs,
       step2Ms,
       totalMs: step1Ms + rebrickableMs + step2Ms,
+      requestBudgetMs,
+      ...(typeof step2BudgetRemainingMs === 'number'
+        ? { step2BudgetRemainingMs }
+        : {}),
       step1: step1Normalized,
       rebrickable: rebrickableSummary,
       inputImages,

@@ -881,6 +881,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
       : {}),
     ...(extra?.legoWebSearchUsed ? { legoWebSearchUsed: true } : {}),
     ...(extra?.legoWebSearch ? { legoWebSearch: extra.legoWebSearch } : {}),
+    ...(typeof extra?.step2BudgetRemainingMs === 'number'
+      ? { step2BudgetRemainingMs: extra.step2BudgetRemainingMs }
+      : {}),
     ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
     ...(resolvedDeterministicOverride
       ? { deterministicOverride: resolvedDeterministicOverride }
@@ -1275,6 +1278,14 @@ async function identifyViaServerEndpoint(
           ? {
               legoWebSearch:
                 payload?.legoWebSearch || payload?.pipeline?.rebrickable?.webSearch,
+            }
+          : {}),
+        ...(typeof (payload?.step2BudgetRemainingMs ??
+          payload?.pipeline?.step2BudgetRemainingMs) === 'number'
+          ? {
+              step2BudgetRemainingMs:
+                payload?.step2BudgetRemainingMs ??
+                payload?.pipeline?.step2BudgetRemainingMs,
             }
           : {}),
         ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),

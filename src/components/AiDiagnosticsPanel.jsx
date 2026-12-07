@@ -307,6 +307,8 @@ export default function AiDiagnosticsPanel({
                     ? 'Overené v Rebrickable ✓'
                     : diag.legoWebSearch.status === 'candidates'
                     ? 'Kandidáti v Rebrickable'
+                    : diag.legoWebSearch.status === 'skipped_budget'
+                    ? 'Preskočené (časový limit)'
                     : diag.legoWebSearch.status === 'timeout'
                     ? 'Timeout'
                     : diag.legoWebSearch.status === 'unverified'
@@ -319,6 +321,41 @@ export default function AiDiagnosticsPanel({
                     : ''}
                 </span>
               </div>
+
+              {(diag.legoWebSearch.retried ||
+                diag.legoWebSearch.fallbackModelUsed ||
+                diag.legoWebSearch.status === 'skipped_budget') && (
+                <div
+                  data-ai-lego-web-search-retry="true"
+                  className="flex items-center flex-wrap gap-1 text-[0.69rem] font-bold"
+                >
+                  {diag.legoWebSearch.retried && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/40 font-extrabold">
+                      Retry ({diag.legoWebSearch.retryCount || 1}×)
+                    </span>
+                  )}
+                  {diag.legoWebSearch.fallbackModelUsed &&
+                    diag.legoWebSearch.modelUsed && (
+                      <span
+                        data-ai-lego-web-search-fallback-model={diag.legoWebSearch.modelUsed}
+                        className="px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-400/40 font-extrabold"
+                      >
+                        Fallback model: {diag.legoWebSearch.modelUsed}
+                      </span>
+                    )}
+                  {diag.legoWebSearch.retryReason && (
+                    <span className="text-muted">
+                      ({diag.legoWebSearch.retryReason})
+                    </span>
+                  )}
+                  {diag.legoWebSearch.status === 'skipped_budget' &&
+                    typeof diag.legoWebSearch.budgetRemainingMs === 'number' && (
+                      <span className="text-muted">
+                        Zostávalo {(diag.legoWebSearch.budgetRemainingMs / 1000).toFixed(1)} s pred Krokom 2
+                      </span>
+                    )}
+                </div>
+              )}
 
               {Array.isArray(diag.legoWebSearch.candidateSetNums) &&
                 diag.legoWebSearch.candidateSetNums.length > 0 && (
@@ -364,6 +401,29 @@ export default function AiDiagnosticsPanel({
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {typeof diag.step2BudgetRemainingMs === 'number' && (
+            <div
+              data-ai-step2-budget="true"
+              className="pt-1.5 border-t border-elevated/80 flex items-center justify-between gap-2 flex-wrap"
+            >
+              <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                Rozpočet pred Krokom 2
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full border text-[0.68rem] font-black ${
+                  diag.step2BudgetRemainingMs >= 20000
+                    ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40'
+                    : diag.step2BudgetRemainingMs >= 14000
+                    ? 'bg-amber-500/15 text-amber-500 border-amber-500/40'
+                    : 'bg-red-500/15 text-red-400 border-red-500/40'
+                }`}
+              >
+                {(diag.step2BudgetRemainingMs / 1000).toFixed(1)} s (
+                {diag.step2BudgetRemainingMs} ms)
+              </span>
             </div>
           )}
 
