@@ -1393,6 +1393,12 @@ export function normalizeAiDiagnostics(source) {
       source.pipeline?.deterministicOverride
   );
 
+  const rawDiagCandidates =
+    base.candidateModels ??
+    source.candidateModels ??
+    source.pipeline?.step1?.candidateModels;
+  const candidateModels = sanitizeCandidateModelList(rawDiagCandidates, 4);
+
   return {
     modelUsed: modelUsed || 'neznámy model',
     escalated: Boolean(base.escalated ?? source.escalated),
@@ -1405,6 +1411,336 @@ export function normalizeAiDiagnostics(source) {
     ...(rebrickableStatus ? { rebrickableStatus } : {}),
     ...(inputImages ? { inputImages } : {}),
     ...(deterministicOverride ? { deterministicOverride } : {}),
+    ...(candidateModels.length >= 2 ? { candidateModels } : {}),
+  };
+}
+
+const BRAND_ALIAS_GROUPS = [
+  ['cat', 'caterpillar'],
+  ['mercedes', 'mercedes-benz', 'mercedes benz', 'mb'],
+  ['new holland', 'nh'],
+  ['case', 'case ih'],
+  ['john deere', 'jd'],
+  ['wacker neuson', 'wacker'],
+  ['massey ferguson', 'mf'],
+  ['deutz-fahr', 'deutz fahr', 'deutz'],
+  ['pistenbully', 'pisten bully', 'kassbohrer', 'kaessbohrer'],
+  ['locust', 'unc'],
+  ['lkt'],
+  ['jcb'],
+  ['volvo'],
+  ['komatsu'],
+  ['kubota'],
+  ['takeuchi'],
+  ['bobcat'],
+  ['liebherr'],
+  ['hitachi'],
+  ['doosan', 'develon'],
+  ['hyundai'],
+  ['yanmar'],
+  ['zetor'],
+  ['claas'],
+  ['fendt'],
+  ['valtra'],
+  ['tatra'],
+  ['man'],
+  ['scania'],
+  ['iveco'],
+  ['multicar'],
+  ['bucher'],
+  ['aebi'],
+  ['prinoth'],
+  ['kramer'],
+  ['sany'],
+  ['kobelco'],
+  ['bomag'],
+  ['hamm'],
+  ['ammann'],
+  ['wirtgen'],
+  ['vogele'],
+  ['putzmeister'],
+  ['schwing'],
+  ['stetter'],
+  ['manitou'],
+  ['merlo'],
+  ['terex'],
+  ['grove'],
+  ['tadano'],
+  ['demag'],
+  ['atlas'],
+  ['schaeff'],
+  ['neuson'],
+  ['lego'],
+  ['bruder'],
+  ['siku'],
+  ['lena'],
+  ['dikie', 'dickie'],
+];
+
+function getBrandAliasTokens(brand) {
+  const norm = normalizeSlovakKey(brand);
+  if (!norm) return [];
+  for (const group of BRAND_ALIAS_GROUPS) {
+    if (group.some((alias) => alias === norm)) {
+      return [...new Set([norm, ...group])].sort((a, b) => b.length - a.length);
+    }
+  }
+  return [norm];
+}
+
+function escapeRegexForBrand(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function startsWithBrandToken(normText, token) {
+  if (!normText || !token) return false;
+  if (normText === token) return true;
+  const re = new RegExp(`^${escapeRegexForBrand(token)}(?:[\\s\\-/_.,:]|$)`, 'i');
+  return re.test(normText);
+}
+
+function findMatchingLeadingAlias(normName, aliasTokens) {
+  for (const token of aliasTokens) {
+    if (startsWithBrandToken(normName, token)) {
+      return token;
+    }
+  }
+  return null;
+}
+
+function looksLikeBareModelCode(rawName) {
+  const trimmed = String(rawName || '').trim();
+  if (!trimmed) return false;
+  // Bare model code like "308 CR", "4CX", "PC138US", "EZ50", "TB216", "60420"
+  const firstToken = trimmed.split(/\s+/)[0] || '';
+  if (/^\d/.test(firstToken)) return true;
+  if (/^[A-Z]{1,4}[-]?\d{1,5}[A-Za-z0-9-]*$/.test(firstToken)) return true;
+  return false;
+}
+
+/**
+ * Ľahká sanitizácia už overeného zoznamu kandidátskych modelov (`{ name, hint? }`).
+ */
+export function sanitizeCandidateModelList(rawCandidates, maxItems = 4) {
+  if (!Array.isArray(rawCandidates) || rawCandidates.length === 0) return [];
+  const cap = Math.max(2, Math.min(Number(maxItems) || 4, 6));
+  const seen = new Set();
+  const out = [];
+
+  for (const item of rawCandidates) {
+    const rawName =
+      typeof item === 'string'
+        ? item
+        : item && typeof item === 'object'
+        ? item.name ?? item.modelName ?? item.label ?? ''
+        : '';
+    const cleanName = fixTraktorBagerSpelling(
+      String(rawName || '').replace(/\s+/g, ' ').trim()
+    );
+    if (!cleanName) continue;
+
+    const key = normalizeSlovakKey(cleanName);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+
+    const rawHint =
+      item && typeof item === 'object' && typeof item.hint === 'string'
+        ? fixTraktorBagerSpelling(item.hint.replace(/\s+/g, ' ').trim()).slice(0, 140)
+        : '';
+
+    out.push(rawHint ? { name: cleanName, hint: rawHint } : { name: cleanName });
+    if (out.length >= cap) break;
+  }
+
+  return out;
+}
+
+/**
+ * Prísna validácia `candidateModels` pre dilemu AI v rámci jednej známej značky:
+ * - Vráti `[]`, ak je značka neznáma (`brandConfidence === 'low'` alebo prázdna)
+ *   alebo ak je presný model už istý (`modelConfidence === 'high'`).
+ * - Ponechá iba platné modely patriace k tej istej známej značke (podporuje aliasy ako CAT/Caterpillar),
+ *   odfiltruje cudzie značky aj duplikáty a vráti 2 až 4 položky (ak ostane < 2, vráti `[]`).
+ */
+export function normalizeCandidateModels(
+  rawCandidates,
+  brand,
+  { brandConfidence = 'medium', modelConfidence = 'low', maxItems = 4 } = {}
+) {
+  const normBrandConf = String(brandConfidence || '').trim().toLowerCase();
+  const normModelConf = String(modelConfidence || '').trim().toLowerCase();
+  if (normBrandConf === 'low' || normModelConf === 'high') {
+    return [];
+  }
+
+  const cleanBrand = fixTraktorBagerSpelling(String(brand || '').replace(/\s+/g, ' ').trim());
+  if (!cleanBrand) return [];
+
+  if (!Array.isArray(rawCandidates) || rawCandidates.length === 0) {
+    return [];
+  }
+
+  const targetAliases = getBrandAliasTokens(cleanBrand);
+  if (targetAliases.length === 0) return [];
+  const cap = Math.max(2, Math.min(Number(maxItems) || 4, 4));
+
+  const seen = new Set();
+  const valid = [];
+
+  for (const item of rawCandidates) {
+    const rawName =
+      typeof item === 'string'
+        ? item
+        : item && typeof item === 'object'
+        ? item.name ?? item.modelName ?? item.label ?? ''
+        : '';
+    const cleanedRaw = stripMachineTypePrefixFromName(
+      fixTraktorBagerSpelling(String(rawName || '').replace(/\s+/g, ' ').trim())
+    );
+    if (!cleanedRaw) continue;
+
+    const normCandidate = normalizeSlovakKey(cleanedRaw);
+    if (!normCandidate) continue;
+
+    // 1. Check if candidate explicitly starts with target brand (or one of its aliases)
+    const matchedAlias = findMatchingLeadingAlias(normCandidate, targetAliases);
+    let finalName = '';
+
+    if (matchedAlias) {
+      // Skip bare brand name without any model identifier
+      if (normCandidate === matchedAlias) continue;
+      finalName = cleanedRaw;
+    } else if (looksLikeBareModelCode(cleanedRaw)) {
+      // Bare model code like "308 CR" or "4CX" -> prefix with known brand
+      finalName = `${cleanBrand} ${cleanedRaw}`;
+    } else {
+      // Candidate starts with a different word/brand -> reject cross-brand candidate
+      continue;
+    }
+
+    const dedupeKey = normalizeSlovakKey(finalName);
+    if (!dedupeKey || seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const rawHint =
+      item && typeof item === 'object' && typeof item.hint === 'string'
+        ? fixTraktorBagerSpelling(item.hint.replace(/\s+/g, ' ').trim()).slice(0, 140)
+        : '';
+
+    valid.push(rawHint ? { name: finalName, hint: rawHint } : { name: finalName });
+    if (valid.length >= cap) break;
+  }
+
+  return valid.length >= 2 ? valid : [];
+}
+
+/**
+ * Extrahuje modelovú časť z celého názvu kandidáta (napr. "CAT 308 CR" + "CAT" -> "308 CR").
+ */
+export function extractModelFromCandidateName(candidateName, brand = '') {
+  const cleanName = fixTraktorBagerSpelling(String(candidateName || '').trim());
+  if (!cleanName) return '';
+  const aliases = getBrandAliasTokens(brand);
+  if (aliases.length === 0) return cleanName;
+
+  for (const alias of aliases) {
+    const re = new RegExp(`^${escapeRegexForBrand(alias)}(?:[\\s\\-/_.,:]+|$)`, 'i');
+    // Match against diacritic-stripped prefix length
+    const normName = normalizeSlovakKey(cleanName);
+    if (startsWithBrandToken(normName, alias)) {
+      const stripped = cleanName.replace(re, '').trim();
+      if (stripped && stripped !== cleanName) return stripped;
+      // Fallback slice when brand contained diacritics
+      const wordCount = alias.split(/\s+/).length;
+      const parts = cleanName.split(/\s+/);
+      if (parts.length > wordCount) {
+        return parts.slice(wordCount).join(' ').trim();
+      }
+    }
+  }
+  return cleanName;
+}
+
+/**
+ * Vypočíta aktualizáciu draftu/stroja po výbere kandidátskeho modelu alebo možnosti „Nie som si istý“:
+ * - Výber konkrétneho modelu: doplní zvolený model do názvu, označí stroj ako overený (`manuallyVerified: true`,
+ *   zelený stav -> priamo do Garáže) a vymaže aktívne `candidateModels` (zostanú len v `aiDiagnostics`).
+ * - Výber „Nie som si istý“ (`'unsure'`): ponechá iba istú značku bez tipovaného čísla modelu,
+ *   zachová žltý stav (`manuallyVerified: false`) a uloží `candidateModels` na Parkovisko.
+ */
+export function buildCandidateSelectionUpdate(source = {}, choice = 'unsure') {
+  const src = source && typeof source === 'object' ? source : {};
+  const existingCandidates = sanitizeCandidateModelList(
+    src.candidateModels ?? src.aiDiagnostics?.candidateModels,
+    4
+  );
+  const existingBrand = fixTraktorBagerSpelling(
+    String(src.brand || src.toyManufacturer || '').trim()
+  );
+  const isToy =
+    Boolean(src.isToyOrModel) ||
+    normalizeSlovakKey(src.category) === 'moje hracky' ||
+    normalizeSlovakKey(src.category) === 'hracky';
+
+  const isUnsure =
+    choice === 'unsure' ||
+    choice === null ||
+    choice === undefined ||
+    (typeof choice === 'object' && choice.unsure === true);
+
+  if (isUnsure) {
+    const fallbackName =
+      existingBrand ||
+      fixTraktorBagerSpelling(
+        String(src.detectedObjectLabel || src.category || (isToy ? 'Hračkársky stroj' : 'Pracovný stroj')).trim()
+      );
+    return {
+      brand: existingBrand,
+      model: '',
+      name: fallbackName,
+      exactName: fallbackName,
+      manuallyVerified: false,
+      candidateModels: existingCandidates,
+    };
+  }
+
+  const selectedName = fixTraktorBagerSpelling(
+    String(typeof choice === 'string' ? choice : choice?.name || '').replace(/\s+/g, ' ').trim()
+  );
+  if (!selectedName) {
+    return buildCandidateSelectionUpdate(src, 'unsure');
+  }
+
+  const resolvedBrand =
+    existingBrand || selectedName.split(/\s+/)[0] || '';
+  const extractedModel = extractModelFromCandidateName(selectedName, resolvedBrand);
+  const legoUpdates = isToy
+    ? normalizeLegoMetadata(
+        {
+          ...src,
+          brand: resolvedBrand,
+          exactName: selectedName,
+          name: selectedName,
+        },
+        { isToyOrModel: true }
+      )
+    : null;
+
+  return {
+    brand: resolvedBrand,
+    model: extractedModel,
+    name: selectedName,
+    exactName: selectedName,
+    manuallyVerified: true,
+    candidateModels: [],
+    ...(legoUpdates && legoUpdates.legoInfo
+      ? {
+          legoSeries: legoUpdates.legoSeries,
+          legoSetNumber: legoUpdates.legoSetNumber,
+          legoReleaseYear: legoUpdates.legoReleaseYear,
+          legoInfo: legoUpdates.legoInfo,
+        }
+      : {}),
   };
 }
 
@@ -2490,8 +2826,18 @@ export function normalizeMachineRecord(record) {
 
   if (normalizedManuallyVerified) {
     normalizedRecord.manuallyVerified = true;
+    delete normalizedRecord.candidateModels;
   } else {
     delete normalizedRecord.manuallyVerified;
+    const normalizedCandidates = sanitizeCandidateModelList(
+      record.candidateModels,
+      4
+    );
+    if (normalizedCandidates.length >= 2) {
+      normalizedRecord.candidateModels = normalizedCandidates;
+    } else {
+      delete normalizedRecord.candidateModels;
+    }
   }
 
   return normalizedRecord;

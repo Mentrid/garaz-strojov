@@ -14,6 +14,7 @@ import {
   applyEdgeCaseMachineGuards,
   applyDeterministicCategoryRules,
   normalizeAlternativeSubcategories,
+  normalizeCandidateModels,
   formatVisualCluesText,
   normalizeLegoMetadata,
 } from '../src/categories.js';
@@ -595,8 +596,13 @@ POSTUP A POVINNÉ PORADIE POLÍ (EVIDENCE-FIRST):
    - "modelConfidence": istota určenia presného číselného/typového označenia modelu (bez jasného označenia alebo jednoznačného rozpoznania generácie MUSÍ byť "low").
 
 5. "photoTip" (voliteľný praktický tip pre používateľa v slovenčine):
-   - Ak "isMachine" === true a ("typeConfidence" !== "high" ALEBO "brandConfidence" === "low"), vyplň krátky, praktický 1-vetný tip v slovenčine, ako stroj lepšie odfotiť na 2. pokus (napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene.").
-   - Ak sú typ stroja ("high") aj značka ("high" alebo "medium") jednoznačné, nastav "photoTip": null.
+   - Ak "isMachine" === true a ("typeConfidence" !== "high" ALEBO "brandConfidence" === "low" ALEBO máš dilemu medzi viacerými modelmi tej istej značky), vyplň krátky, praktický 1-vetný tip v slovenčine, ako stroj lepšie odfotiť na 2. pokus (napr. "Skús odfotiť stroj viac z boku alebo bližšie k typovému štítku na ramene.").
+   - Ak sú typ, značka aj model jednoznačné ("high"), nastav "photoTip": null.
+
+6. "candidateModels" (pole 2 až 4 objektov { "name": string, "hint": string } — IBA pre dilemu v rámci jednej známej značky):
+   - Vyplň 2 až 4 najpravdepodobnejšie podobné modely TEJ ISTEJ ZNAČKY iba vtedy, keď "isMachine" === true, značka je známa ("brandConfidence" !== "low"), ale presný model nie je jednoznačný ("modelConfidence" !== "high") — platí pre skutočné stroje aj pre hračky/modely (napr. Bruder, LEGO).
+   - Každá položka musí začínať tou istou značkou a obsahovať stručný slovenský "hint" pre odlíšenie (napr. [{"name": "CAT 308 CR", "hint": "8-tonový pásový bager, kompaktná zadná časť"}, {"name": "CAT 309 CR", "hint": "väčšia 9-tonová verzia s dlhším ramenom"}]).
+   - Ak je značka neznáma ("brandConfidence" === "low"), presný model je istý ("modelConfidence" === "high"), alebo by kandidáti patrili rôznym značkám, VŽDY vráť prázdne pole [].
 
 PRÍSNE PRAVIDLO PROTI HALUCINÁCIÁM (ZÁVÄZNÉ):
 - Ak "brandConfidence" === "low", pole "brand" NECHAJ PRÁZDNE ("") a pole "model" NECHAJ PRÁZDNE ("")! NIKDY netipuj značku len podľa farby (napr. NEHÁDAJ automaticky CAT pri každom žltom stroji ani John Deere pri každom zelenom traktore).
@@ -734,7 +740,28 @@ export const STEP1_VISION_SCHEMA = {
       type: 'STRING',
       nullable: true,
       description:
-        'Krátky praktický tip v slovenčine pre druhú fotku (napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene."), vyplň vždy keď typeConfidence !== "high" alebo brandConfidence === "low"; inak null.',
+        'Krátky praktický tip v slovenčine pre druhú fotku (napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene."), vyplň vždy keď typeConfidence !== "high", brandConfidence === "low" alebo pri dileme viacerých modelov tej istej značky; inak null.',
+    },
+    candidateModels: {
+      type: 'ARRAY',
+      nullable: true,
+      description:
+        'Voliteľné pole 2 až 4 kandidátskych modelov TEJ ISTEJ ZNAČKY ({ name, hint }), vyplň iba keď modelConfidence !== "high" a brandConfidence !== "low"; pri rôznych značkách, neznámej značke alebo istom modeli vráť [].',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: {
+            type: 'STRING',
+            description: 'Názov kandidátskeho modelu tej istej značky (napr. "CAT 308 CR").',
+          },
+          hint: {
+            type: 'STRING',
+            description:
+              'Krátka slovenská nápoveda na odlíšenie modelu (napr. "8-tonový pásový bager, kompaktná zadná časť").',
+          },
+        },
+        required: ['name'],
+      },
     },
     bothPhotosValidMachine: {
       type: 'BOOLEAN',
@@ -817,6 +844,9 @@ function buildCompactStep1ForStep2(step1 = {}) {
     ...(step1.scaleAssessment ? { scaleAssessment: step1.scaleAssessment } : {}),
     ...(step1.visualNotes ? { visualNotes: step1.visualNotes } : {}),
     ...(step1.photoTip ? { photoTip: step1.photoTip } : {}),
+    ...(Array.isArray(step1.candidateModels) && step1.candidateModels.length >= 2
+      ? { candidateModels: step1.candidateModels }
+      : {}),
   };
 
   if (step1.isToyOrModel) {
@@ -866,7 +896,7 @@ export function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
     }));
     rebrickableSection = `\nREBRICKABLE KANDIDÁTI ("${rebrickableInfo.query || ''}"): ${JSON.stringify(
       compactCandidates
-    )}\n- Ak kandidát jednoznačne sedí na Krok 1, použi jeho theme_name/set_num(bez -1)/year; inak nastav legoSetNumber:null, legoReleaseYear:null.`;
+    )}\n- Ak kandidát jednoznačne sedí na Krok 1, použi jeho theme_name/set_num(bez -1)/year; inak nastav legoSetNumber:null, legoReleaseYear:null a uveď 2–4 najpravdepodobnejšie LEGO sady do "candidateModels".`;
   }
 
   const modeSpecificRules = isToy
@@ -882,11 +912,21 @@ export function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
 
   const typeConf =
     step1?.confidenceBreakdown?.typeConfidence || step1?.confidence || 'medium';
-  const needsPhotoTip = typeConf !== 'high' || brandConf === 'low';
+  const hasModelDilemmaEligible =
+    brandConf !== 'low' && modelConf !== 'high' && Boolean(step1?.brand);
+  const needsPhotoTip =
+    typeConf !== 'high' ||
+    brandConf === 'low' ||
+    (hasModelDilemmaEligible &&
+      Array.isArray(step1?.candidateModels) &&
+      step1.candidateModels.length >= 2);
   const alternativesRule =
     typeConf !== 'high'
       ? `- ALTERNATÍVY (typeConfidence="${typeConf}"): do poľa "alternativeSubcategories" uveď 2–3 najpravdepodobnejšie alternatívne platné subcategoryId (napr. ["sub-nakladace", "sub-bagre"]), okrem hlavnej podkategórie.`
       : `- ALTERNATÍVY (typeConfidence="high"): nastav "alternativeSubcategories": [].`;
+  const candidateModelsRule = hasModelDilemmaEligible
+    ? `- KANDIDÁTSKE MODELY JEDNEJ ZNAČKY (brand="${step1.brand}", modelConfidence="${modelConf}"): ak váhaš medzi viacerými podobnými modelmi značky "${step1.brand}", uveď do "candidateModels" 2–4 objekty {"name": "${step1.brand} ...", "hint": "krátka slovenská nápoveda na odlíšenie"}. Všetky položky MUSIA patriť značke "${step1.brand}"; inak vráť [].`
+    : `- KANDIDÁTSKE MODELY: nastav "candidateModels": [].`;
   const photoTipRule = needsPhotoTip
     ? `- TIP NA 2. FOTKU: do poľa "photoTip" uveď krátky praktický 1-vetný tip v slovenčine (využi alebo spresni photoTip z Kroku 1, napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene.").`
     : `- TIP NA 2. FOTKU: nastav "photoTip": null.`;
@@ -912,6 +952,7 @@ PRAVIDLÁ:
 1. status="ok", isMachine=true, isToyOrModel=${isToy}, confidence="${step1.confidence || 'low'}", retryHint="".
 ${brandRule}
 ${alternativesRule}
+${candidateModelsRule}
 ${photoTipRule}
 2. visualClues: markingsAndLogos z visibleText, colorSchemeAndDesign z dominantColor+visualNotes, chassisAndWorkPart z chassis+workTool, environmentAndScale z environment+scaleAssessment.
 3. TEXTY (SK): shortDescription = 1 veselá veta pre 3-ročné dieťa (pri brandConfidence="low" bez vymyslenej značky); detailedDescription = ${
@@ -1024,6 +1065,20 @@ const RESPONSE_SCHEMA = {
         ...(SCHEMA_SUBCATEGORY_ID_ENUM.length > 0
           ? { enum: SCHEMA_SUBCATEGORY_ID_ENUM }
           : {}),
+      },
+    },
+    candidateModels: {
+      type: 'ARRAY',
+      nullable: true,
+      description:
+        'Voliteľné pole 2 až 4 objektov { name, hint } kandidátskych modelov TEJ ISTEJ ZNAČKY, vyplň iba ak modelConfidence !== "high" a brandConfidence !== "low"; pri neznámej značke, istom modeli alebo rôznych značkách vráť [].',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          hint: { type: 'STRING' },
+        },
+        required: ['name'],
       },
     },
     isToyOrModel: { type: 'BOOLEAN' },
@@ -1556,6 +1611,13 @@ export function normalizeStep1Output(s1Raw) {
           .trim() || null
       : null;
 
+  const candidateModels = isMachine
+    ? normalizeCandidateModels(raw.candidateModels, brand, {
+        brandConfidence: confidenceBreakdown.brandConfidence,
+        modelConfidence: confidenceBreakdown.modelConfidence,
+      })
+    : [];
+
   const rawPhotoTip =
     typeof raw.photoTip === 'string'
       ? fixTraktorBagerSpelling(raw.photoTip.trim())
@@ -1563,7 +1625,8 @@ export function normalizeStep1Output(s1Raw) {
   const photoTip =
     isMachine &&
     (confidenceBreakdown.typeConfidence !== 'high' ||
-      confidenceBreakdown.brandConfidence === 'low') &&
+      confidenceBreakdown.brandConfidence === 'low' ||
+      candidateModels.length >= 2) &&
     rawPhotoTip
       ? rawPhotoTip
       : null;
@@ -1587,6 +1650,7 @@ export function normalizeStep1Output(s1Raw) {
     machineType,
     visualNotes,
     photoTip,
+    candidateModels,
     bothPhotosValidMachine,
     legoSeries: legoMeta.legoSeries,
     legoSetNumber: legoMeta.legoSetNumber,
@@ -1890,6 +1954,7 @@ export default async function handler(req, res) {
   let step2Ms = 0;
   let step1Normalized = null;
   let rebrickableSummary = null;
+  let rebrickableFallbackCandidates = [];
   const diagnosticNotes = [
     hasSecondaryImage
       ? `2 fotky (hlavná: ${mainImageKb} KB, 2. uhol: ${secondaryImageKb} KB${
@@ -2613,6 +2678,21 @@ export default async function handler(req, res) {
         diagnosticNotes.push(
           `Rebrickable katalóg: bez jednoznačnej zhody (${rebrickableMs} ms)`
         );
+        if (
+          Array.isArray(rebrickableResult.candidates) &&
+          rebrickableResult.candidates.length >= 2
+        ) {
+          rebrickableFallbackCandidates = rebrickableResult.candidates
+            .slice(0, 4)
+            .map((c) => {
+              const nameParts = ['LEGO', c.theme_name, c.setNumber].filter(Boolean);
+              const hintParts = [c.name, c.year ? `(${c.year})` : ''].filter(Boolean);
+              return {
+                name: nameParts.join(' '),
+                ...(hintParts.length > 0 ? { hint: hintParts.join(' ') } : {}),
+              };
+            });
+        }
       }
     }
 
@@ -2811,6 +2891,50 @@ export default async function handler(req, res) {
       delete parsedResult.alternativeSubcategories;
     }
 
+    const step1BrandConf =
+      step1Normalized?.confidenceBreakdown?.brandConfidence ||
+      step1Normalized?.confidence ||
+      'low';
+    const step1ModelConf =
+      step1Normalized?.confidenceBreakdown?.modelConfidence ||
+      step1Normalized?.confidence ||
+      'low';
+    const effectiveCandidateBrand =
+      parsedResult.brand ||
+      (isToy && (parsedResult.toyManufacturer || (parsedResult.legoInfo ? 'LEGO' : ''))) ||
+      '';
+    let normalizedCandidateModels = normalizeCandidateModels(
+      parsedResult.candidateModels,
+      effectiveCandidateBrand,
+      { brandConfidence: step1BrandConf, modelConfidence: step1ModelConf }
+    );
+    if (normalizedCandidateModels.length === 0) {
+      normalizedCandidateModels = normalizeCandidateModels(
+        step1Normalized?.candidateModels,
+        effectiveCandidateBrand,
+        { brandConfidence: step1BrandConf, modelConfidence: step1ModelConf }
+      );
+    }
+    if (
+      normalizedCandidateModels.length === 0 &&
+      isToy &&
+      rebrickableFallbackCandidates.length >= 2
+    ) {
+      normalizedCandidateModels = normalizeCandidateModels(
+        rebrickableFallbackCandidates,
+        effectiveCandidateBrand || 'LEGO',
+        { brandConfidence: step1BrandConf, modelConfidence: step1ModelConf }
+      );
+    }
+    parsedResult.candidateModels = normalizedCandidateModels;
+    if (normalizedCandidateModels.length >= 2) {
+      diagnosticNotes.push(
+        `Kandidátske modely (${effectiveCandidateBrand || 'značka'}): ${normalizedCandidateModels
+          .map((c) => c.name)
+          .join(', ')}`
+      );
+    }
+
     const finalLego = normalizeLegoMetadata(parsedResult, { isToyOrModel: isToy });
     parsedResult.legoSeries = finalLego.legoSeries;
     parsedResult.legoSetNumber = finalLego.legoSetNumber;
@@ -2860,6 +2984,7 @@ export default async function handler(req, res) {
     parsedResult.legoSetNumber = null;
     parsedResult.legoReleaseYear = null;
     parsedResult.legoInfo = null;
+    parsedResult.candidateModels = [];
     delete parsedResult.alternativeSubcategories;
   }
 
@@ -2871,6 +2996,9 @@ export default async function handler(req, res) {
   const finalAlternatives = Array.isArray(parsedResult?.alternativeSubcategories)
     ? parsedResult.alternativeSubcategories
     : [];
+  const finalCandidateModels = Array.isArray(parsedResult?.candidateModels)
+    ? parsedResult.candidateModels
+    : [];
   const finalTypeConf =
     step1Normalized?.confidenceBreakdown?.typeConfidence ||
     finalConfidence ||
@@ -2881,7 +3009,9 @@ export default async function handler(req, res) {
     'low';
   const isAmbiguousResult = Boolean(
     parsedResult?.status === 'ok' &&
-      (finalTypeConf !== 'high' || finalBrandConf === 'low')
+      (finalTypeConf !== 'high' ||
+        finalBrandConf === 'low' ||
+        finalCandidateModels.length >= 2)
   );
 
   const rawCombinedPhotoTip =
@@ -2893,6 +3023,8 @@ export default async function handler(req, res) {
         rawCombinedPhotoTip ||
           (finalBrandConf === 'low'
             ? 'Skús odfotiť stroj bližšie k logu, kapote alebo ramenu z iného uhla.'
+            : finalCandidateModels.length >= 2
+            ? 'Skús odfotiť bližšie typové označenie modelu na ramene alebo kapote.'
             : 'Skús odfotiť celý stroj viac z boku alebo z iného uhla.')
       )
     : null;
@@ -2936,6 +3068,7 @@ export default async function handler(req, res) {
     ...(finalAlternatives.length > 0
       ? { alternativeSubcategories: finalAlternatives }
       : {}),
+    candidateModels: finalCandidateModels,
     photoTip: finalPhotoTip,
     ...(hasSecondaryImage
       ? { bothPhotosValidMachine: finalBothPhotosValidMachine }

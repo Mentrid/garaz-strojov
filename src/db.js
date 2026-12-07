@@ -1303,6 +1303,18 @@ export function prepareMachineForFirestore(machine, uid = null) {
     ...(normalized.aiDiagnostics
       ? { aiDiagnostics: normalized.aiDiagnostics }
       : {}),
+    ...(Array.isArray(normalized.candidateModels) &&
+    normalized.candidateModels.length >= 2 &&
+    !normalized.manuallyVerified
+      ? {
+          candidateModels: normalized.candidateModels.map((c) =>
+            sanitizeForFirestore({
+              name: c.name,
+              ...(c.hint ? { hint: c.hint } : {}),
+            })
+          ),
+        }
+      : { candidateModels: undefined }),
     ...(uid ? { uid } : {}),
     updatedAt: Date.now(),
   });
@@ -2281,6 +2293,24 @@ export async function updateMachineMetadata(
     const cleanExact = fixTraktorBagerSpelling(updates.exactName.trim());
     firestorePatch.exactName = cleanExact;
     firestorePatch.name = cleanExact;
+  }
+
+  if (updates.model !== undefined) {
+    firestorePatch.model = fixTraktorBagerSpelling(String(updates.model ?? '').trim());
+  }
+
+  for (const legoField of ['legoSeries', 'legoSetNumber', 'legoReleaseYear', 'legoInfo']) {
+    if (updates[legoField] !== undefined) {
+      firestorePatch[legoField] = updates[legoField];
+    }
+  }
+
+  if (
+    updates.candidateModels !== undefined ||
+    (Array.isArray(baseRecord?.candidateModels) &&
+      baseRecord.candidateModels.length > 0)
+  ) {
+    firestorePatch.candidateModels = [];
   }
 
   // 4. Merge into local record & persist to IndexedDB cache (preserving all photos/entries)

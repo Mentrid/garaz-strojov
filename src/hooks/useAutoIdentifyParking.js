@@ -67,11 +67,15 @@ export function classifyAutoIdentifyOutcome(aiResult) {
   const hasAlternatives =
     Array.isArray(aiResult?.alternativeSubcategories) &&
     aiResult.alternativeSubcategories.length > 0;
+  const hasCandidateModels =
+    Array.isArray(aiResult?.candidateModels) &&
+    aiResult.candidateModels.length >= 2;
 
   const needsReview = Boolean(
     (typeConf && typeConf !== 'high') ||
       brandConf === 'low' ||
-      hasAlternatives
+      hasAlternatives ||
+      hasCandidateModels
   );
 
   if (status === 'ok' && confidence >= 0.65 && !needsReview) {

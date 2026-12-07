@@ -5,6 +5,8 @@ import {
   normalizeTaxonomyPair,
   resolveSubcategoryById,
   normalizeAlternativeSubcategories,
+  sanitizeCandidateModelList,
+  buildCandidateSelectionUpdate,
   getMachineEntries,
   normalizeMachineStats,
   normalizeLegoMetadata,
@@ -58,6 +60,15 @@ function KidConfirmScreen({
     ? normalizeLegoMetadata(draft, { isToyOrModel: true })
     : { legoInfo: null };
 
+  const candidateModels = useMemo(
+    () => sanitizeCandidateModelList(draft?.candidateModels, 4),
+    [draft?.candidateModels]
+  );
+  const hasCandidateModels = candidateModels.length >= 2;
+  const candidateBrandLabel = String(
+    draft?.brand || draft?.toyManufacturer || (legoMeta.legoInfo ? 'LEGO' : '')
+  ).trim();
+
   const typeConfidence =
     draft?.confidenceBreakdown?.typeConfidence ||
     draft?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
@@ -69,6 +80,7 @@ function KidConfirmScreen({
   const isAmbiguous = Boolean(
     (typeConfidence && typeConfidence !== 'high') ||
       brandConfidence === 'low' ||
+      hasCandidateModels ||
       Boolean(draft?.photoTip)
   );
   const hasSecondaryPhoto = Boolean(draft?.secondaryPhotoDataUrl);
@@ -352,6 +364,62 @@ function KidConfirmScreen({
           </div>
         )}
 
+        {hasCandidateModels && (
+          <div
+            data-candidate-model-picker="true"
+            className="w-full rounded-[20px] bg-amber-400/12 border-2 border-amber-400/55 p-3.5 flex flex-col gap-2.5 text-left"
+          >
+            <div className="flex flex-col gap-0.5 text-center">
+              <span className="text-[0.84rem] font-black text-heading leading-snug">
+                AI pozná značku{candidateBrandLabel ? ` (${candidateBrandLabel})` : ''}, ale váha medzi viacerými modelmi.
+              </span>
+              <span className="text-[0.74rem] font-bold text-muted">
+                Vyber správny model pre uloženie do Garáže:
+              </span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {candidateModels.map((cand) => (
+                <button
+                  key={cand.name}
+                  type="button"
+                  disabled={saving}
+                  data-candidate-model-option={cand.name}
+                  onClick={() =>
+                    onConfirmSave(buildCandidateSelectionUpdate(draft, cand))
+                  }
+                  className="w-full min-h-[54px] rounded-[16px] px-3.5 py-2.5 text-left flex flex-col items-start justify-center gap-0.5 cursor-pointer transition-all border-2 border-amber-400/45 bg-surface hover:border-brand-yellow active:scale-[0.99] disabled:opacity-60 disabled:cursor-wait"
+                >
+                  <span className="text-[0.94rem] font-black text-heading leading-tight">
+                    {cand.name}
+                  </span>
+                  {cand.hint && (
+                    <span className="text-[0.75rem] font-bold text-muted leading-snug">
+                      {cand.hint}
+                    </span>
+                  )}
+                </button>
+              ))}
+              <button
+                id="btn-candidate-unsure"
+                type="button"
+                disabled={saving}
+                data-candidate-unsure="true"
+                onClick={() =>
+                  onConfirmSave(buildCandidateSelectionUpdate(draft, 'unsure'))
+                }
+                className="w-full min-h-[48px] rounded-[16px] px-3.5 py-2 text-center flex flex-col items-center justify-center gap-0.5 cursor-pointer border border-highest bg-elevated hover:border-amber-400/70 transition-colors disabled:opacity-60 disabled:cursor-wait"
+              >
+                <span className="text-[0.88rem] font-black text-ink leading-tight">
+                  {saving ? 'Ukladám...' : 'Nie som si istý'}
+                </span>
+                <span className="text-[0.71rem] font-bold text-muted leading-tight">
+                  Uloží iba značku na Parkovisko — model môžeš vybrať neskôr
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {onAddSecondaryPhoto && (
           <div className="w-full flex flex-col gap-1.5">
             {isAmbiguous && draft.photoTip && (
@@ -391,26 +459,28 @@ function KidConfirmScreen({
         )}
 
         <div className="w-full flex flex-col gap-2.5 mt-1">
-          <button
-            id="btn-kid-confirm-save"
-            type="button"
-            disabled={saving}
-            onClick={onConfirmSave}
-            className="w-full min-h-[62px] border-0 rounded-[22px] px-4 text-[1.08rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-yellow disabled:opacity-65 disabled:cursor-wait"
-          >
-            <SvgIcon name="ui-confirm-yes" className="w-8 h-8" />
-            <span>
-              {saving
-                ? 'Ukladám...'
-                : draft.isReidentifying
-                ? 'Áno, aktualizovať kartu'
-                : existingMatch
-                ? 'Áno, pridať fotku'
-                : hasSecondaryPhoto && !secondaryRejectedByAi
-                ? 'Uložiť obe fotky do garáže'
-                : 'Uložiť do garáže'}
-            </span>
-          </button>
+          {!hasCandidateModels && (
+            <button
+              id="btn-kid-confirm-save"
+              type="button"
+              disabled={saving}
+              onClick={() => onConfirmSave()}
+              className="w-full min-h-[62px] border-0 rounded-[22px] px-4 text-[1.08rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-yellow disabled:opacity-65 disabled:cursor-wait"
+            >
+              <SvgIcon name="ui-confirm-yes" className="w-8 h-8" />
+              <span>
+                {saving
+                  ? 'Ukladám...'
+                  : draft.isReidentifying
+                  ? 'Áno, aktualizovať kartu'
+                  : existingMatch
+                  ? 'Áno, pridať fotku'
+                  : hasSecondaryPhoto && !secondaryRejectedByAi
+                  ? 'Uložiť obe fotky do garáže'
+                  : 'Uložiť do garáže'}
+              </span>
+            </button>
+          )}
 
           <button
             id="btn-kid-retake"
@@ -762,8 +832,18 @@ export default function AnalyzeModal({
 
   if (!draft) return null;
 
-  const handlePrepareAndSave = async () => {
+  const handlePrepareAndSave = async (draftPatch = null) => {
     if (isSaving) return;
+    const cleanPatch =
+      draftPatch &&
+      typeof draftPatch === 'object' &&
+      !('nativeEvent' in draftPatch) &&
+      !('preventDefault' in draftPatch)
+        ? draftPatch
+        : null;
+    if (cleanPatch) {
+      onUpdateDraft?.(cleanPatch);
+    }
     setIsSaving(true);
     try {
       const prepared = await prepareMachineImagePair(
@@ -806,15 +886,18 @@ export default function AnalyzeModal({
         };
       }
 
-      await onSave({
-        ...prepared,
-        imageHash,
-        originalFile: draft.originalFile || null,
-        originalFileSize:
-          draft.originalFileSize || draft.originalFile?.size || null,
-        captureSource: draft.captureSource || null,
-        ...secondaryMedia,
-      });
+      await onSave(
+        {
+          ...prepared,
+          imageHash,
+          originalFile: draft.originalFile || null,
+          originalFileSize:
+            draft.originalFileSize || draft.originalFile?.size || null,
+          captureSource: draft.captureSource || null,
+          ...secondaryMedia,
+        },
+        cleanPatch
+      );
     } finally {
       setIsSaving(false);
     }

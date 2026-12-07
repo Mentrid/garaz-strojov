@@ -36,6 +36,9 @@ import {
   getIdentificationMatchStatus,
   isYellowParkedMachine,
   partitionGarageMachines,
+  normalizeCandidateModels,
+  extractModelFromCandidateName,
+  buildCandidateSelectionUpdate,
   normalizeCaptureSource,
 } from '../src/categories.js';
 import { generateKeyPairSync } from 'node:crypto';
@@ -6679,6 +6682,488 @@ test('all yellow machines (low_confidence, lego_unverified, missing_diagnostics)
   assert.match(appSrc, /<SubcategoriesView[\s\S]*?machines=\{garageMachines\}/);
   assert.match(appSrc, /<ParkingView[\s\S]*?yellowMachines=\{yellowMachines\}/);
 });
+
+test('normalizeCandidateModels and api/identify.js validate same-brand candidateModels, reject cross-brand or unknown-brand lists, and enable photoTip + 1x free retry during model dilemmas', async () => {
+  // 1. Valid same-brand dilemma (2-4 models, aliases CAT/Caterpillar + bare model code)
+  const validCat = normalizeCandidateModels(
+    [
+      { name: 'CAT 308 CR', hint: '8-tonový pásový bager, kompaktná zadná časť' },
+      { name: 'Caterpillar 309 CR', hint: '9-tonová verzia s dlhším ramenom' },
+      { name: '310', hint: '10-tonový model s pevným ramenom' },
+      { name: 'CAT 308 CR', hint: 'duplikát' },
+      { name: 'CAT 307.5', hint: 'kompaktnejšia verzia' },
+      { name: 'CAT 306 CR', hint: '5. položka má byť odrezaná na max 4' },
+    ],
+    'CAT',
+    { brandConfidence: 'high', modelConfidence: 'low' }
+  );
+  assert.equal(validCat.length, 4);
+  assert.deepEqual(
+    validCat.map((c) => c.name),
+    ['CAT 308 CR', 'Caterpillar 309 CR', 'CAT 310', 'CAT 307.5']
+  );
+  assert.equal(validCat[0].hint, '8-tonový pásový bager, kompaktná zadná časť');
+
+  // 2. Rejects when modelConfidence === 'high' (no dilemma)
+  assert.deepEqual(
+    normalizeCandidateModels(
+      [
+        { name: 'CAT 308 CR', hint: '8 t' },
+        { name: 'CAT 309 CR', hint: '9 t' },
+      ],
+      'CAT',
+      { brandConfidence: 'high', modelConfidence: 'high' }
+    ),
+    []
+  );
+
+  // 3. Rejects when brandConfidence === 'low' or brand is empty
+  assert.deepEqual(
+    normalizeCandidateModels(
+      [
+        { name: 'CAT 308 CR', hint: '8 t' },
+        { name: 'CAT 309 CR', hint: '9 t' },
+      ],
+      'CAT',
+      { brandConfidence: 'low', modelConfidence: 'low' }
+    ),
+    []
+  );
+  assert.deepEqual(
+    normalizeCandidateModels(
+      [
+        { name: 'CAT 308 CR', hint: '8 t' },
+        { name: 'CAT 309 CR', hint: '9 t' },
+      ],
+      '',
+      { brandConfidence: 'medium', modelConfidence: 'low' }
+    ),
+    []
+  );
+
+  // 4. Rejects cross-brand candidates (different brands -> empty [])
+  assert.deepEqual(
+    normalizeCandidateModels(
+      [
+        { name: 'CAT 308 CR', hint: 'žltý bager' },
+        { name: 'Volvo EC80', hint: 'švédsky bager' },
+        { name: 'Komatsu PC88', hint: 'japonský bager' },
+      ],
+      'CAT',
+      { brandConfidence: 'medium', modelConfidence: 'low' }
+    ),
+    []
+  );
+
+  // 5. Works for toys / LEGO sets of the same brand
+  const validLego = normalizeCandidateModels(
+    [
+      { name: 'LEGO City 60420', hint: 'Žltý bager (2024)' },
+      { name: 'LEGO City 60385', hint: 'Stavebný bager (2023)' },
+    ],
+    'LEGO',
+    { brandConfidence: 'high', modelConfidence: 'medium' }
+  );
+  assert.equal(validLego.length, 2);
+  assert.equal(extractModelFromCandidateName('CAT 308 CR', 'CAT'), '308 CR');
+
+  // 6. End-to-end backend api/identify.js check (same-brand dilemma vs cross-brand rejection)
+  const {
+    default: identifyHandler,
+    STEP1_VISION_SCHEMA,
+    buildStep1VisionPrompt,
+  } = await import('../api/identify.js');
+  const identifySrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
+  assert.doesNotMatch(identifySrc, /firebase-admin/);
+  assert.ok(STEP1_VISION_SCHEMA.properties.candidateModels);
+  assert.match(buildStep1VisionPrompt(), /candidateModels/);
+
+  const prevFetch = globalThis.fetch;
+  const prevEnv = {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT,
+    FIREBASE_WEB_API_KEY: process.env.FIREBASE_WEB_API_KEY,
+    GEMINI_RETRY_DELAY_MS: process.env.GEMINI_RETRY_DELAY_MS,
+  };
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const testPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  process.env.GEMINI_API_KEY = 'test-gemini-key-1234567890';
+  process.env.FIREBASE_SERVICE_ACCOUNT = JSON.stringify({
+    project_id: 'garaz-strojov',
+    client_email: 'test-sa@garaz-strojov.iam.gserviceaccount.com',
+    private_key: testPem,
+  });
+  process.env.FIREBASE_WEB_API_KEY = 'test-web-api-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, body: null };
+    return {
+      out,
+      setHeader() {},
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  let scenario = 'same_brand_dilemma';
+  const geminiConfigs = [];
+
+  globalThis.fetch = async (url, init = {}) => {
+    const urlStr = String(url);
+    if (urlStr.includes('identitytoolkit.googleapis.com')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          users: [{ localId: 'uid-cand-1', email: 'tester@example.com' }],
+        }),
+      };
+    }
+    if (urlStr.includes('oauth2.googleapis.com/token')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'mock-access-token', expires_in: 3600 }),
+      };
+    }
+    if (urlStr.includes('firestore.googleapis.com')) {
+      if ((init.method || 'GET').toUpperCase() === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ fields: { count: { integerValue: '1' } } }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+    if (urlStr.includes('generativelanguage.googleapis.com')) {
+      const reqBody = JSON.parse(init.body || '{}');
+      const parts = reqBody?.contents?.[0]?.parts || [];
+      const hasInlineImg = parts.some((p) => Boolean(p?.inlineData?.data));
+      geminiConfigs.push({
+        hasInlineImg,
+        thinkingLevel: reqBody?.generationConfig?.thinkingConfig?.thinkingLevel,
+        maxOutputTokens: reqBody?.generationConfig?.maxOutputTokens,
+      });
+
+      if (hasInlineImg) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        visibleText: ['CAT'],
+                        visualCues: {
+                          chassis: 'gumené pásy',
+                          workTool: 'podkopová lyžica',
+                          dominantColor: 'žltá',
+                          environment: 'stavenisko',
+                        },
+                        scaleAssessment: 'Skutočný stavebný stroj na hline.',
+                        confidence: {
+                          typeConfidence: 'high',
+                          brandConfidence: 'high',
+                          modelConfidence: 'low',
+                        },
+                        isMachine: true,
+                        isToyOrModel: false,
+                        machineType: 'pásové rýpadlo',
+                        brand: 'CAT',
+                        model: '',
+                        exactName: 'CAT',
+                        visualNotes: 'Čitateľné logo CAT, číselný štítok v tieni.',
+                        photoTip: 'Skús odfotiť bližšie číslo modelu na ramene.',
+                        candidateModels:
+                          scenario === 'same_brand_dilemma'
+                            ? [
+                                { name: 'CAT 308 CR', hint: '8-tonový bager, kompaktná zadná časť' },
+                                { name: 'CAT 309 CR', hint: '9-tonová verzia s dlhším ramenom' },
+                              ]
+                            : [
+                                { name: 'CAT 308 CR', hint: 'žltý bager' },
+                                { name: 'Volvo EC80', hint: 'iný výrobca' },
+                              ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      visualClues: {
+                        markingsAndLogos: 'CAT',
+                        colorSchemeAndDesign: 'Žltý CAT bager',
+                        chassisAndWorkPart: 'Pásy + lyžica',
+                        environmentAndScale: 'Stavenisko',
+                      },
+                      brand: 'CAT',
+                      model: '',
+                      name: 'CAT',
+                      exactName: 'CAT',
+                      status: 'ok',
+                      confidence: 'medium',
+                      retryHint: '',
+                      photoTip: 'Skús odfotiť bližšie číslo modelu na ramene.',
+                      isMachine: true,
+                      group: 'stavba',
+                      category: 'Bagre',
+                      alternativeSubcategories: [],
+                      candidateModels:
+                        scenario === 'same_brand_dilemma'
+                          ? [
+                              { name: 'CAT 308 CR', hint: '8-tonový bager, kompaktná zadná časť' },
+                              { name: 'CAT 309 CR', hint: '9-tonová verzia s dlhším ramenom' },
+                            ]
+                          : [
+                              { name: 'CAT 308 CR', hint: 'žltý bager' },
+                              { name: 'Volvo EC80', hint: 'iný výrobca' },
+                            ],
+                      isToyOrModel: false,
+                      isExactReplica: false,
+                      originalMachineName: '',
+                      toyManufacturer: '',
+                      toyDimensions: '',
+                      detectedObjectLabel: 'pásové rýpadlo',
+                      categoryEmoji: '🏗️',
+                      colorName: 'Žltá',
+                      colorHex: '#FFB800',
+                      shortDescription: 'Silný pásový bager CAT kope hlboké jamy.',
+                      detailedDescription: 'Pásové rýpadlo značky CAT pracuje na stavbe.',
+                      chassis: 'Pásový',
+                      weight: '8,5 t',
+                      capacityOrReach: '0,3 m³',
+                      stats: [
+                        { label: 'Výkon motora', value: '70 HP', stars: 2 },
+                        { label: 'Hmotnosť', value: '8,5 t', stars: 2 },
+                        { label: 'Objem lyžice', value: '0,3 m³', stars: 2 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    }
+    throw new Error(`Unexpected fetch URL: ${urlStr}`);
+  };
+
+  try {
+    // Same-brand dilemma returns 2 candidateModels + photoTip + free retry token
+    scenario = 'same_brand_dilemma';
+    const resSame = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resSame
+    );
+    assert.equal(resSame.out.statusCode, 200);
+    assert.equal(resSame.out.body.candidateModels.length, 2);
+    assert.deepEqual(
+      resSame.out.body.candidateModels.map((c) => c.name),
+      ['CAT 308 CR', 'CAT 309 CR']
+    );
+    assert.ok(resSame.out.body.photoTip);
+    assert.ok(resSame.out.body.ambiguityRetryToken);
+    assert.equal(geminiConfigs[0].thinkingLevel, 'low');
+    assert.ok(geminiConfigs[0].maxOutputTokens >= 4096);
+    assert.equal(geminiConfigs[1].thinkingLevel, 'low');
+    assert.ok(geminiConfigs[1].maxOutputTokens >= 4096);
+
+    // Cross-brand candidates are rejected to empty []
+    scenario = 'cross_brand';
+    const resCross = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resCross
+    );
+    assert.equal(resCross.out.statusCode, 200);
+    assert.deepEqual(resCross.out.body.candidateModels, []);
+    assert.deepEqual(resCross.out.body.result.candidateModels, []);
+  } finally {
+    globalThis.fetch = prevFetch;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('candidate model 1-tap selection confirms straight to Garage while Nie som si istý keeps brand-only yellow machine on Parking with saved candidateModels for later confirmation', async () => {
+  const candidates = [
+    { name: 'CAT 308 CR', hint: '8-tonový pásový bager, kompaktná zadná časť' },
+    { name: 'CAT 309 CR', hint: '9-tonová verzia s dlhším ramenom' },
+  ];
+
+  const baseDraft = {
+    id: 'm-cat-dilemma',
+    brand: 'CAT',
+    model: '308?',
+    name: 'CAT 308?',
+    exactName: 'CAT 308?',
+    group: 'stavba',
+    category: 'Bagre',
+    photo: 'https://example.com/cat-dilemma.jpg',
+    imageUrl: 'https://example.com/cat-dilemma.jpg',
+    candidateModels: candidates,
+    aiDiagnostics: {
+      modelUsed: 'gemini-4-neon',
+      confidence: 'medium',
+      confidenceBreakdown: {
+        typeConfidence: 'high',
+        brandConfidence: 'high',
+        modelConfidence: 'low',
+      },
+      visualClues: 'Logo CAT na ramene',
+      candidateModels: candidates,
+    },
+  };
+
+  // 1. Selecting a concrete candidate confirms directly to Garage (green, manuallyVerified=true, active candidates cleared)
+  const pickedPatch = buildCandidateSelectionUpdate(baseDraft, candidates[0]);
+  assert.equal(pickedPatch.exactName, 'CAT 308 CR');
+  assert.equal(pickedPatch.model, '308 CR');
+  assert.equal(pickedPatch.brand, 'CAT');
+  assert.equal(pickedPatch.manuallyVerified, true);
+  assert.deepEqual(pickedPatch.candidateModels, []);
+
+  const confirmedMachine = normalizeMachineRecord({
+    ...baseDraft,
+    ...pickedPatch,
+  });
+  assert.equal(isYellowParkedMachine(confirmedMachine), false);
+  assert.equal(getIdentificationMatchStatus(confirmedMachine).color, 'green');
+  assert.equal(confirmedMachine.candidateModels, undefined);
+  assert.equal(confirmedMachine.aiDiagnostics.candidateModels.length, 2);
+
+  // 2. Selecting "Nie som si istý" strips guessed model, keeps brand-only + candidateModels, stays yellow -> Parking
+  const unsurePatch = buildCandidateSelectionUpdate(baseDraft, 'unsure');
+  assert.equal(unsurePatch.brand, 'CAT');
+  assert.equal(unsurePatch.model, '');
+  assert.equal(unsurePatch.exactName, 'CAT');
+  assert.equal(unsurePatch.manuallyVerified, false);
+  assert.equal(unsurePatch.candidateModels.length, 2);
+
+  const parkedYellowMachine = normalizeMachineRecord({
+    ...baseDraft,
+    ...unsurePatch,
+  });
+  assert.equal(isYellowParkedMachine(parkedYellowMachine), true);
+  assert.equal(getIdentificationMatchStatus(parkedYellowMachine).color, 'yellow');
+  assert.equal(parkedYellowMachine.exactName, 'CAT');
+  assert.equal(parkedYellowMachine.candidateModels.length, 2);
+
+  // Firestore payload persists candidateModels while machine is yellow/unverified
+  const fsDoc = prepareMachineForFirestore(parkedYellowMachine, 'uid-cand-2');
+  assert.equal(Array.isArray(fsDoc.candidateModels), true);
+  assert.equal(fsDoc.candidateModels.length, 2);
+  assert.equal(fsDoc.candidateModels[0].name, 'CAT 308 CR');
+
+  // 3. Later confirmation in MachineDetailModal via updateMachineMetadata moves machine from Parking -> Garage
+  let capturedPatch = null;
+  const laterPatch = buildCandidateSelectionUpdate(parkedYellowMachine, candidates[1]);
+  const { machine: confirmedLater } = await updateMachineMetadata(
+    parkedYellowMachine.id,
+    laterPatch,
+    'uid-cand-2',
+    {
+      existingMachine: parkedYellowMachine,
+      localPutFn: async () => {},
+      updateDocFn: async (_id, patch) => {
+        capturedPatch = patch;
+      },
+    }
+  );
+  assert.equal(confirmedLater.exactName, 'CAT 309 CR');
+  assert.equal(confirmedLater.model, '309 CR');
+  assert.equal(confirmedLater.manuallyVerified, true);
+  assert.equal(confirmedLater.candidateModels, undefined);
+  assert.equal(confirmedLater.aiDiagnostics.candidateModels.length, 2);
+  assert.equal(isYellowParkedMachine(confirmedLater), false);
+  assert.equal(capturedPatch.manuallyVerified, true);
+  assert.deepEqual(capturedPatch.candidateModels, []);
+  assert.equal('photo' in capturedPatch, false);
+
+  // 4. Wi-Fi auto-identify keeps candidateModels dilemmas uncertain/yellow on Parking
+  assert.equal(
+    classifyAutoIdentifyOutcome({
+      mode: 'gemini',
+      status: 'ok',
+      confidence: 0.72,
+      confidenceBreakdown: {
+        typeConfidence: 'high',
+        brandConfidence: 'high',
+        modelConfidence: 'low',
+      },
+      candidateModels: candidates,
+    }).action,
+    'mark_uncertain'
+  );
+
+  // 5. Verify UI wiring across AnalyzeModal, MachineDetailModal, AiDiagnosticsPanel, and App
+  const analyzeSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AnalyzeModal.jsx'),
+    'utf8'
+  );
+  assert.match(analyzeSrc, /data-candidate-model-picker="true"/);
+  assert.match(analyzeSrc, /data-candidate-model-option=/);
+  assert.match(analyzeSrc, /Nie som si istý/);
+  assert.match(analyzeSrc, /buildCandidateSelectionUpdate/);
+
+  const detailSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/MachineDetailModal.jsx'),
+    'utf8'
+  );
+  assert.match(detailSrc, /data-detail-candidate-picker="true"/);
+  assert.match(detailSrc, /data-detail-candidate-option=/);
+  assert.match(detailSrc, /handlePickSavedCandidate/);
+
+  const diagSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+    'utf8'
+  );
+  assert.match(diagSrc, /data-ai-candidate-models="true"/);
+  assert.match(diagSrc, /diag\.candidateModels/);
+});
+
 
 
 

@@ -256,6 +256,33 @@ export default function AiDiagnosticsPanel({
             </div>
           )}
 
+          {Array.isArray(diag.candidateModels) &&
+            diag.candidateModels.length > 0 && (
+              <div
+                data-ai-candidate-models="true"
+                className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1"
+              >
+                <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-amber-500">
+                  Kandidátske modely (candidateModels)
+                </span>
+                <ul className="m-0 pl-4 flex flex-col gap-1 text-[0.72rem] leading-[1.35] text-ink/90 break-words">
+                  {diag.candidateModels.map((cand, idx) => (
+                    <li key={`${cand.name}-${idx}`}>
+                      <strong className="font-extrabold text-heading">
+                        {cand.name}
+                      </strong>
+                      {cand.hint ? (
+                        <span className="text-muted font-semibold">
+                          {' '}
+                          — {cand.hint}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
           {(clueEntries.length > 0 || diag.visualClues) && (
             <div className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1.5">
               <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">

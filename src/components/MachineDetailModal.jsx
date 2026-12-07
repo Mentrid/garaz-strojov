@@ -7,6 +7,8 @@ import {
   normalizeMachineStats,
   normalizeLegoMetadata,
   getIdentificationMatchStatus,
+  sanitizeCandidateModelList,
+  buildCandidateSelectionUpdate,
 } from '../categories.js';
 import { getCategoryVisual, getGroupVisual } from '../icons.js';
 import {
@@ -588,6 +590,27 @@ export default function MachineDetailModal({
       setSavingMetadata(false);
     }
   };
+  const savedCandidateModels = sanitizeCandidateModelList(
+    machine.candidateModels,
+    4
+  );
+
+  const handlePickSavedCandidate = async (candidate) => {
+    if (!onUpdateMetadata || savingMetadata || !candidate) return;
+    setSavingMetadata(true);
+    setMetadataError('');
+    try {
+      const patch = buildCandidateSelectionUpdate(machine, candidate);
+      await onUpdateMetadata(machine, patch);
+    } catch (err) {
+      setMetadataError(
+        err?.message || 'Nepodarilo sa potvrdiť vybraný model.'
+      );
+    } finally {
+      setSavingMetadata(false);
+    }
+  };
+
   const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, entries.length - 1)));
   const activeEntry = entries[safeIndex] || {
     id: `entry-${machine.id}-0`,
@@ -1032,43 +1055,88 @@ export default function MachineDetailModal({
             </div>
           </div>
 
-          {matchStatus.status === 'review' && onReidentify && (
-            <div
-              data-reidentify-banner="true"
-              className="rounded-[18px] bg-amber-400/12 border border-amber-400/45 px-3.5 py-3 flex items-center justify-between gap-3 flex-wrap"
-            >
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                <span
-                  aria-hidden="true"
-                  className="mt-1 w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0 shadow-[0_0_8px_rgba(251,191,36,0.6)]"
-                />
-                <div className="min-w-0 flex flex-col gap-0.5">
-                  <span className="text-[0.82rem] font-black text-heading leading-tight">
-                    {matchStatus.label}
-                  </span>
-                  <span className="text-[0.72rem] font-bold text-muted leading-snug">
-                    Skús fotku znova rozpoznať cez AI alebo údaje potvrď v úprave.
-                  </span>
-                </div>
-              </div>
-              <button
-                id="btn-reidentify-machine"
-                type="button"
-                disabled={reidentifying || !isOnline}
-                onClick={() => onReidentify(machine, safeIndex)}
-                className="shrink-0 border-0 rounded-[14px] px-3.5 py-2 text-[0.8rem] font-black cursor-pointer btn-3d-yellow inline-flex items-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
+          {matchStatus.status === 'review' &&
+            (onReidentify ||
+              (savedCandidateModels.length >= 2 && onUpdateMetadata)) && (
+              <div
+                data-reidentify-banner="true"
+                className="rounded-[18px] bg-amber-400/12 border border-amber-400/45 px-3.5 py-3 flex flex-col gap-3"
               >
-                <span aria-hidden="true">{reidentifying ? '⏳' : '🔄'}</span>
-                <span>
-                  {reidentifying
-                    ? 'Pripravujem...'
-                    : !isOnline
-                    ? 'Offline'
-                    : 'Identifikovať znova'}
-                </span>
-              </button>
-            </div>
-          )}
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <span
+                      aria-hidden="true"
+                      className="mt-1 w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0 shadow-[0_0_8px_rgba(251,191,36,0.6)]"
+                    />
+                    <div className="min-w-0 flex flex-col gap-0.5">
+                      <span className="text-[0.82rem] font-black text-heading leading-tight">
+                        {matchStatus.label}
+                      </span>
+                      <span className="text-[0.72rem] font-bold text-muted leading-snug">
+                        {savedCandidateModels.length >= 2
+                          ? 'Vyber správny model nižšie alebo skús fotku rozpoznať znova.'
+                          : 'Skús fotku znova rozpoznať cez AI alebo údaje potvrď v úprave.'}
+                      </span>
+                    </div>
+                  </div>
+                  {onReidentify && (
+                    <button
+                      id="btn-reidentify-machine"
+                      type="button"
+                      disabled={reidentifying || savingMetadata || !isOnline}
+                      onClick={() => onReidentify(machine, safeIndex)}
+                      className="shrink-0 border-0 rounded-[14px] px-3.5 py-2 text-[0.8rem] font-black cursor-pointer btn-3d-yellow inline-flex items-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
+                    >
+                      <span aria-hidden="true">{reidentifying ? '⏳' : '🔄'}</span>
+                      <span>
+                        {reidentifying
+                          ? 'Pripravujem...'
+                          : !isOnline
+                          ? 'Offline'
+                          : 'Identifikovať znova'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {savedCandidateModels.length >= 2 && onUpdateMetadata && (
+                  <div
+                    data-detail-candidate-picker="true"
+                    className="pt-2.5 border-t border-amber-400/30 flex flex-col gap-2"
+                  >
+                    <span className="text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-amber-500">
+                      Možné modely — ťukni pre potvrdenie do Garáže
+                    </span>
+                    <div className="flex flex-col gap-1.5">
+                      {savedCandidateModels.map((cand) => (
+                        <button
+                          key={cand.name}
+                          type="button"
+                          disabled={savingMetadata || reidentifying}
+                          data-detail-candidate-option={cand.name}
+                          onClick={() => handlePickSavedCandidate(cand)}
+                          className="w-full min-h-[46px] rounded-[14px] px-3 py-2 text-left flex flex-col items-start justify-center gap-0.5 cursor-pointer border border-amber-400/45 bg-surface hover:border-brand-yellow active:scale-[0.99] transition-all disabled:opacity-55 disabled:cursor-wait"
+                        >
+                          <span className="text-[0.88rem] font-black text-heading leading-tight">
+                            {cand.name}
+                          </span>
+                          {cand.hint && (
+                            <span className="text-[0.72rem] font-bold text-muted leading-snug">
+                              {cand.hint}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                    {metadataError && !inlineEditOpen && (
+                      <p className="m-0 text-[0.75rem] font-bold text-badge-danger">
+                        {metadataError}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
           <div className="bg-elevated rounded-[20px] p-3.5 flex flex-col gap-3">
             <div className="flex flex-col gap-1">

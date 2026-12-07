@@ -666,8 +666,24 @@ export default function App() {
             ]
           : null;
 
+      const isCandidateConfirmedSave = Boolean(
+        targetDraft.manuallyVerified === true
+      );
+      const isManualEditSave = Boolean(
+        targetDraft.isEditingExisting && !targetDraft.isReidentifying
+      );
+      const isReidentifySave = Boolean(
+        targetDraft.isEditingExisting && targetDraft.isReidentifying
+      );
+
       let finalRecord = normalizeMachineRecord({
         id: recordId,
+        ...(targetDraft.brand
+          ? { brand: String(targetDraft.brand).trim() }
+          : {}),
+        ...(targetDraft.model
+          ? { model: String(targetDraft.model).trim() }
+          : {}),
         exactName: (
           targetDraft.exactName ||
           cleanOriginalName ||
@@ -701,8 +717,14 @@ export default function App() {
           : (targetDraft.capacityOrReach || 'Štandardný výkon').trim(),
         ...(cleanStats.length > 0 ? { stats: cleanStats } : {}),
         ...(cleanAiDiagnostics ? { aiDiagnostics: cleanAiDiagnostics } : {}),
-        ...(targetDraft.isEditingExisting && !targetDraft.isReidentifying
+        ...(isManualEditSave || isCandidateConfirmedSave
           ? { manuallyVerified: true }
+          : {}),
+        ...(!isManualEditSave &&
+        !isCandidateConfirmedSave &&
+        Array.isArray(targetDraft.candidateModels) &&
+        targetDraft.candidateModels.length >= 2
+          ? { candidateModels: targetDraft.candidateModels }
           : {}),
         location: locStr,
         lat: latVal,
@@ -737,13 +759,6 @@ export default function App() {
           : {}),
         createdAt: createdAtTs,
       });
-
-      const isManualEditSave = Boolean(
-        targetDraft.isEditingExisting && !targetDraft.isReidentifying
-      );
-      const isReidentifySave = Boolean(
-        targetDraft.isEditingExisting && targetDraft.isReidentifying
-      );
 
       let mergedIntoExisting = false;
       let wasExistingYellow = false;
@@ -791,6 +806,9 @@ export default function App() {
               ...(nextEntryDiag ? { aiDiagnostics: nextEntryDiag } : {}),
               manuallyVerified: isManualEditSave ? true : false,
             };
+            if (isCandidateConfirmedSave) {
+              nextEntry.manuallyVerified = true;
+            }
             if (!nextEntryDiag) {
               delete nextEntry.aiDiagnostics;
             }
@@ -1060,10 +1078,15 @@ export default function App() {
           ? 0.7
           : 0.2;
 
+      const hasCandidateModels = Boolean(
+        Array.isArray(aiResult?.candidateModels) &&
+          aiResult.candidateModels.length >= 2
+      );
+
       if (mergedDraft.isReidentifying) {
         if (status === 'ok') {
           const freshMatch = getIdentificationMatchStatus(mergedDraft);
-          if (freshMatch.status === 'matched') {
+          if (freshMatch.status === 'matched' && !hasCandidateModels) {
             await persistDraftMachineAndOpenDetail(mergedDraft);
             return;
           }
@@ -1093,6 +1116,7 @@ export default function App() {
       const needsCategoryOrAngleConfirm = Boolean(
         (typeConf && typeConf !== 'high') ||
           brandConf === 'low' ||
+          hasCandidateModels ||
           aiResult?.bothPhotosValidMachine === false ||
           (Array.isArray(aiResult?.alternativeSubcategories) &&
             aiResult.alternativeSubcategories.length > 0)
@@ -1471,6 +1495,8 @@ export default function App() {
       const wasAmbiguous = Boolean(
         (typeConf && typeConf !== 'high') ||
           brandConf === 'low' ||
+          (Array.isArray(currentDraft.candidateModels) &&
+            currentDraft.candidateModels.length >= 2) ||
           Boolean(currentDraft.ambiguityRetryToken) ||
           Boolean(currentDraft.photoTip)
       );
@@ -2174,7 +2200,9 @@ export default function App() {
         (typeConf && typeConf !== 'high') ||
         brandConf === 'low' ||
         (Array.isArray(aiResult?.alternativeSubcategories) &&
-          aiResult.alternativeSubcategories.length > 0);
+          aiResult.alternativeSubcategories.length > 0) ||
+        (Array.isArray(aiResult?.candidateModels) &&
+          aiResult.candidateModels.length >= 2);
 
       if (status === 'ok' && confidence >= 0.65 && !needsCategoryConfirm) {
         await persistDraftMachineAndOpenDetail(nextDraft);
@@ -2357,7 +2385,9 @@ export default function App() {
         (batchTypeConf && batchTypeConf !== 'high') ||
         batchBrandConf === 'low' ||
         (Array.isArray(aiResult?.alternativeSubcategories) &&
-          aiResult.alternativeSubcategories.length > 0);
+          aiResult.alternativeSubcategories.length > 0) ||
+        (Array.isArray(aiResult?.candidateModels) &&
+          aiResult.candidateModels.length >= 2);
 
       if (status === 'ok' && confidence >= 0.65 && !batchNeedsCategoryConfirm) {
         await persistDraftMachineAndOpenDetail(nextDraft, {
@@ -3485,9 +3515,14 @@ export default function App() {
             setDraft(null);
             setScreen(backScreen);
           }}
-          onSave={(preparedMedia) =>
-            persistDraftMachineAndOpenDetail(draft, preparedMedia || {})
-          }
+          onSave={(preparedMedia, draftPatch) => {
+            const baseDraft = draftRef.current || draft;
+            const merged =
+              draftPatch && typeof draftPatch === 'object'
+                ? { ...baseDraft, ...draftPatch }
+                : baseDraft;
+            return persistDraftMachineAndOpenDetail(merged, preparedMedia || {});
+          }}
           onParkWithoutAi={handleParkDraftWithoutAi}
           onReplaceDuplicate={handleReplaceDuplicatePhoto}
           onAddSecondaryPhoto={openSecondaryPhotoCamera}

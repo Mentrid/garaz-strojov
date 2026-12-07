@@ -11,6 +11,7 @@ import {
   normalizeMachineStats,
   applyEdgeCaseMachineGuards,
   normalizeAlternativeSubcategories,
+  normalizeCandidateModels,
   formatVisualCluesText,
   normalizeAiDiagnostics,
   normalizeLegoMetadata,
@@ -817,6 +818,22 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ? extra.visibleText
     : null;
   const resolvedDeterministicOverride = extra?.deterministicOverride || null;
+  const resolvedCandidateBrand =
+    parsedBrand ||
+    (isToyOrModel && (toyManufacturer || (legoMeta.legoInfo ? 'LEGO' : ''))) ||
+    '';
+  const resolvedCandidateModels = isMachine
+    ? normalizeCandidateModels(
+        extra?.candidateModels ?? parsed?.candidateModels,
+        resolvedCandidateBrand,
+        {
+          brandConfidence:
+            resolvedConfidenceBreakdown?.brandConfidence || resolvedConfidenceLevel,
+          modelConfidence:
+            resolvedConfidenceBreakdown?.modelConfidence || resolvedConfidenceLevel,
+        }
+      )
+    : [];
   const aiDiagnostics = normalizeAiDiagnostics({
     modelUsed: resolvedModelUsed,
     escalated: resolvedEscalated,
@@ -839,6 +856,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
     ...(resolvedDeterministicOverride
       ? { deterministicOverride: resolvedDeterministicOverride }
+      : {}),
+    ...(resolvedCandidateModels.length >= 2
+      ? { candidateModels: resolvedCandidateModels }
       : {}),
   });
 
@@ -900,6 +920,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
           ),
         }
       : {}),
+    candidateModels: resolvedCandidateModels,
     isToyOrModel,
     isExactReplica,
     originalMachineName: cleanedOriginalBrandModel,
@@ -938,6 +959,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
         })
       : [],
     ...extra,
+    candidateModels: resolvedCandidateModels,
   };
 }
 
@@ -1184,6 +1206,11 @@ async function identifyViaServerEndpoint(
       : Array.isArray(payload?.result?.alternativeSubcategories)
       ? payload.result.alternativeSubcategories
       : null;
+    const resolvedCandidateModels = Array.isArray(payload?.candidateModels)
+      ? payload.candidateModels
+      : Array.isArray(payload?.result?.candidateModels)
+      ? payload.result.candidateModels
+      : null;
     const resolvedPhotoTip =
       typeof payload?.photoTip === 'string' && payload.photoTip.trim()
         ? payload.photoTip.trim()
@@ -1220,6 +1247,9 @@ async function identifyViaServerEndpoint(
         ...(resolvedAlternativeSubcategories &&
         resolvedAlternativeSubcategories.length > 0
           ? { alternativeSubcategories: resolvedAlternativeSubcategories }
+          : {}),
+        ...(resolvedCandidateModels && resolvedCandidateModels.length > 0
+          ? { candidateModels: resolvedCandidateModels }
           : {}),
         photoTip: resolvedPhotoTip,
         ...(typeof resolvedBothPhotosValid === 'boolean'
