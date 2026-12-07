@@ -464,7 +464,7 @@ function KidConfirmScreen({
               id="btn-kid-confirm-save"
               type="button"
               disabled={saving}
-              onClick={() => onConfirmSave()}
+              onClick={() => onConfirmSave({ manuallyVerified: true })}
               className="w-full min-h-[62px] border-0 rounded-[22px] px-4 text-[1.08rem] font-black inline-flex items-center justify-center gap-2.5 cursor-pointer btn-3d-yellow disabled:opacity-65 disabled:cursor-wait"
             >
               <SvgIcon name="ui-confirm-yes" className="w-8 h-8" />

@@ -55,6 +55,13 @@ export function classifyAutoIdentifyOutcome(aiResult) {
       : status === 'ok'
       ? 0.7
       : 0.2;
+  const confidenceLevel = String(
+    aiResult.confidenceLevel ||
+      aiResult?.aiDiagnostics?.confidence ||
+      (confidence >= 0.85 ? 'high' : confidence >= 0.45 ? 'medium' : 'low')
+  )
+    .trim()
+    .toLowerCase();
 
   const typeConf =
     aiResult?.confidenceBreakdown?.typeConfidence ||
@@ -71,14 +78,44 @@ export function classifyAutoIdentifyOutcome(aiResult) {
     Array.isArray(aiResult?.candidateModels) &&
     aiResult.candidateModels.length >= 2;
 
+  const isLegoToy = Boolean(
+    aiResult?.isToyOrModel &&
+      /\blego\b/i.test(
+        [
+          aiResult.brand,
+          aiResult.toyManufacturer,
+          aiResult.exactName,
+          aiResult.name,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      )
+  );
+  const rbStatus = String(
+    aiResult?.rebrickableStatus ||
+      aiResult?.aiDiagnostics?.rebrickableStatus ||
+      ''
+  )
+    .trim()
+    .toLowerCase();
+  const isUnverifiedLego = Boolean(
+    isLegoToy &&
+      rbStatus &&
+      rbStatus !== 'matched' &&
+      rbStatus !== 'exact_match' &&
+      rbStatus !== 'skipped_no_key'
+  );
+
   const needsReview = Boolean(
     (typeConf && typeConf !== 'high') ||
       brandConf === 'low' ||
       hasAlternatives ||
-      hasCandidateModels
+      hasCandidateModels ||
+      isUnverifiedLego ||
+      confidenceLevel !== 'high'
   );
 
-  if (status === 'ok' && confidence >= 0.65 && !needsReview) {
+  if (status === 'ok' && confidence >= 0.85 && !needsReview) {
     return { action: 'move_to_garage', status, confidence };
   }
   if (status === 'ok' && (confidence >= 0.45 || needsReview)) {

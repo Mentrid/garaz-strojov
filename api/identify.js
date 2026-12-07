@@ -45,6 +45,9 @@ const REBRICKABLE_API_BASE = 'https://rebrickable.com/api/v3/lego';
 export const REBRICKABLE_TIMEOUT_MS = 5000;
 export const LEGO_WEB_SEARCH_TIMEOUT_MS = 9000;
 export const LEGO_WEB_SEARCH_MAX_OUTPUT_TOKENS = 4096;
+export const REQUEST_BUDGET_MS = 55000;
+const MIN_STEP2_RESERVE_MS = 10000;
+const MIN_WEB_SEARCH_BUDGET_MS = 3000;
 
 // Anti-abuse guard for 1 free ambiguity retry with a 2nd photo (15 min TTL, max 1x per ambiguous 1st result)
 const AMBIGUITY_RETRY_TTL_MS = 15 * 60 * 1000;
@@ -2429,6 +2432,14 @@ export default async function handler(req, res) {
   };
 
   // 5. Two-step Gemini REST API pipeline (Step 1: focused vision with image -> Step 2: text-only taxonomy & copy)
+  const rawBudgetMs = Number(process.env.IDENTIFY_REQUEST_BUDGET_MS ?? REQUEST_BUDGET_MS);
+  const requestBudgetMs = Number.isFinite(rawBudgetMs) && rawBudgetMs > 0
+    ? rawBudgetMs
+    : REQUEST_BUDGET_MS;
+  const requestDeadlineMs = performance.now() + requestBudgetMs;
+  const getRemainingBudgetMs = (reserveMs = 0) =>
+    Math.max(0, Math.floor(requestDeadlineMs - performance.now() - Math.max(0, reserveMs)));
+
   let parsedResult = null;
   let usedModel = SERVER_MODEL_CHAIN[0];
   let lastApiErr = null;
@@ -2666,6 +2677,7 @@ export default async function handler(req, res) {
     thinkingLevel,
     maxOutputTokens = null,
     timeoutMs,
+    reserveBudgetMs = 0,
   }) => {
     const t0 = performance.now();
     let stepParsed = null;
@@ -2681,6 +2693,18 @@ export default async function handler(req, res) {
       let attemptMaxOutputTokens = maxOutputTokens;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const remainingForStep = getRemainingBudgetMs(reserveBudgetMs);
+        if (attempt > 1 && remainingForStep < 4000) {
+          diagnosticNotes.push(
+            `${stepLabel} (${modelId}): preskočené opakovanie (zostáva ${remainingForStep} ms z časového limitu)`
+          );
+          break;
+        }
+        const effectiveTimeoutMs = Math.max(
+          1500,
+          Math.min(timeoutMs, remainingForStep > 0 ? remainingForStep : getRemainingBudgetMs(0) || 1500)
+        );
+
         try {
           const { res: geminiRes, preReadError } = await invokeGeminiModelOnce(
             modelId,
@@ -2691,7 +2715,7 @@ export default async function handler(req, res) {
               includeTemperature: true,
               thinkingLevel: resolvedThinkingLevel,
               maxOutputTokens: attemptMaxOutputTokens,
-              timeoutMs,
+              timeoutMs: effectiveTimeoutMs,
             }
           );
 
@@ -2733,6 +2757,12 @@ export default async function handler(req, res) {
               geminiRes.status === 504;
 
             if (isServerOverload && attempt < maxAttempts) {
+              if (getRemainingBudgetMs(reserveBudgetMs) < 4000) {
+                diagnosticNotes.push(
+                  `${stepLabel} (${modelId}): HTTP ${geminiRes.status} (${errMsg}) – nedostatok času na opakovanie`
+                );
+                continue outerStepLoop;
+              }
               if (retryDelayMs > 0) {
                 await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
               }
@@ -2790,7 +2820,7 @@ export default async function handler(req, res) {
               err?.message || err
             }`
           );
-          if (attempt < maxAttempts) {
+          if (attempt < maxAttempts && getRemainingBudgetMs(reserveBudgetMs) >= 4000) {
             if (isMaxTokensErr && Number.isFinite(attemptMaxOutputTokens)) {
               attemptMaxOutputTokens = Math.min(16384, attemptMaxOutputTokens * 2);
             }
@@ -2828,6 +2858,7 @@ export default async function handler(req, res) {
     thinkingLevel: 'low',
     maxOutputTokens: STEP1_MAX_OUTPUT_TOKENS,
     timeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
+    reserveBudgetMs: MIN_STEP2_RESERVE_MS,
   });
   step1Ms = step1Run.durationMs;
 
@@ -2935,8 +2966,13 @@ export default async function handler(req, res) {
       const rebrickableApiKey = sanitizeRebrickableApiKey(
         process.env.REBRICKABLE_API_KEY
       );
-      const rebrickableTimeout = Number(
+      const rawRebrickableTimeout = Number(
         process.env.REBRICKABLE_TIMEOUT_MS ?? REBRICKABLE_TIMEOUT_MS
+      );
+      const budgetForRebrickable = getRemainingBudgetMs(MIN_STEP2_RESERVE_MS);
+      const rebrickableTimeout = Math.max(
+        500,
+        Math.min(rawRebrickableTimeout, budgetForRebrickable || 500)
       );
       rebrickableResult = await lookupRebrickableCatalog(
         step1Normalized,
@@ -2948,40 +2984,67 @@ export default async function handler(req, res) {
       // Webové vyhľadávanie (Google Search grounding) zamerané na rebrickable.com/sets/
       // sa spúšťa IBA pri LEGO sete s neistým modelom alebo bez priamej zhody v Rebrickable API.
       if (shouldRunLegoWebSearchFallback(step1Normalized, rebrickableResult)) {
-        const webSearchTimeout = Number(
+        const rawWebSearchTimeout = Number(
           process.env.LEGO_WEB_SEARCH_TIMEOUT_MS ?? LEGO_WEB_SEARCH_TIMEOUT_MS
         );
-        const webSearchRes = await runLegoWebSearchFallback({
-          step1: step1Normalized,
-          geminiApiKey,
-          timeoutMs: webSearchTimeout,
-          imageBase64,
-          mimeType,
-        });
-
-        let verifyRes = {
-          status: webSearchRes.status,
-          exactMatch: null,
-          verifiedSets: [],
-          durationMs: 0,
-          error: webSearchRes.error || null,
-        };
-        if (webSearchRes.candidateSetNums.length > 0) {
-          verifyRes = await verifyLegoWebSearchWithRebrickable({
-            webSearchResult: webSearchRes,
+        const remainingForWeb = getRemainingBudgetMs(MIN_STEP2_RESERVE_MS);
+        if (remainingForWeb < MIN_WEB_SEARCH_BUDGET_MS) {
+          legoWebSearchSummary = {
+            used: false,
+            status: 'skipped_budget',
+            candidateSetNums: [],
+            verifiedSetNum: null,
+            verifiedSetName: null,
+            verifiedSetYear: null,
+            verifiedSetUrl: null,
+            verifiedSetImgUrl: null,
+            sources: [],
+            durationMs: 0,
+          };
+          diagnosticNotes.push(
+            `LEGO Web Search (Google Grounding): preskočené pre nedostatok časovej rezervy (${remainingForWeb} ms pred Krokom 2)`
+          );
+        } else {
+          const webSearchTimeout = Math.max(
+            1000,
+            Math.min(rawWebSearchTimeout, remainingForWeb)
+          );
+          const webSearchRes = await runLegoWebSearchFallback({
             step1: step1Normalized,
-            apiKey: rebrickableApiKey,
-            timeoutMs: rebrickableTimeout,
+            geminiApiKey,
+            timeoutMs: webSearchTimeout,
+            imageBase64,
+            mimeType,
           });
-        }
 
-        const totalWebMs =
-          (webSearchRes.durationMs || 0) + (verifyRes.durationMs || 0);
-        rebrickableMs += totalWebMs;
+          let verifyRes = {
+            status: webSearchRes.status,
+            exactMatch: null,
+            verifiedSets: [],
+            durationMs: 0,
+            error: webSearchRes.error || null,
+          };
+          if (webSearchRes.candidateSetNums.length > 0) {
+            const remainingForVerify = getRemainingBudgetMs(MIN_STEP2_RESERVE_MS);
+            const verifyTimeout = Math.max(
+              1000,
+              Math.min(rawRebrickableTimeout, remainingForVerify || 1000)
+            );
+            verifyRes = await verifyLegoWebSearchWithRebrickable({
+              webSearchResult: webSearchRes,
+              step1: step1Normalized,
+              apiKey: rebrickableApiKey,
+              timeoutMs: verifyTimeout,
+            });
+          }
 
-        if (verifyRes.exactMatch) {
-          rebrickableResult = {
-            ...rebrickableResult,
+          const totalWebMs =
+            (webSearchRes.durationMs || 0) + (verifyRes.durationMs || 0);
+          rebrickableMs += totalWebMs;
+
+          if (verifyRes.exactMatch) {
+            rebrickableResult = {
+              ...rebrickableResult,
             called: true,
             status: 'exact_match',
             method: 'web_search_rebrickable',
@@ -3055,10 +3118,11 @@ export default async function handler(req, res) {
           diagnosticNotes.push(
             `LEGO Web Search (Google Grounding): chyba (${webSearchRes.error}, ${totalWebMs} ms)`
           );
-        } else {
-          diagnosticNotes.push(
-            `LEGO Web Search (Google Grounding): bez nájdených čísel setov (${totalWebMs} ms)`
-          );
+          } else {
+            diagnosticNotes.push(
+              `LEGO Web Search (Google Grounding): bez nájdených čísel setov (${totalWebMs} ms)`
+            );
+          }
         }
       }
     }
@@ -3117,6 +3181,42 @@ export default async function handler(req, res) {
               c.setNumber === s2SetClean ||
               stripRebrickableSetSuffix(c.set_num) === s2SetClean
           ) || null;
+      }
+    }
+
+    // Ak Rebrickable API dvojito overilo presný LEGO set (priamo alebo cez Google Search grounding)
+    // a typ stroja aj značka LEGO sú rozpoznané, povýš istotu modelu na "high" (zelený -> priamo do Hračiek).
+    if (
+      verifiedCatalogMatch &&
+      step1Normalized.isToyOrModel &&
+      step1Normalized.confidenceBreakdown.typeConfidence !== 'low'
+    ) {
+      const upgradedBrandConf = 'high';
+      const upgradedModelConf = 'high';
+      const upgradedOverall =
+        step1Normalized.confidenceBreakdown.typeConfidence === 'high'
+          ? 'high'
+          : 'medium';
+      const wasUpgraded =
+        step1Normalized.confidenceBreakdown.modelConfidence !== 'high' ||
+        step1Normalized.confidence !== upgradedOverall;
+
+      step1Normalized = {
+        ...step1Normalized,
+        confidence: upgradedOverall,
+        confidenceBreakdown: {
+          typeConfidence: step1Normalized.confidenceBreakdown.typeConfidence,
+          brandConfidence: upgradedBrandConf,
+          modelConfidence: upgradedModelConf,
+        },
+        candidateModels: [],
+        photoTip: upgradedOverall === 'high' ? null : step1Normalized.photoTip,
+      };
+
+      if (wasUpgraded) {
+        diagnosticNotes.push(
+          `Rebrickable overenie povýšilo istotu LEGO setu na ${upgradedOverall} (${verifiedCatalogMatch.set_num})`
+        );
       }
     }
 

@@ -10,7 +10,7 @@ service cloud.firestore {
       }
     }
 
-    // Denné limity zapisuje výhradne server cez firebase-admin (api/identify.js)
+    // Denné limity zapisuje výhradne server cez Firestore REST API + jose (api/identify.js)
     match /daily_limits/{limitDocId} {
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
       allow write: if false;

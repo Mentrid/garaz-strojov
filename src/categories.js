@@ -1819,8 +1819,7 @@ export function getIdentificationMatchStatus(machine, entry = null) {
   const targetEntry = entry || entries[0] || null;
 
   const isManuallyVerified = Boolean(
-    targetEntry?.manuallyVerified === true ||
-      (!entry && machine?.manuallyVerified === true)
+    machine?.manuallyVerified === true || targetEntry?.manuallyVerified === true
   );
   if (isManuallyVerified) {
     return {
@@ -2063,12 +2062,11 @@ export function getMachineEntries(record) {
           '';
         const entryDiag =
           normalizeAiDiagnostics(entry.aiDiagnostics) || (idx === 0 ? topDiag : null);
-        const entryVerified =
-          idx === 0 && topVerified
-            ? true
-            : typeof entry.manuallyVerified === 'boolean'
-            ? entry.manuallyVerified
-            : false;
+        const entryVerified = topVerified
+          ? true
+          : typeof entry.manuallyVerified === 'boolean'
+          ? entry.manuallyVerified
+          : false;
         return {
           id: entry.id || `entry-${record.id || 'm'}-${idx}`,
           photo: entryImageUrl,
@@ -2466,6 +2464,7 @@ export function buildMergedMachineRecord(existing, incoming) {
     gpsSource: isToy ? '' : String(incoming.gpsSource || 'GPS').trim(),
     createdAt: newCreatedAt,
     ...(incomingDiag ? { aiDiagnostics: incomingDiag } : {}),
+    ...(incoming.manuallyVerified === true ? { manuallyVerified: true } : {}),
   };
 
   const mergedEntries = newEntry.imageUrl
@@ -2511,6 +2510,16 @@ export function buildMergedMachineRecord(existing, incoming) {
     { isToyOrModel: isToy }
   );
 
+  const existingWasGreen = getIdentificationMatchStatus(existing).color === 'green';
+  const incomingIsGreen =
+    Boolean(incoming.manuallyVerified) ||
+    getIdentificationMatchStatus(incoming).color === 'green';
+  const mergedManuallyVerified = Boolean(
+    existing.manuallyVerified === true ||
+      cover?.manuallyVerified === true ||
+      (existingWasGreen && !incomingIsGreen)
+  );
+
   return normalizeMachineRecord({
     ...existing,
     photo: coverImageUrl,
@@ -2550,7 +2559,7 @@ export function buildMergedMachineRecord(existing, incoming) {
     ...mergedLego,
     ...(mergedStats.length > 0 ? { stats: mergedStats } : {}),
     ...(coverDiag ? { aiDiagnostics: coverDiag } : {}),
-    manuallyVerified: Boolean(cover?.manuallyVerified),
+    manuallyVerified: mergedManuallyVerified,
     entries: mergedEntries,
   });
 }

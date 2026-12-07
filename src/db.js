@@ -1097,7 +1097,7 @@ export async function uploadMachineMediaToStorage(
         entryId: entry.id,
         existingPaths: usedOriginalPaths,
         ext,
-        isSecondary: isSecondaryTarget,
+        isSecondary: isSecondaryTarget || idx === 1,
       });
       const contentType =
         (typeof blobToUpload.type === 'string' &&
@@ -2079,15 +2079,22 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
     normalizeCaptureSource(rawMachine?.captureSource) ||
     null;
 
+  const isTargetingCoverEntry =
+    typeof media?.targetEntryIndex !== 'number' || media.targetEntryIndex === 0;
+
   const fullQualityMachine = normalizeMachineRecord({
     ...rawMachine,
     createdAt: safeCreatedAt,
-    ...(media?.imageDataUrl
+    ...(isTargetingCoverEntry && media?.imageDataUrl
       ? { imageUrl: media.imageDataUrl, photo: media.imageDataUrl }
       : {}),
-    ...(media?.thumbDataUrl ? { thumbUrl: media.thumbDataUrl } : {}),
-    ...(media?.imageHash ? { imageHash: media.imageHash } : {}),
-    ...(originalFileSize ? { originalFileSize } : {}),
+    ...(isTargetingCoverEntry && media?.thumbDataUrl
+      ? { thumbUrl: media.thumbDataUrl }
+      : {}),
+    ...(isTargetingCoverEntry && media?.imageHash
+      ? { imageHash: media.imageHash }
+      : {}),
+    ...(isTargetingCoverEntry && originalFileSize ? { originalFileSize } : {}),
     ...(media?.secondaryImageDataUrl
       ? { secondaryPhotoUrl: media.secondaryImageDataUrl }
       : {}),
@@ -2098,7 +2105,7 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
       ? { secondaryImageHash: media.secondaryImageHash }
       : {}),
     ...(secondaryOriginalFileSize ? { secondaryOriginalFileSize } : {}),
-    ...(captureSource ? { captureSource } : {}),
+    ...(isTargetingCoverEntry && captureSource ? { captureSource } : {}),
   });
 
   if (effectiveUid && fullQualityMachine?.id) {

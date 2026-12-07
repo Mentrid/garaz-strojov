@@ -776,15 +776,35 @@ export default function App() {
               Math.max(0, existingEntries.length - 1)
             )
           );
+          const dualSecondaryIdx =
+            isReidentifySave &&
+            targetDraft.reidentifyUsedDualPhotos &&
+            typeof targetDraft.reidentifySecondaryIndex === 'number'
+              ? targetDraft.reidentifySecondaryIndex
+              : -1;
           const updatedEntries = existingEntries.map((entry, idx) => {
             if (idx !== editIdx) {
-              return {
+              const isJointReidentified = idx === dualSecondaryIdx;
+              const nextOtherDiag = isJointReidentified
+                ? cleanAiDiagnostics || undefined
+                : entry.aiDiagnostics;
+              const nextOther = {
                 ...entry,
                 location: isToy ? '' : entry.location,
                 lat: isToy ? null : entry.lat,
                 lng: isToy ? null : entry.lng,
                 gpsSource: isToy ? '' : entry.gpsSource,
+                ...(nextOtherDiag ? { aiDiagnostics: nextOtherDiag } : {}),
+                ...(isManualEditSave || isCandidateConfirmedSave
+                  ? { manuallyVerified: true }
+                  : isJointReidentified
+                  ? { manuallyVerified: false }
+                  : {}),
               };
+              if (!nextOtherDiag) {
+                delete nextOther.aiDiagnostics;
+              }
+              return nextOther;
             }
             const nextEntryDiag = isReidentifySave
               ? cleanAiDiagnostics || undefined
@@ -841,7 +861,9 @@ export default function App() {
             gpsSource: isToy ? '' : cover?.gpsSource || finalRecord.gpsSource,
             createdAt: cover?.createdAt || finalRecord.createdAt,
             aiDiagnostics: cover?.aiDiagnostics || undefined,
-            manuallyVerified: Boolean(cover?.manuallyVerified),
+            manuallyVerified: Boolean(
+              isManualEditSave || isCandidateConfirmedSave || cover?.manuallyVerified
+            ),
             entries: updatedEntries,
           });
         }
@@ -1113,16 +1135,18 @@ export default function App() {
         aiResult?.confidenceBreakdown?.brandConfidence ||
         aiResult?.aiDiagnostics?.confidenceBreakdown?.brandConfidence ||
         null;
+      const freshMatch = getIdentificationMatchStatus(mergedDraft);
       const needsCategoryOrAngleConfirm = Boolean(
         (typeConf && typeConf !== 'high') ||
           brandConf === 'low' ||
           hasCandidateModels ||
           aiResult?.bothPhotosValidMachine === false ||
+          freshMatch.color !== 'green' ||
           (Array.isArray(aiResult?.alternativeSubcategories) &&
             aiResult.alternativeSubcategories.length > 0)
       );
 
-      if (status === 'ok' && confidence >= 0.65 && !needsCategoryOrAngleConfirm) {
+      if (status === 'ok' && confidence >= 0.85 && !needsCategoryOrAngleConfirm) {
         await persistDraftMachineAndOpenDetail(mergedDraft);
         return;
       }
@@ -1160,16 +1184,25 @@ export default function App() {
     draftRef.current = analyzingDraft;
     setDraft(analyzingDraft);
 
+    const retryOptions = analyzingDraft.secondaryAiBase64
+      ? {
+          primaryPhotoDataUrl: analyzingDraft.photoDataUrl,
+          secondaryPhotoDataUrl: analyzingDraft.secondaryPhotoDataUrl || '',
+          secondaryImageBase64: analyzingDraft.secondaryAiBase64,
+          secondaryMimeType: analyzingDraft.secondaryMimeType || 'image/jpeg',
+        }
+      : analyzingDraft.cropImageBase64
+      ? {
+          cropImageBase64: analyzingDraft.cropImageBase64,
+          cropMimeType: analyzingDraft.cropMimeType || 'image/jpeg',
+        }
+      : null;
+
     const aiResult = await analyzeMachineWithGemini(
       analyzingDraft.aiBase64,
       analyzingDraft.mimeType,
       auth.currentUser || currentUserRef.current,
-      analyzingDraft.cropImageBase64
-        ? {
-            cropImageBase64: analyzingDraft.cropImageBase64,
-            cropMimeType: analyzingDraft.cropMimeType || 'image/jpeg',
-          }
-        : null
+      retryOptions
     );
     applyQuotaFromAiResult(aiResult);
 
@@ -1217,6 +1250,8 @@ export default function App() {
             editingEntryIndex: analyzingDraft.editingEntryIndex,
             isEditingExisting: true,
             isReidentifying: true,
+            reidentifyUsedDualPhotos: Boolean(analyzingDraft.reidentifyUsedDualPhotos),
+            reidentifySecondaryIndex: analyzingDraft.reidentifySecondaryIndex,
             fromParking: Boolean(analyzingDraft.fromParking),
             photoDataUrl: analyzingDraft.photoDataUrl,
             thumbDataUrl: analyzingDraft.thumbDataUrl,
@@ -1279,10 +1314,25 @@ export default function App() {
         return;
       }
 
+      const secondaryIdx =
+        entries.length >= 2 ? (safeIdx === 0 ? 1 : 0) : -1;
+      const secondaryEntry = secondaryIdx >= 0 ? entries[secondaryIdx] : null;
+      const secondaryPhotoUrl =
+        secondaryEntry?.imageUrl || secondaryEntry?.photo || '';
+
       setReidentifyingMachineId(m.id);
       let preparedPayload;
+      let secondaryPayload = null;
       try {
         preparedPayload = await imageUrlToAiBase64(sourcePhotoUrl);
+        if (secondaryPhotoUrl && secondaryPhotoUrl !== sourcePhotoUrl) {
+          try {
+            secondaryPayload = await imageUrlToAiBase64(secondaryPhotoUrl);
+          } catch {
+            // Best-effort: if loading 2nd stored photo fails, proceed with primary photo
+            secondaryPayload = null;
+          }
+        }
       } catch (err) {
         setReidentifyingMachineId(null);
         showToast(
@@ -1291,8 +1341,36 @@ export default function App() {
         );
         return;
       }
+
+      let finalPrimaryB64 = preparedPayload.aiBase64;
+      let finalPrimaryMime = preparedPayload.mimeType || 'image/jpeg';
+      let finalSecondaryB64 = '';
+      let finalSecondaryMime = 'image/jpeg';
+      let finalCropB64 = preparedPayload.cropImageBase64 || null;
+      let finalCropMime = preparedPayload.cropMimeType || null;
+
+      if (secondaryPayload?.aiBase64) {
+        const dualPayloads = await prepareDualPhotoAiPayloads({
+          primaryDataUrl: sourcePhotoUrl,
+          primaryBase64: preparedPayload.aiBase64,
+          primaryMimeType: preparedPayload.mimeType || 'image/jpeg',
+          secondaryDataUrl: secondaryPhotoUrl,
+          secondaryBase64: secondaryPayload.aiBase64,
+          secondaryMimeType: secondaryPayload.mimeType || 'image/jpeg',
+        });
+        finalPrimaryB64 = dualPayloads.aiBase64 || preparedPayload.aiBase64;
+        finalPrimaryMime = dualPayloads.mimeType || finalPrimaryMime;
+        finalSecondaryB64 = dualPayloads.secondaryImageBase64 || '';
+        finalSecondaryMime = dualPayloads.secondaryMimeType || 'image/jpeg';
+        if (finalSecondaryB64) {
+          finalCropB64 = null;
+          finalCropMime = null;
+        }
+      }
+
       setReidentifyingMachineId(null);
 
+      const hasDualReidentify = Boolean(finalSecondaryB64);
       const sessionToken = `${Date.now()}-${Math.random()}`;
       const reidentifyDraft = {
         _sessionToken: sessionToken,
@@ -1300,15 +1378,24 @@ export default function App() {
         editingEntryIndex: safeIdx,
         isEditingExisting: true,
         isReidentifying: true,
+        reidentifyUsedDualPhotos: hasDualReidentify,
+        reidentifySecondaryIndex: hasDualReidentify ? secondaryIdx : -1,
         fromParking: Boolean(fromParking),
         manuallyVerified: false,
         photoDataUrl: sourcePhotoUrl,
         thumbDataUrl: activeEntry.thumbUrl || m.thumbUrl || '',
         imageHash: activeEntry.imageHash || m.imageHash || '',
-        aiBase64: preparedPayload.aiBase64,
-        mimeType: preparedPayload.mimeType || 'image/jpeg',
-        cropImageBase64: preparedPayload.cropImageBase64 || null,
-        cropMimeType: preparedPayload.cropMimeType || null,
+        aiBase64: finalPrimaryB64,
+        mimeType: finalPrimaryMime,
+        cropImageBase64: finalCropB64,
+        cropMimeType: finalCropMime,
+        ...(hasDualReidentify
+          ? {
+              secondaryPhotoDataUrl: secondaryPhotoUrl,
+              secondaryAiBase64: finalSecondaryB64,
+              secondaryMimeType: finalSecondaryMime,
+            }
+          : {}),
         analyzing: true,
         reviewMode: null,
         status: 'ok',
@@ -1355,7 +1442,14 @@ export default function App() {
         reidentifyDraft.aiBase64,
         reidentifyDraft.mimeType,
         auth.currentUser || currentUserRef.current,
-        reidentifyDraft.cropImageBase64
+        hasDualReidentify
+          ? {
+              primaryPhotoDataUrl: sourcePhotoUrl,
+              secondaryPhotoDataUrl: secondaryPhotoUrl,
+              secondaryImageBase64: finalSecondaryB64,
+              secondaryMimeType: finalSecondaryMime,
+            }
+          : reidentifyDraft.cropImageBase64
           ? {
               cropImageBase64: reidentifyDraft.cropImageBase64,
               cropMimeType: reidentifyDraft.cropMimeType || 'image/jpeg',
@@ -1384,6 +1478,8 @@ export default function App() {
         editingEntryIndex: safeIdx,
         isEditingExisting: true,
         isReidentifying: true,
+        reidentifyUsedDualPhotos: hasDualReidentify,
+        reidentifySecondaryIndex: hasDualReidentify ? secondaryIdx : -1,
         fromParking: Boolean(fromParking),
         manuallyVerified: false,
         photoDataUrl: reidentifyDraft.photoDataUrl,
@@ -1857,14 +1953,20 @@ export default function App() {
     setCameraStream(null);
   }, []);
 
-  const closeCameraExperience = useCallback(() => {
-    stopCameraStream();
-    cameraModalOpenRef.current = false;
-    setCameraModalOpen(false);
-    setCameraError('');
-    setCameraInitializing(false);
-    setCameraCapturing(false);
-  }, [stopCameraStream]);
+  const closeCameraExperience = useCallback(
+    ({ preserveTarget = false } = {}) => {
+      stopCameraStream();
+      cameraModalOpenRef.current = false;
+      if (!preserveTarget) {
+        cameraCaptureTargetRef.current = 'primary';
+      }
+      setCameraModalOpen(false);
+      setCameraError('');
+      setCameraInitializing(false);
+      setCameraCapturing(false);
+    },
+    [stopCameraStream]
+  );
 
   const startCameraStream = useCallback(
     async (facing = 'environment') => {
@@ -1983,13 +2085,14 @@ export default function App() {
     if (!allowFileUploadRef.current) return;
     setCaptureSourceModalOpen(false);
     if (cameraModalOpenRef.current) {
-      closeCameraExperience();
+      closeCameraExperience({ preserveTarget: true });
     }
     setIsOnline(
       typeof navigator !== 'undefined' ? navigator.onLine !== false : true
     );
     const galleryInput = document.getElementById('gallery-upload-input');
     if (!galleryInput) {
+      cameraCaptureTargetRef.current = 'primary';
       showToast('Výber fotky zo súboru nie je v tomto prehliadači dostupný.');
       return;
     }
@@ -2048,7 +2151,7 @@ export default function App() {
           facingMode: cameraFacingModeRef.current || 'environment',
         });
 
-        closeCameraExperience();
+        closeCameraExperience({ preserveTarget: true });
         await handleCapturedFileOrBlob(blob, { captureSource: 'camera' });
       } catch (err) {
         setCameraCapturing(false);
@@ -2061,6 +2164,21 @@ export default function App() {
   // =========================================================
   // PARKOVISKO: ONLINE REVERSE GEOCODE + SINGLE / BATCH AI
   // =========================================================
+  const resolveParkedAiPayload = useCallback(async (item) => {
+    if (item?.aiBase64) {
+      return {
+        aiBase64: item.aiBase64,
+        mimeType: item.mimeType || 'image/jpeg',
+        cropImageBase64: item.cropImageBase64 || null,
+        cropMimeType: item.cropMimeType || null,
+      };
+    }
+    if (item?.photoDataUrl) {
+      return imageUrlToAiBase64(item.photoDataUrl);
+    }
+    throw new Error('Zaparkovaná fotka neobsahuje obrazové dáta pre AI analýzu.');
+  }, []);
+
   const resolveParkedLocationOnline = useCallback(async (item) => {
     if (
       item?.needsReverseGeocode &&
@@ -2131,16 +2249,25 @@ export default function App() {
 
       setParkingActiveId(id);
 
+      let payload;
+      try {
+        payload = await resolveParkedAiPayload(item);
+      } catch (err) {
+        setParkingActiveId(null);
+        showToast(err?.message || 'Nepodarilo sa načítať zaparkovanú fotku.');
+        return;
+      }
+
       const [locInfo, aiResult] = await Promise.all([
         resolveParkedLocationOnline(item),
         analyzeMachineWithGemini(
-          item.aiBase64,
-          item.mimeType || 'image/jpeg',
+          payload.aiBase64,
+          payload.mimeType || 'image/jpeg',
           auth.currentUser || currentUserRef.current,
-          item.cropImageBase64
+          payload.cropImageBase64
             ? {
-                cropImageBase64: item.cropImageBase64,
-                cropMimeType: item.cropMimeType || 'image/jpeg',
+                cropImageBase64: payload.cropImageBase64,
+                cropMimeType: payload.cropMimeType || 'image/jpeg',
               }
             : null
         ),
@@ -2187,7 +2314,15 @@ export default function App() {
           ? 0.7
           : 0.2;
 
-      const nextDraft = buildDraftFromParkedItem(item, aiResult, locInfo);
+      const nextDraft = buildDraftFromParkedItem(
+        {
+          ...item,
+          aiBase64: payload.aiBase64,
+          mimeType: payload.mimeType || item.mimeType || 'image/jpeg',
+        },
+        aiResult,
+        locInfo
+      );
       const typeConf =
         aiResult?.confidenceBreakdown?.typeConfidence ||
         aiResult?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
@@ -2196,15 +2331,17 @@ export default function App() {
         aiResult?.confidenceBreakdown?.brandConfidence ||
         aiResult?.aiDiagnostics?.confidenceBreakdown?.brandConfidence ||
         null;
+      const parkedMatch = getIdentificationMatchStatus(nextDraft);
       const needsCategoryConfirm =
         (typeConf && typeConf !== 'high') ||
         brandConf === 'low' ||
+        parkedMatch.color !== 'green' ||
         (Array.isArray(aiResult?.alternativeSubcategories) &&
           aiResult.alternativeSubcategories.length > 0) ||
         (Array.isArray(aiResult?.candidateModels) &&
           aiResult.candidateModels.length >= 2);
 
-      if (status === 'ok' && confidence >= 0.65 && !needsCategoryConfirm) {
+      if (status === 'ok' && confidence >= 0.85 && !needsCategoryConfirm) {
         await persistDraftMachineAndOpenDetail(nextDraft);
         return;
       }
@@ -2255,6 +2392,7 @@ export default function App() {
       applyQuotaFromAiResult,
       buildDraftFromParkedItem,
       persistDraftMachineAndOpenDetail,
+      resolveParkedAiPayload,
       resolveParkedLocationOnline,
       showToast,
       updateParkedItemInStateAndDB,
@@ -2272,9 +2410,25 @@ export default function App() {
       }
       const item = parkedPhotosRef.current.find((p) => p.id === id);
       if (!item?.pendingConfirmDraft) return;
+      const pendingDraft = item.pendingConfirmDraft;
+      if (
+        Array.isArray(pendingDraft.candidateModels) &&
+        pendingDraft.candidateModels.length >= 2
+      ) {
+        const confirmDraft = {
+          ...pendingDraft,
+          parkingId: item.id,
+          reviewMode: 'confirm',
+        };
+        draftRef.current = confirmDraft;
+        setDraft(confirmDraft);
+        setScreen('analysis');
+        return;
+      }
       await persistDraftMachineAndOpenDetail({
-        ...item.pendingConfirmDraft,
+        ...pendingDraft,
         parkingId: item.id,
+        manuallyVerified: true,
       });
     },
     [persistDraftMachineAndOpenDetail]
@@ -2316,16 +2470,23 @@ export default function App() {
       setParkingActiveId(current.id);
       setParkingBatchProgress({ done: i + 1, total: queue.length });
 
+      let payload;
+      try {
+        payload = await resolveParkedAiPayload(current);
+      } catch {
+        continue;
+      }
+
       const [locInfo, aiResult] = await Promise.all([
         resolveParkedLocationOnline(current),
         analyzeMachineWithGemini(
-          current.aiBase64,
-          current.mimeType || 'image/jpeg',
+          payload.aiBase64,
+          payload.mimeType || 'image/jpeg',
           auth.currentUser || currentUserRef.current,
-          current.cropImageBase64
+          payload.cropImageBase64
             ? {
-                cropImageBase64: current.cropImageBase64,
-                cropMimeType: current.cropMimeType || 'image/jpeg',
+                cropImageBase64: payload.cropImageBase64,
+                cropMimeType: payload.cropMimeType || 'image/jpeg',
               }
             : null
         ),
@@ -2372,7 +2533,15 @@ export default function App() {
           : status === 'ok'
           ? 0.7
           : 0.2;
-      const nextDraft = buildDraftFromParkedItem(current, aiResult, locInfo);
+      const nextDraft = buildDraftFromParkedItem(
+        {
+          ...current,
+          aiBase64: payload.aiBase64,
+          mimeType: payload.mimeType || current.mimeType || 'image/jpeg',
+        },
+        aiResult,
+        locInfo
+      );
       const batchTypeConf =
         aiResult?.confidenceBreakdown?.typeConfidence ||
         aiResult?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
@@ -2381,15 +2550,17 @@ export default function App() {
         aiResult?.confidenceBreakdown?.brandConfidence ||
         aiResult?.aiDiagnostics?.confidenceBreakdown?.brandConfidence ||
         null;
+      const batchMatch = getIdentificationMatchStatus(nextDraft);
       const batchNeedsCategoryConfirm =
         (batchTypeConf && batchTypeConf !== 'high') ||
         batchBrandConf === 'low' ||
+        batchMatch.color !== 'green' ||
         (Array.isArray(aiResult?.alternativeSubcategories) &&
           aiResult.alternativeSubcategories.length > 0) ||
         (Array.isArray(aiResult?.candidateModels) &&
           aiResult.candidateModels.length >= 2);
 
-      if (status === 'ok' && confidence >= 0.65 && !batchNeedsCategoryConfirm) {
+      if (status === 'ok' && confidence >= 0.85 && !batchNeedsCategoryConfirm) {
         await persistDraftMachineAndOpenDetail(nextDraft, {
           silentNavigation: true,
         });
@@ -2454,6 +2625,7 @@ export default function App() {
     applyQuotaFromAiResult,
     buildDraftFromParkedItem,
     persistDraftMachineAndOpenDetail,
+    resolveParkedAiPayload,
     resolveParkedLocationOnline,
     showToast,
     updateParkedItemInStateAndDB,
@@ -2480,16 +2652,17 @@ export default function App() {
     manualBusy: parkingBatchRunning || Boolean(parkingActiveId),
     authKey: autoIdentifyAuthKey,
     identifyItem: async (item) => {
+      const payload = await resolveParkedAiPayload(item);
       const [locInfo, aiResult] = await Promise.all([
         resolveParkedLocationOnline(item),
         analyzeMachineWithGemini(
-          item.aiBase64,
-          item.mimeType || 'image/jpeg',
+          payload.aiBase64,
+          payload.mimeType || 'image/jpeg',
           auth.currentUser || currentUserRef.current,
-          item.cropImageBase64
+          payload.cropImageBase64
             ? {
-                cropImageBase64: item.cropImageBase64,
-                cropMimeType: item.cropMimeType || 'image/jpeg',
+                cropImageBase64: payload.cropImageBase64,
+                cropMimeType: payload.cropMimeType || 'image/jpeg',
               }
             : null
         ),
@@ -2968,6 +3141,7 @@ export default function App() {
       if (cameraModalOpen) {
         closeCameraExperience();
       } else if (captureSourceModalOpen) {
+        cameraCaptureTargetRef.current = 'primary';
         setCaptureSourceModalOpen(false);
       } else if (nicknameModalOpen) {
         setNicknameModalOpen(false);
@@ -3510,6 +3684,7 @@ export default function App() {
             });
           }}
           onBack={() => {
+            cameraCaptureTargetRef.current = 'primary';
             const backScreen = resolveDraftExitScreen();
             draftRef.current = null;
             setDraft(null);
@@ -3528,6 +3703,7 @@ export default function App() {
           onAddSecondaryPhoto={openSecondaryPhotoCamera}
           onCancel={() => {
             triggerHaptic(15);
+            cameraCaptureTargetRef.current = 'primary';
             const nextScreen = resolveDraftExitScreen();
             draftRef.current = null;
             setDraft(null);
@@ -3884,7 +4060,10 @@ export default function App() {
           aria-modal="true"
           aria-label="Vybrať spôsob pridania fotky"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setCaptureSourceModalOpen(false);
+            if (e.target === e.currentTarget) {
+              cameraCaptureTargetRef.current = 'primary';
+              setCaptureSourceModalOpen(false);
+            }
           }}
           className="absolute inset-0 z-[72] bg-[#0a0c10]/85 backdrop-blur-sm flex items-end justify-center px-[18px] pb-[calc(22px+env(safe-area-inset-bottom,0px))]"
         >
@@ -3928,7 +4107,10 @@ export default function App() {
             <button
               id="btn-source-cancel"
               type="button"
-              onClick={() => setCaptureSourceModalOpen(false)}
+              onClick={() => {
+                cameraCaptureTargetRef.current = 'primary';
+                setCaptureSourceModalOpen(false);
+              }}
               className="w-full min-h-[44px] border-0 rounded-[16px] bg-elevated text-muted text-[0.88rem] font-extrabold cursor-pointer"
             >
               Zrušiť

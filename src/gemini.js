@@ -237,6 +237,32 @@ const VISION_RESPONSE_SCHEMA = {
         'Úroveň istoty identifikácie: "high", "medium" alebo "low". Nastav "low", ak si nie si istý skutočným výrobcom (napr. prelakovaný stroj z požičovne) alebo presným modelom.',
     },
     retryHint: { type: 'STRING' },
+    photoTip: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Voliteľný krátky praktický tip v slovenčine pre 2. fotku z iného uhla pri neistote; inak null.',
+    },
+    candidateModels: {
+      type: 'ARRAY',
+      nullable: true,
+      description:
+        'Voliteľné pole 2 až 4 kandidátskych modelov tej istej značky ({ name, hint }) pri dileme o presnom modeli; inak [].',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          hint: { type: 'STRING' },
+        },
+        required: ['name'],
+      },
+    },
+    bothPhotosValidMachine: {
+      type: 'BOOLEAN',
+      nullable: true,
+      description:
+        'Iba pri vstupe s 2 fotkami stroja: true ak obe fotky zobrazujú stroj; inak false. Pri 1 fotke null.',
+    },
     isMachine: { type: 'BOOLEAN' },
     group: {
       type: 'STRING',
@@ -1402,7 +1428,12 @@ export async function analyzeMachineWithGemini(
         modelId
       )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const buildBody = ({ includeTemperature = true, includeResponseSchema = true } = {}) => {
+      const buildBody = ({
+        includeTemperature = true,
+        includeResponseSchema = true,
+        includeThinking = modelId === 'gemini-4-neon',
+        includeMaxOutputTokens = true,
+      } = {}) => {
         const parts = [
           { text: promptText },
           {
@@ -1436,6 +1467,8 @@ export async function analyzeMachineWithGemini(
           ],
           generationConfig: {
             ...(includeTemperature ? { temperature: 0.15 } : {}),
+            ...(includeThinking ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
+            ...(includeMaxOutputTokens ? { maxOutputTokens: 8192 } : {}),
             responseMimeType: 'application/json',
             ...(includeResponseSchema ? { responseSchema: VISION_RESPONSE_SCHEMA } : {}),
           },
@@ -1452,7 +1485,12 @@ export async function analyzeMachineWithGemini(
           body: JSON.stringify(buildBody(opts)),
         });
 
-      let reqOpts = { includeTemperature: true, includeResponseSchema: true };
+      let reqOpts = {
+        includeTemperature: true,
+        includeResponseSchema: true,
+        includeThinking: modelId === 'gemini-4-neon',
+        includeMaxOutputTokens: true,
+      };
       let res = await doFetch(reqOpts);
 
       if (!res.ok && res.status === 400) {
@@ -1462,10 +1500,18 @@ export async function analyzeMachineWithGemini(
         const stripSchema =
           /schema|nullable|response_schema|responseSchema/i.test(msg400) &&
           reqOpts.includeResponseSchema;
-        if (stripTemp || stripSchema) {
+        const stripThinking = /thinking/i.test(msg400) && reqOpts.includeThinking;
+        const stripMaxTokens =
+          /maxOutputTokens|max_output_tokens/i.test(msg400) &&
+          reqOpts.includeMaxOutputTokens;
+        if (stripTemp || stripSchema || stripThinking || stripMaxTokens) {
           reqOpts = {
             includeTemperature: stripTemp ? false : reqOpts.includeTemperature,
             includeResponseSchema: stripSchema ? false : reqOpts.includeResponseSchema,
+            includeThinking: stripThinking ? false : reqOpts.includeThinking,
+            includeMaxOutputTokens: stripMaxTokens
+              ? false
+              : reqOpts.includeMaxOutputTokens,
           };
           res = await doFetch(reqOpts);
         } else {

@@ -132,6 +132,7 @@ import identifyHandler, {
   ESCALATION_CONFIDENCE_THRESHOLD,
   STEP1_MAX_OUTPUT_TOKENS,
   STEP2_MAX_OUTPUT_TOKENS,
+  REQUEST_BUDGET_MS,
   normalizeConfidenceLevel,
   normalizeStep1Confidence,
   normalizeStep1Output,
@@ -7680,6 +7681,534 @@ test('LEGO Google Search grounding extracts XXXXX-1 set numbers, double-verifies
     }
   }
 });
+
+test('60. Audit fixes: Rebrickable LEGO green promotion, 60s budget guard, 100% green Garage vs yellow Parking, multi-photo verification & storage paths', async () => {
+  // 1. Vercel 60s request deadline constant check
+  assert.ok(REQUEST_BUDGET_MS > 0 && REQUEST_BUDGET_MS <= 55000);
+
+  // 2. Rebrickable double-verified LEGO set promotes confidence to high (green -> Hračky, NOT Parking)
+  //    + tight IDENTIFY_REQUEST_BUDGET_MS skips optional LEGO Web Search with status='skipped_budget'
+  const prevFetch = globalThis.fetch;
+  const prevEnv = {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    FIREBASE_WEB_API_KEY: process.env.FIREBASE_WEB_API_KEY,
+    REBRICKABLE_API_KEY: process.env.REBRICKABLE_API_KEY,
+    FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
+    IDENTIFY_REQUEST_BUDGET_MS: process.env.IDENTIFY_REQUEST_BUDGET_MS,
+  };
+  process.env.GEMINI_API_KEY = 'fake-gemini-key';
+  process.env.FIREBASE_WEB_API_KEY = 'fake-firebase-key';
+  process.env.REBRICKABLE_API_KEY = 'fake-rebrickable-key';
+  delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  resetRebrickableThemeCacheForTests();
+  resetAmbiguityRetryGuardForTests();
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader(k, v) {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  let webSearchCalls = 0;
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit.googleapis.com')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          users: [{ localId: 'u-audit-60', email: 'ipistej@gmail.com' }],
+        }),
+      };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/sets/60498-1/')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          set_num: '60498-1',
+          name: 'Tractor',
+          year: 2026,
+          theme_id: 52,
+          num_parts: 204,
+          set_img_url: 'https://cdn.rebrickable.com/media/sets/60498-1.jpg',
+          set_url: 'https://rebrickable.com/sets/60498-1/tractor/',
+        }),
+      };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/sets/?')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ count: 0, results: [] }),
+      };
+    }
+    if (u.includes('rebrickable.com/api/v3/lego/themes/52/')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 52, name: 'City', parent_id: null }),
+      };
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      const reqBody = JSON.parse(opts.body || '{}');
+      const isWebSearch =
+        Array.isArray(reqBody.tools) &&
+        reqBody.tools.some((t) => t && Object.prototype.hasOwnProperty.call(t, 'googleSearch'));
+      if (isWebSearch) {
+        webSearchCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        candidateSetNums: ['60498-1'],
+                        bestSetNum: '60498-1',
+                        reason: 'LEGO City 60498 Tractor (2026)',
+                      }),
+                    },
+                  ],
+                },
+                groundingMetadata: {
+                  groundingChunks: [
+                    {
+                      web: {
+                        uri: 'https://rebrickable.com/sets/60498-1/tractor/',
+                        title: 'LEGO Set 60498-1 Tractor',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      const parts = reqBody?.contents?.[0]?.parts || [];
+      const hasInlineImage = parts.some((p) => p && p.inlineData);
+      if (hasInlineImage) {
+        // Step 1: identifies LEGO tractor with medium confidence (no set number from memory)
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        isMachine: true,
+                        isToyOrModel: true,
+                        machineType: 'traktor',
+                        brand: 'LEGO',
+                        model: '',
+                        exactName: 'LEGO City Traktor',
+                        legoSeries: 'City',
+                        legoSetNumber: null,
+                        legoReleaseYear: null,
+                        primaryColor: 'tyrkysovo-čierna',
+                        confidence: {
+                          typeConfidence: 'high',
+                          brandConfidence: 'high',
+                          modelConfidence: 'low',
+                        },
+                        photoTip: 'Skús odfotiť krabicu alebo číslo setu.',
+                        candidateModels: [
+                          { name: 'LEGO City 60287', hint: 'Červený traktor' },
+                          { name: 'LEGO City 60498', hint: 'Tyrkysový traktor' },
+                        ],
+                        scaleAssessment: 'Stavebnica LEGO z plastových kociek.',
+                        visibleText: ['LEGO'],
+                        visualCues: {
+                          markings: 'LEGO logo',
+                          colors: 'tyrkysová, čierna, biele disky',
+                          chassis: 'veľké gumové kolesá',
+                          environment: 'stôl',
+                        },
+                        visualNotes: 'Tyrkysový LEGO City traktor s bielymi diskami.',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      // Step 2: text enrichment
+      const promptText = String(parts[0]?.text || '');
+      const has60498 = promptText.includes('60498');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      visualClues: {
+                        markingsAndLogos: 'LEGO logo',
+                        colorSchemeAndDesign: 'tyrkysová a čierna',
+                        chassisAndWorkPart: 'kolesá traktora',
+                        environmentAndScale: 'stavebnica LEGO',
+                      },
+                      brand: 'LEGO',
+                      model: has60498 ? 'City 60498' : 'City Traktor',
+                      name: has60498 ? 'LEGO City 60498' : 'LEGO City Traktor',
+                      exactName: has60498 ? 'LEGO City 60498' : 'LEGO City Traktor',
+                      status: 'ok',
+                      confidence: 'medium',
+                      retryHint: '',
+                      isMachine: true,
+                      group: 'hracky',
+                      category: 'Hračky',
+                      isToyOrModel: true,
+                      isExactReplica: false,
+                      originalMachineName: 'Traktor',
+                      toyManufacturer: 'LEGO',
+                      toyDimensions: 'cca 17 cm',
+                      legoSeries: 'City',
+                      legoSetNumber: has60498 ? '60498' : null,
+                      legoReleaseYear: has60498 ? 2026 : null,
+                      legoInfo: has60498 ? 'City 60498 (2026)' : 'City',
+                      detectedObjectLabel: 'traktor',
+                      categoryEmoji: '🧸',
+                      colorName: 'Tyrkysovo-čierna',
+                      colorHex: '#00B8D9',
+                      shortDescription: 'Tyrkysový LEGO City traktor.',
+                      detailedDescription: '',
+                      chassis: '',
+                      weight: '',
+                      capacityOrReach: '',
+                      stats: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    }
+    throw new Error(`Unexpected fetch URL in Test 60: ${u}`);
+  };
+
+  try {
+    // A) Full budget: Rebrickable verifies 60498-1 -> promotes confidence to 'high' (green), clears candidateModels & photoTip
+    delete process.env.IDENTIFY_REQUEST_BUDGET_MS;
+    webSearchCalls = 0;
+    const resPromoted = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resPromoted
+    );
+    assert.equal(resPromoted.out.statusCode, 200);
+    assert.equal(webSearchCalls, 1);
+    assert.equal(resPromoted.out.body.result.confidence, 'high');
+    assert.equal(resPromoted.out.body.confidenceBreakdown?.modelConfidence, 'high');
+    assert.equal(resPromoted.out.body.confidenceBreakdown?.brandConfidence, 'high');
+    assert.deepEqual(resPromoted.out.body.result.candidateModels || [], []);
+    assert.equal(resPromoted.out.body.result.photoTip || '', '');
+
+    const promotedMachine = {
+      ...resPromoted.out.body.result,
+      aiDiagnostics: normalizeAiDiagnostics(resPromoted.out.body),
+      confidence: 0.92,
+    };
+    const matchStatus = getIdentificationMatchStatus(promotedMachine);
+    assert.equal(matchStatus.color, 'green');
+    assert.equal(isYellowParkedMachine(promotedMachine), false);
+
+    // B) Tight request budget (11s total, 10s Step 2 reserve -> < 3s left): optional LEGO Web Search skipped gracefully
+    process.env.IDENTIFY_REQUEST_BUDGET_MS = '11000';
+    webSearchCalls = 0;
+    const resBudget = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resBudget
+    );
+    assert.equal(resBudget.out.statusCode, 200);
+    assert.equal(webSearchCalls, 0);
+    assert.equal(resBudget.out.body.legoWebSearchUsed, false);
+    assert.equal(resBudget.out.body.legoWebSearch?.status, 'skipped_budget');
+  } finally {
+    globalThis.fetch = prevFetch;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+
+  // 3. Auto-identify Parking classification aligns strictly with 100% green rule
+  assert.equal(
+    classifyAutoIdentifyOutcome({
+      mode: 'gemini',
+      status: 'ok',
+      isMachine: true,
+      confidence: 0.72,
+      confidenceLevel: 'medium',
+      group: 'stavba',
+      category: 'Bágre a rýpadlá',
+      aiDiagnostics: { confidence: 'medium', escalated: false },
+    }).action,
+    'mark_uncertain'
+  );
+  assert.equal(
+    classifyAutoIdentifyOutcome({
+      mode: 'gemini',
+      status: 'ok',
+      isMachine: true,
+      confidence: 0.92,
+      confidenceLevel: 'high',
+      group: 'hracky',
+      category: 'Hračky',
+      isToyOrModel: true,
+      brand: 'LEGO',
+      legoSetNumber: null,
+      aiDiagnostics: {
+        confidence: 'high',
+        rebrickableStatus: 'no_match',
+      },
+    }).action,
+    'mark_uncertain'
+  );
+  assert.equal(
+    classifyAutoIdentifyOutcome({
+      mode: 'gemini',
+      status: 'ok',
+      isMachine: true,
+      confidence: 0.92,
+      confidenceLevel: 'high',
+      group: 'hracky',
+      category: 'Hračky',
+      isToyOrModel: true,
+      brand: 'LEGO',
+      legoSetNumber: '60498',
+      aiDiagnostics: {
+        confidence: 'high',
+        rebrickableStatus: 'matched',
+      },
+    }).action,
+    'move_to_garage'
+  );
+
+  // 4. buildMergedMachineRecord never demotes an already-green machine back to yellow/Parking
+  const greenExisting = {
+    id: 'm-green-cat',
+    name: 'CAT 320',
+    brand: 'Caterpillar',
+    model: '320',
+    group: 'stavba',
+    category: 'Bágre a rýpadlá',
+    confidence: 0.94,
+    manuallyVerified: true,
+    aiDiagnostics: {
+      confidenceLevel: 'high',
+      confidenceBreakdown: {
+        typeConfidence: 'high',
+        brandConfidence: 'high',
+        modelConfidence: 'high',
+      },
+    },
+    entries: [
+      {
+        id: 'e-1',
+        photo: 'data:image/jpeg;base64,AAA',
+        confidence: 0.94,
+        manuallyVerified: true,
+        aiDiagnostics: { confidence: 'high' },
+      },
+    ],
+  };
+  const yellowIncoming = {
+    name: 'CAT 320',
+    brand: 'Caterpillar',
+    model: '320',
+    group: 'stavba',
+    category: 'Bágre a rýpadlá',
+    photo: 'data:image/jpeg;base64,BBB',
+    confidence: 0.65,
+    aiDiagnostics: {
+      confidence: 'medium',
+      confidenceBreakdown: {
+        typeConfidence: 'high',
+        brandConfidence: 'high',
+        modelConfidence: 'low',
+      },
+    },
+  };
+  const merged = buildMergedMachineRecord(greenExisting, yellowIncoming);
+  assert.equal(merged.manuallyVerified, true);
+  assert.equal(getIdentificationMatchStatus(merged).color, 'green');
+  assert.equal(isYellowParkedMachine(merged), false);
+
+  // 5. Multi-photo machine.manuallyVerified === true applies to all entries (incl. 2nd photo after Firestore reload),
+  //    while non-verified multi-photo machines still evaluate each entry independently
+  const reloadedVerifiedDual = {
+    id: 'm-dual-verified',
+    name: 'JCB 3CX',
+    brand: 'JCB',
+    group: 'stavba',
+    category: 'Traktorbágre',
+    confidence: 0.72,
+    manuallyVerified: true,
+    entries: [
+      { id: 'e-a', photo: 'data:image/jpeg;base64,AAA', confidence: 0.72 },
+      { id: 'e-b', photo: 'data:image/jpeg;base64,BBB', confidence: 0.72 },
+    ],
+  };
+  const verifiedEntries = getMachineEntries(reloadedVerifiedDual);
+  assert.equal(verifiedEntries.length, 2);
+  assert.equal(getIdentificationMatchStatus(reloadedVerifiedDual, verifiedEntries[0]).color, 'green');
+  assert.equal(getIdentificationMatchStatus(reloadedVerifiedDual, verifiedEntries[1]).color, 'green');
+
+  const unverifiedDual = {
+    id: 'm-dual-unverified',
+    name: 'JCB 3CX',
+    brand: 'JCB',
+    group: 'stavba',
+    category: 'Traktorbágre',
+    confidence: 0.92,
+    manuallyVerified: false,
+    entries: [
+      {
+        id: 'e-g',
+        photo: 'data:image/jpeg;base64,AAA',
+        confidence: 0.92,
+        aiDiagnostics: {
+          usedModel: 'gemini-4-neon',
+          confidence: 'high',
+          confidenceBreakdown: {
+            typeConfidence: 'high',
+            brandConfidence: 'high',
+            modelConfidence: 'high',
+          },
+        },
+      },
+      {
+        id: 'e-y',
+        photo: 'data:image/jpeg;base64,BBB',
+        confidence: 0.65,
+        aiDiagnostics: {
+          usedModel: 'gemini-4-neon',
+          confidence: 'medium',
+          confidenceBreakdown: {
+            typeConfidence: 'high',
+            brandConfidence: 'high',
+            modelConfidence: 'low',
+          },
+        },
+      },
+    ],
+  };
+  assert.equal(getIdentificationMatchStatus(unverifiedDual, unverifiedDual.entries[0]).color, 'green');
+  assert.equal(getIdentificationMatchStatus(unverifiedDual, unverifiedDual.entries[1]).color, 'yellow');
+
+  // 6. uploadMachineMediaToStorage with targetEntryIndex: 1 uploads 2nd original to *_2.jpg
+  resetStorageAvailabilityForTests();
+  const uploadedPaths = [];
+  const fakeBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/jpeg' });
+  const uploadResult = await uploadMachineMediaToStorage(
+    {
+      id: 'mach-60',
+      name: 'CAT 320',
+      group: 'stavba',
+      category: 'Bágre a rýpadlá',
+      photo: 'https://storage.example/e0.jpg',
+      entries: [
+        { id: 'e0', photo: 'https://storage.example/e0.jpg' },
+        { id: 'e1', photo: 'data:image/jpeg;base64,/9j/4AAQ' },
+      ],
+    },
+    'uid-60',
+    {
+      imageDataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+      thumbDataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+      originalFile: fakeBlob,
+    },
+    {
+      targetEntryIndex: 1,
+      uploadFn: async (storagePath) => {
+        uploadedPaths.push(storagePath);
+        return `https://storage.example/${storagePath}`;
+      },
+      uploadOriginalFn: async (storagePath) => {
+        uploadedPaths.push(storagePath);
+        return `https://storage.example/${storagePath}`;
+      },
+    }
+  );
+  assert.ok(
+    uploadedPaths.includes('users/uid-60/originals/mach-60_2.jpg'),
+    `Expected 2nd photo original path users/uid-60/originals/mach-60_2.jpg, got: ${uploadedPaths.join(', ')}`
+  );
+  assert.equal(
+    uploadResult.entries[1].originalStoragePath,
+    'users/uid-60/originals/mach-60_2.jpg'
+  );
+
+  // 7. Source wiring & repo hygiene assertions
+  const geminiSrc = fs.readFileSync(path.join(rootDir, 'src/gemini.js'), 'utf8');
+  assert.match(geminiSrc, /thinkingConfig:\s*\{\s*thinkingLevel:\s*'low'\s*\}/);
+  assert.match(geminiSrc, /maxOutputTokens:\s*8192/);
+
+  const analyzeModalSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AnalyzeModal.jsx'),
+    'utf8'
+  );
+  assert.match(analyzeModalSrc, /onConfirmSave\(\{\s*manuallyVerified:\s*true\s*\}\)/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /resolveParkedAiPayload/);
+  assert.match(appSrc, /prepareDualPhotoAiPayloads/);
+  assert.match(appSrc, /cameraCaptureTargetRef\.current = 'primary'/);
+
+  const pkgJson = JSON.parse(
+    fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')
+  );
+  assert.equal(pkgJson.dependencies?.['@mediapipe/tasks-vision'], undefined);
+
+  const rulesSrc = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+  assert.doesNotMatch(rulesSrc, /firebase-admin/i);
+});
+
 
 
 
