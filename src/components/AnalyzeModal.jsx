@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CATEGORY_GROUPS,
   getGroupById,
   normalizeTaxonomyPair,
+  resolveSubcategoryById,
+  normalizeAlternativeSubcategories,
   getMachineEntries,
   normalizeMachineStats,
   normalizeLegoMetadata,
@@ -32,8 +34,19 @@ function KidConfirmScreen({
 }) {
   const [isEditingName, setIsEditingName] = useState(false);
 
+  const currentSub =
+    resolveSubcategoryById(draft.subcategoryId || draft.subcategoryIcon || draft.category) ||
+    resolveSubcategoryById('Špeciálne stroje');
+  const [initialPrimarySubId, setInitialPrimarySubId] = useState(
+    () => currentSub?.subcategoryId || 'sub-specialne-stroje'
+  );
+
   useEffect(() => {
     setIsEditingName(false);
+    const resolved =
+      resolveSubcategoryById(draft.subcategoryId || draft.subcategoryIcon || draft.category) ||
+      resolveSubcategoryById('Špeciálne stroje');
+    setInitialPrimarySubId(resolved?.subcategoryId || 'sub-specialne-stroje');
   }, [draft._sessionToken]);
 
   const machineName = (draft.exactName || 'pracovný stroj').trim();
@@ -43,6 +56,62 @@ function KidConfirmScreen({
   const legoMeta = isToyDraft
     ? normalizeLegoMetadata(draft, { isToyOrModel: true })
     : { legoInfo: null };
+
+  const typeConfidence =
+    draft?.confidenceBreakdown?.typeConfidence ||
+    draft?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
+    null;
+
+  const quickCategoryOptions = useMemo(() => {
+    if (typeConfidence === 'high') return [];
+    const primary = resolveSubcategoryById(initialPrimarySubId) || currentSub;
+    if (!primary) return [];
+
+    const validAlternatives = normalizeAlternativeSubcategories(
+      draft.alternativeSubcategories,
+      primary.subcategoryId,
+      2
+    );
+
+    const shouldShow =
+      typeConfidence === 'low' || validAlternatives.length > 0;
+    if (!shouldShow) return [];
+
+    const ids = [primary.subcategoryId, ...validAlternatives];
+
+    // Pri nízkej istote bez alternatív doplň 1–2 príbuzné podkategórie zo rovnakej skupiny
+    if (ids.length < 2 && typeConfidence === 'low') {
+      const groupObj = getGroupById(primary.groupId);
+      for (const sub of groupObj?.subcategories || []) {
+        if (!ids.includes(sub.icon)) {
+          ids.push(sub.icon);
+          if (ids.length >= 3) break;
+        }
+      }
+    }
+
+    return ids
+      .slice(0, 3)
+      .map((id) => resolveSubcategoryById(id))
+      .filter(Boolean);
+  }, [
+    typeConfidence,
+    initialPrimarySubId,
+    currentSub,
+    draft.alternativeSubcategories,
+  ]);
+
+  const handleQuickSelectSubcategory = (sub) => {
+    if (!sub) return;
+    onUpdateDraft?.({
+      group: sub.groupId,
+      groupId: sub.groupId,
+      category: sub.name,
+      subcategoryId: sub.subcategoryId,
+      subcategoryIcon: sub.icon,
+      categoryEmoji: isToyDraft ? '🧸' : sub.emoji || '🚜',
+    });
+  };
 
   return (
     <main
@@ -169,6 +238,55 @@ function KidConfirmScreen({
           resetKey={draft._sessionToken || draft.exactName || ''}
         />
 
+        {quickCategoryOptions.length >= 2 && (
+          <div
+            data-quick-category-picker="true"
+            className="w-full rounded-[20px] bg-elevated/75 border border-highest/80 p-3 flex flex-col gap-2 text-left"
+          >
+            <span className="text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-muted text-center">
+              Vyber správnu kategóriu pred uložením
+            </span>
+            <div
+              className={`grid gap-2 ${
+                quickCategoryOptions.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+              }`}
+            >
+              {quickCategoryOptions.map((sub) => {
+                const vis = getCategoryVisual(sub.name);
+                const isSelected = currentSub?.subcategoryId === sub.subcategoryId;
+                return (
+                  <button
+                    key={sub.subcategoryId}
+                    type="button"
+                    data-quick-category-option={sub.subcategoryId}
+                    aria-pressed={isSelected}
+                    onClick={() => handleQuickSelectSubcategory(sub)}
+                    style={
+                      isSelected
+                        ? {
+                            backgroundColor: vis.bg,
+                            color: vis.text,
+                            boxShadow: `0 4px 0 ${vis.ledge}`,
+                          }
+                        : undefined
+                    }
+                    className={`min-h-[84px] rounded-[18px] px-2 py-2.5 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-all border-2 ${
+                      isSelected
+                        ? 'border-white/75 scale-[1.02] font-black'
+                        : 'border-highest/80 bg-surface text-ink hover:border-brand-yellow/70 font-extrabold'
+                    }`}
+                  >
+                    <SvgIcon html={vis.iconHtml} className="w-8 h-8 shrink-0" />
+                    <span className="text-[0.74rem] leading-[1.18] break-words">
+                      {sub.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="w-full flex flex-col gap-2.5 mt-1">
           <button
             id="btn-kid-confirm-save"
@@ -185,7 +303,7 @@ function KidConfirmScreen({
                 ? 'Áno, aktualizovať kartu'
                 : existingMatch
                 ? 'Áno, pridať fotku'
-                : 'Áno, uložiť'}
+                : 'Uložiť do garáže'}
             </span>
           </button>
 

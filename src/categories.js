@@ -226,6 +226,7 @@ export const ALL_SUBCATEGORIES = CATEGORY_GROUPS.flatMap((group) =>
 );
 
 export const ALL_SUBCATEGORY_NAMES = ALL_SUBCATEGORIES.map((s) => s.name);
+export const ALL_SUBCATEGORY_IDS = ALL_SUBCATEGORIES.map((s) => s.icon);
 
 export function normalizeSlovakKey(str) {
   return String(str || '')
@@ -251,6 +252,60 @@ const SUB_BY_NORM = new Map(
 for (const s of ALL_SUBCATEGORIES) {
   SUB_BY_NORM.set(normalizeSlovakKey(s.icon), s);
   SUB_BY_NORM.set(normalizeSlovakKey(s.icon.replace(/^sub-/, '')), s);
+}
+
+/**
+ * Vyhľadá platnú podkategóriu podľa jej `subcategoryId` (napr. `"sub-lesne-stroje"`)
+ * alebo slovenského názvu (napr. `"Lesné stroje"`). Pri neznámej hodnote vráti `null`.
+ */
+export function resolveSubcategoryById(subcategoryIdOrName) {
+  if (typeof subcategoryIdOrName !== 'string') return null;
+  const trimmed = subcategoryIdOrName.trim();
+  if (!trimmed) return null;
+  const found =
+    SUB_BY_NAME.get(trimmed) || SUB_BY_NORM.get(normalizeSlovakKey(trimmed)) || null;
+  if (!found) return null;
+  return {
+    ...found,
+    subcategoryId: found.icon,
+    group: found.groupId,
+    category: found.name,
+  };
+}
+
+/**
+ * Vráti správne `groupId` (napr. `"pole-les"`) pre zadané `subcategoryId` alebo názov podkategórie.
+ */
+export function getGroupIdForSubcategory(subcategoryIdOrName) {
+  const found = resolveSubcategoryById(subcategoryIdOrName);
+  return found ? found.groupId : null;
+}
+
+/**
+ * Normalizuje pole alternatívnych `subcategoryId` z Kroku 2:
+ * ponechá iba platné a unikátne `sub-*` identifikátory rôzne od hlavnej podkategórie (max `maxItems`).
+ */
+export function normalizeAlternativeSubcategories(
+  rawList,
+  primarySubcategoryIdOrName = '',
+  maxItems = 3
+) {
+  if (!Array.isArray(rawList) || rawList.length === 0) return [];
+  const primary = resolveSubcategoryById(primarySubcategoryIdOrName);
+  const primaryId = primary ? primary.subcategoryId : '';
+  const seen = new Set(primaryId ? [primaryId] : []);
+  const out = [];
+
+  for (const item of rawList) {
+    const resolved = resolveSubcategoryById(item);
+    if (!resolved) continue;
+    if (seen.has(resolved.subcategoryId)) continue;
+    seen.add(resolved.subcategoryId);
+    out.push(resolved.subcategoryId);
+    if (out.length >= maxItems) break;
+  }
+
+  return out;
 }
 
 // Explicitné aliasy pre staré jednovrstvové kategórie z predchádzajúcich verzií aplikácie
@@ -2162,7 +2217,9 @@ export function normalizeMachineRecord(record) {
     ...(coverImageUrl ? { photo: coverImageUrl, imageUrl: coverImageUrl } : {}),
     ...(hydratedEntries.length > 0 ? { entries: hydratedEntries } : {}),
     group: resolved.group,
+    groupId: resolved.group,
     category: resolved.category,
+    subcategoryId: resolved.subcategoryIcon,
     subcategoryIcon: resolved.subcategoryIcon,
     isToyOrModel: inferredToy,
     categoryEmoji: inferredToy ? '🧸' : record.categoryEmoji || subMeta.emoji || '🚜',

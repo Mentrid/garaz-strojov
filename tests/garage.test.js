@@ -9,7 +9,11 @@ import {
   TOYS_GROUP,
   PARKING_GROUP,
   ALL_SUBCATEGORY_NAMES,
+  ALL_SUBCATEGORY_IDS,
   getSubcategoryMeta,
+  resolveSubcategoryById,
+  getGroupIdForSubcategory,
+  normalizeAlternativeSubcategories,
   normalizeTaxonomyPair,
   normalizeMachineRecord,
   getRankTitleForCategory,
@@ -50,6 +54,7 @@ import {
 } from '../src/exif-gps.js';
 import {
   prepareMachineForFirestore,
+  updateMachineMetadata,
   uploadMachineMediaToStorage,
   upgradeMachineMediaInBackground,
   deleteMachineFromDB,
@@ -4856,6 +4861,400 @@ test('Step 2 prompt includes compact hybrid priority table, caps maxOutputTokens
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
   }
 });
+
+test('subcategoryId -> groupId mapping and updateMachineMetadata update Firestore & local cache safely without overwriting photos', async () => {
+  // 1. All 20 subcategoryIds resolve cleanly to their parent groupId
+  assert.equal(ALL_SUBCATEGORY_IDS.length, 20);
+  for (const grp of CATEGORY_GROUPS) {
+    for (const sub of grp.subcategories) {
+      assert.equal(getGroupIdForSubcategory(sub.icon), grp.id);
+      const resolved = resolveSubcategoryById(sub.icon);
+      assert.ok(resolved);
+      assert.equal(resolved.groupId, grp.id);
+      assert.equal(resolved.name, sub.name);
+      assert.equal(resolved.subcategoryId, sub.icon);
+    }
+  }
+  assert.equal(getGroupIdForSubcategory('sub-ratraky'), 'mesto-zima');
+  assert.equal(getGroupIdForSubcategory('sub-lesne-stroje'), 'pole-les');
+  assert.equal(getGroupIdForSubcategory('sub-nakladace'), 'stavba');
+  assert.equal(getGroupIdForSubcategory('sub-cisterny'), 'nakladiaky');
+  assert.equal(getGroupIdForSubcategory('sub-nonexistent'), null);
+  assert.equal(resolveSubcategoryById(''), null);
+
+  // 2. normalizeAlternativeSubcategories filters invalid, dedupes, excludes primary, caps to 3
+  assert.deepEqual(
+    normalizeAlternativeSubcategories(
+      ['sub-bagre', 'sub-nakladace', 'sub-invalid', 'sub-traktory', 'sub-nakladace', 'sub-buldozery'],
+      'sub-bagre',
+      3
+    ),
+    ['sub-nakladace', 'sub-traktory', 'sub-buldozery']
+  );
+  assert.deepEqual(normalizeAlternativeSubcategories(null, 'sub-bagre'), []);
+
+  // 3. updateMachineMetadata updates groupId, subcategoryId, brand in local cache + Firestore updateDoc
+  //    WITHOUT touching photos, originalPhotoUrl, entries, or GPS coordinates.
+  const localStore = new Map();
+  const originalMachine = {
+    id: 'm-edit-meta-1',
+    brand: 'CAT',
+    model: '81',
+    exactName: 'CAT 81',
+    name: 'CAT 81',
+    group: 'stavba',
+    groupId: 'stavba',
+    category: 'Bagre',
+    subcategoryId: 'sub-bagre',
+    subcategoryIcon: 'sub-bagre',
+    photo: 'https://cdn.example/m1-photo.jpg',
+    imageUrl: 'https://cdn.example/m1-photo.jpg',
+    thumbUrl: 'https://cdn.example/m1-thumb.jpg',
+    originalPhotoUrl: 'https://cdn.example/m1-original.jpg',
+    lat: 49.0558,
+    lng: 20.2986,
+    location: 'Poprad',
+    createdAt: 1700000000000,
+    entries: [
+      {
+        id: 'e-1',
+        photo: 'https://cdn.example/m1-photo.jpg',
+        imageUrl: 'https://cdn.example/m1-photo.jpg',
+        thumbUrl: 'https://cdn.example/m1-thumb.jpg',
+        originalPhotoUrl: 'https://cdn.example/m1-original.jpg',
+        lat: 49.0558,
+        lng: 20.2986,
+        location: 'Poprad',
+        createdAt: 1700000000000,
+      },
+    ],
+  };
+  localStore.set(originalMachine.id, originalMachine);
+
+  const firestoreUpdates = [];
+  const res = await updateMachineMetadata(
+    originalMachine.id,
+    {
+      // Intentionally pass stale groupId to verify subcategoryId -> groupId auto-sync!
+      groupId: 'stavba',
+      subcategoryId: 'sub-lesne-stroje',
+      brand: 'LKT',
+    },
+    'uid-meta-tester',
+    {
+      localGetFn: async (id) => localStore.get(id) || null,
+      localPutFn: async (rec) => {
+        localStore.set(rec.id, rec);
+      },
+      updateDocFn: async (id, patch, uid) => {
+        firestoreUpdates.push({ id, patch, uid });
+      },
+    }
+  );
+
+  assert.equal(res.synced, true);
+  assert.equal(firestoreUpdates.length, 1);
+  const fsPatch = firestoreUpdates[0].patch;
+
+  // Firestore patch updated metadata ONLY and synchronized groupId from subcategoryId
+  assert.equal(fsPatch.groupId, 'pole-les');
+  assert.equal(fsPatch.group, 'pole-les');
+  assert.equal(fsPatch.subcategoryId, 'sub-lesne-stroje');
+  assert.equal(fsPatch.category, 'Lesné stroje');
+  assert.equal(fsPatch.brand, 'LKT');
+  assert.equal(fsPatch.exactName, 'LKT 81');
+  assert.equal(fsPatch.manuallyVerified, true);
+
+  // Photos, entries, and GPS MUST NOT be present in the Firestore metadata patch
+  assert.equal('photo' in fsPatch, false);
+  assert.equal('imageUrl' in fsPatch, false);
+  assert.equal('thumbUrl' in fsPatch, false);
+  assert.equal('originalPhotoUrl' in fsPatch, false);
+  assert.equal('entries' in fsPatch, false);
+  assert.equal('lat' in fsPatch, false);
+
+  // Local cache record has updated metadata AND preserved all photos/entries/GPS intact
+  const cached = localStore.get(originalMachine.id);
+  assert.equal(cached.groupId, 'pole-les');
+  assert.equal(cached.group, 'pole-les');
+  assert.equal(cached.subcategoryId, 'sub-lesne-stroje');
+  assert.equal(cached.category, 'Lesné stroje');
+  assert.equal(cached.brand, 'LKT');
+  assert.equal(cached.exactName, 'LKT 81');
+  assert.equal(cached.imageUrl, 'https://cdn.example/m1-photo.jpg');
+  assert.equal(cached.thumbUrl, 'https://cdn.example/m1-thumb.jpg');
+  assert.equal(cached.originalPhotoUrl, 'https://cdn.example/m1-original.jpg');
+  assert.equal(cached.entries.length, 1);
+  assert.equal(cached.entries[0].originalPhotoUrl, 'https://cdn.example/m1-original.jpg');
+  assert.equal(cached.lat, 49.0558);
+
+  // Invalid subcategoryId throws a clear validation error
+  await assert.rejects(
+    () =>
+      updateMachineMetadata(
+        originalMachine.id,
+        { subcategoryId: 'sub-neexistuje' },
+        'uid-meta-tester',
+        {
+          localGetFn: async (id) => localStore.get(id) || null,
+          localPutFn: async () => {},
+          updateDocFn: async () => {},
+        }
+      ),
+    /Neplatná podkategória/
+  );
+});
+
+test('api/identify.js returns alternativeSubcategories only when typeConfidence !== high and UI wires quick category picker + inline metadata edit', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-alts-key-12345';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader: (k, v) => {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  let scenario = [];
+  let callIdx = 0;
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'alts-tester', email: 'ipistej@gmail.com' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      const next = scenario[callIdx++];
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(next) }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${u}`);
+  };
+
+  try {
+    // Case A: typeConfidence === 'low' -> returns normalized alternativeSubcategories (excluding primary)
+    callIdx = 0;
+    scenario = [
+      {
+        visibleText: [],
+        visualCues: {
+          chassis: 'kolesá',
+          workTool: 'predná radlica z diaľky',
+          dominantColor: 'žltá',
+          environment: 'stavba',
+        },
+        scaleAssessment: 'Skutočný stroj z veľkej diaľky.',
+        confidence: {
+          typeConfidence: 'low',
+          brandConfidence: 'low',
+          modelConfidence: 'low',
+        },
+        isMachine: true,
+        isToyOrModel: false,
+        machineType: 'nakladač',
+        brand: '',
+        model: '',
+        exactName: '',
+        visualNotes: 'Nejasný uhol z diaľky.',
+      },
+      {
+        visualClues: {
+          markingsAndLogos: 'Bez čitateľných nápisov',
+          colorSchemeAndDesign: 'Žltý stroj z diaľky',
+          chassisAndWorkPart: 'Kolesový podvozok s radlicou',
+          environmentAndScale: 'Skutočný stroj na stavbe',
+        },
+        brand: '',
+        model: '',
+        name: 'Nakladač',
+        exactName: 'Nakladač',
+        status: 'ok',
+        confidence: 'low',
+        retryHint: '',
+        isMachine: true,
+        group: 'stavba',
+        category: 'Nakladače',
+        alternativeSubcategories: ['sub-nakladace', 'sub-bagre', 'sub-traktory', 'invalid-id'],
+        isToyOrModel: false,
+        isExactReplica: false,
+        originalMachineName: '',
+        toyManufacturer: '',
+        toyDimensions: '',
+        detectedObjectLabel: 'nakladač',
+        categoryEmoji: '🚜',
+        colorName: 'žltá',
+        colorHex: '#FFB800',
+        shortDescription: 'Žltý pracovný nakladač na stavbe!',
+        detailedDescription: 'Previezť hlinu zvládne raz-dva.',
+        chassis: 'Kolesový',
+        weight: '8 t',
+        capacityOrReach: '3 t',
+        stats: [
+          { label: 'Výkon motora', value: '90 HP', stars: 3 },
+          { label: 'Hmotnosť', value: '8 t', stars: 3 },
+          { label: 'Nosnosť nakladača', value: '3 t', stars: 3 },
+        ],
+      },
+    ];
+
+    const resLow = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resLow
+    );
+    assert.equal(resLow.out.statusCode, 200);
+    assert.deepEqual(resLow.out.body.alternativeSubcategories, [
+      'sub-bagre',
+      'sub-traktory',
+    ]);
+    assert.deepEqual(resLow.out.body.result.alternativeSubcategories, [
+      'sub-bagre',
+      'sub-traktory',
+    ]);
+
+    // Case B: typeConfidence === 'high' -> omits alternativeSubcategories even if model sent them
+    callIdx = 0;
+    scenario = [
+      {
+        visibleText: ['TATRA', '815'],
+        visualCues: {
+          chassis: 'kolesá 6×6',
+          workTool: 'sklápacia korba',
+          dominantColor: 'červená',
+          environment: 'stavba',
+        },
+        scaleAssessment: 'Skutočný nákladiak.',
+        confidence: {
+          typeConfidence: 'high',
+          brandConfidence: 'high',
+          modelConfidence: 'high',
+        },
+        isMachine: true,
+        isToyOrModel: false,
+        machineType: 'sklápač',
+        brand: 'Tatra',
+        model: '815',
+        exactName: 'Tatra 815',
+        visualNotes: 'Červená Tatra 815.',
+      },
+      {
+        visualClues: {
+          markingsAndLogos: 'TATRA, 815',
+          colorSchemeAndDesign: 'Červená kabína',
+          chassisAndWorkPart: '6×6 sklápač',
+          environmentAndScale: 'Skutočný stroj',
+        },
+        brand: 'Tatra',
+        model: '815',
+        name: 'Tatra 815',
+        exactName: 'Tatra 815',
+        status: 'ok',
+        confidence: 'high',
+        retryHint: '',
+        isMachine: true,
+        group: 'nakladiaky',
+        category: 'Sklápače',
+        alternativeSubcategories: ['sub-kamiony-valniky'],
+        isToyOrModel: false,
+        isExactReplica: false,
+        originalMachineName: '',
+        toyManufacturer: '',
+        toyDimensions: '',
+        detectedObjectLabel: 'sklápač',
+        categoryEmoji: '🚛',
+        colorName: 'červená',
+        colorHex: '#DC2626',
+        shortDescription: 'Silná Tatra 815 vezie piesok!',
+        detailedDescription: 'Má pohon všetkých kolies.',
+        chassis: '6×6',
+        weight: '12 t',
+        capacityOrReach: '15 t',
+        stats: [
+          { label: 'Výkon motora', value: '300 HP', stars: 4 },
+          { label: 'Hmotnosť', value: '12 t', stars: 4 },
+          { label: 'Nosnosť korby', value: '15 t', stars: 4 },
+        ],
+      },
+    ];
+
+    const resHigh = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resHigh
+    );
+    assert.equal(resHigh.out.statusCode, 200);
+    assert.equal(resHigh.out.body.alternativeSubcategories, undefined);
+    assert.equal(resHigh.out.body.result.alternativeSubcategories, undefined);
+
+    // UI source verification
+    const analyzeSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/AnalyzeModal.jsx'),
+      'utf8'
+    );
+    assert.match(analyzeSrc, /data-quick-category-picker="true"/);
+    assert.match(analyzeSrc, /data-quick-category-option/);
+
+    const detailSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/MachineDetailModal.jsx'),
+      'utf8'
+    );
+    assert.match(detailSrc, /id="btn-inline-edit-metadata"/);
+    assert.match(detailSrc, /id="inline-metadata-editor"/);
+    assert.match(detailSrc, /id="select-inline-subcategory"/);
+    assert.match(detailSrc, /id="input-inline-brand"/);
+
+    const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+    assert.match(appSrc, /handleQuickUpdateMachineMetadata/);
+    assert.match(appSrc, /updateMachineMetadata/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+  }
+});
+
 
 
 

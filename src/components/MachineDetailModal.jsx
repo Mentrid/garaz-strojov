@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  CATEGORY_GROUPS,
   TOYS_GROUP,
+  resolveSubcategoryById,
   getMachineEntries,
   normalizeMachineStats,
   normalizeLegoMetadata,
@@ -501,6 +503,7 @@ export default function MachineDetailModal({
   onOpenMap,
   onSaveToGallery,
   onEdit,
+  onUpdateMetadata,
   onReidentify,
   onDelete,
   onDeleteEntry,
@@ -508,11 +511,19 @@ export default function MachineDetailModal({
   const entries = getMachineEntries(machine);
   const [activeIndex, setActiveIndex] = useState(0);
   const [deleteChoiceOpen, setDeleteChoiceOpen] = useState(false);
+  const [inlineEditOpen, setInlineEditOpen] = useState(false);
+  const [editSubcategoryId, setEditSubcategoryId] = useState('');
+  const [editBrand, setEditBrand] = useState('');
+  const [savingMetadata, setSavingMetadata] = useState(false);
+  const [metadataError, setMetadataError] = useState('');
   const touchRef = useRef({ x: 0, y: 0, swiped: false });
 
   useEffect(() => {
     setActiveIndex(0);
     setDeleteChoiceOpen(false);
+    setInlineEditOpen(false);
+    setSavingMetadata(false);
+    setMetadataError('');
   }, [machine?.id]);
 
   useEffect(() => {
@@ -538,6 +549,45 @@ export default function MachineDetailModal({
   const isToy = isToyRecord(machine);
   const meta = getCategoryVisual(machine.category);
   const groupVis = getGroupVisual(machine.group || meta.groupId);
+  const currentResolvedSub =
+    resolveSubcategoryById(
+      machine.subcategoryId || machine.subcategoryIcon || machine.category
+    ) || resolveSubcategoryById('Špeciálne stroje');
+
+  const openInlineMetadataEditor = () => {
+    setEditSubcategoryId(
+      currentResolvedSub?.subcategoryId || 'sub-specialne-stroje'
+    );
+    setEditBrand(String(machine.brand || '').trim());
+    setMetadataError('');
+    setInlineEditOpen(true);
+  };
+
+  const handleSaveInlineMetadata = async (e) => {
+    e?.preventDefault?.();
+    if (!onUpdateMetadata || savingMetadata) return;
+    const targetSub = resolveSubcategoryById(editSubcategoryId);
+    if (!targetSub) {
+      setMetadataError('Vyber platnú podkategóriu.');
+      return;
+    }
+    setSavingMetadata(true);
+    setMetadataError('');
+    try {
+      await onUpdateMetadata(machine, {
+        groupId: targetSub.groupId,
+        subcategoryId: targetSub.subcategoryId,
+        brand: editBrand.trim(),
+      });
+      setInlineEditOpen(false);
+    } catch (err) {
+      setMetadataError(
+        err?.message || 'Nepodarilo sa uložiť zmenu kategórie a značky.'
+      );
+    } finally {
+      setSavingMetadata(false);
+    }
+  };
   const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, entries.length - 1)));
   const activeEntry = entries[safeIndex] || {
     id: `entry-${machine.id}-0`,
@@ -784,9 +834,131 @@ export default function MachineDetailModal({
           </div>
 
           <div className="flex flex-col gap-2">
-            <h2 className="m-0 text-[1.35rem] font-black leading-[1.16] tracking-[-0.02em] text-heading break-words">
-              {exactName}
-            </h2>
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="m-0 text-[1.35rem] font-black leading-[1.16] tracking-[-0.02em] text-heading break-words min-w-0 flex-1">
+                {exactName}
+              </h2>
+              {onUpdateMetadata && (
+                <button
+                  id="btn-inline-edit-metadata"
+                  type="button"
+                  onClick={() =>
+                    inlineEditOpen
+                      ? setInlineEditOpen(false)
+                      : openInlineMetadataEditor()
+                  }
+                  aria-expanded={inlineEditOpen}
+                  aria-label="Upraviť kategóriu a značku"
+                  title="Upraviť kategóriu a značku"
+                  className="shrink-0 inline-flex items-center gap-1 rounded-full bg-elevated border border-highest/90 px-2.5 py-1 text-[0.74rem] font-extrabold text-muted hover:text-ink hover:border-brand-yellow cursor-pointer transition-colors"
+                >
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    className="w-3.5 h-3.5 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M13.6 3.4a2.1 2.1 0 0 1 3 3L7.1 15.9l-4.1 1.1 1.1-4.1L13.6 3.4Z"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span>Upraviť</span>
+                </button>
+              )}
+            </div>
+
+            {inlineEditOpen && onUpdateMetadata && (
+              <form
+                id="inline-metadata-editor"
+                data-inline-metadata-editor="true"
+                onSubmit={handleSaveInlineMetadata}
+                className="rounded-[18px] bg-elevated/90 border border-brand-yellow/45 p-3 flex flex-col gap-2.5"
+              >
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="select-inline-subcategory"
+                      className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                    >
+                      Podkategória
+                    </label>
+                    {(() => {
+                      const previewSub = resolveSubcategoryById(editSubcategoryId);
+                      return previewSub ? (
+                        <span className="text-[0.68rem] font-extrabold text-muted">
+                          Skupina: <strong className="text-ink">{previewSub.groupLabel}</strong>
+                        </span>
+                      ) : null;
+                    })()}
+                  </div>
+                  <select
+                    id="select-inline-subcategory"
+                    value={editSubcategoryId}
+                    onChange={(e) => setEditSubcategoryId(e.target.value)}
+                    disabled={savingMetadata}
+                    className="w-full rounded-[12px] border border-highest bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow"
+                  >
+                    {CATEGORY_GROUPS.map((grp) => (
+                      <optgroup key={grp.id} label={grp.label}>
+                        {grp.subcategories.map((sub) => (
+                          <option key={sub.icon} value={sub.icon}>
+                            {sub.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="input-inline-brand"
+                    className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted"
+                  >
+                    Značka
+                  </label>
+                  <input
+                    id="input-inline-brand"
+                    type="text"
+                    value={editBrand}
+                    onChange={(e) => setEditBrand(e.target.value)}
+                    disabled={savingMetadata}
+                    placeholder="napr. JCB, Zetor, Tatra, Wacker Neuson..."
+                    className="w-full rounded-[12px] border border-highest bg-app text-ink px-3 py-2 text-[0.86rem] font-bold outline-none focus:border-brand-yellow select-text"
+                  />
+                </div>
+
+                {metadataError && (
+                  <p className="m-0 text-[0.76rem] font-bold text-badge-danger">
+                    {metadataError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-0.5">
+                  <button
+                    id="btn-inline-metadata-cancel"
+                    type="button"
+                    disabled={savingMetadata}
+                    onClick={() => setInlineEditOpen(false)}
+                    className="border-0 rounded-[12px] bg-surface text-muted px-3 py-2 text-[0.78rem] font-extrabold cursor-pointer disabled:opacity-55"
+                  >
+                    Zrušiť
+                  </button>
+                  <button
+                    id="btn-inline-metadata-save"
+                    type="submit"
+                    disabled={savingMetadata}
+                    className="border-0 rounded-[12px] px-3.5 py-2 text-[0.78rem] font-black cursor-pointer btn-3d-yellow disabled:opacity-55 disabled:cursor-wait"
+                  >
+                    {savingMetadata ? 'Ukladám...' : 'Uložiť zmeny'}
+                  </button>
+                </div>
+              </form>
+            )}
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-elevated text-ink text-[0.78rem] font-extrabold">

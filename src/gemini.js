@@ -9,6 +9,7 @@ import {
   stripMachineTypePrefixFromName,
   normalizeMachineStats,
   applyEdgeCaseMachineGuards,
+  normalizeAlternativeSubcategories,
   formatVisualCluesText,
   normalizeAiDiagnostics,
   normalizeLegoMetadata,
@@ -866,9 +867,27 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ...(aiDiagnostics ? { aiDiagnostics } : {}),
     retryHint,
     isMachine,
+    brand: isMachine ? parsedBrand : '',
     group: isMachine ? resolvedTaxonomy.group : '',
+    groupId: isMachine ? resolvedTaxonomy.group : '',
     category: isMachine ? resolvedTaxonomy.category : '',
+    subcategoryId: isMachine ? resolvedTaxonomy.subcategoryIcon : '',
     subcategoryIcon: isMachine ? resolvedTaxonomy.subcategoryIcon : '',
+    ...(isMachine &&
+    resolvedConfidenceBreakdown?.typeConfidence !== 'high' &&
+    normalizeAlternativeSubcategories(
+      extra?.alternativeSubcategories ?? parsed?.alternativeSubcategories,
+      resolvedTaxonomy.subcategoryIcon,
+      3
+    ).length > 0
+      ? {
+          alternativeSubcategories: normalizeAlternativeSubcategories(
+            extra?.alternativeSubcategories ?? parsed?.alternativeSubcategories,
+            resolvedTaxonomy.subcategoryIcon,
+            3
+          ),
+        }
+      : {}),
     isToyOrModel,
     isExactReplica,
     originalMachineName: cleanedOriginalBrandModel,
@@ -1064,6 +1083,13 @@ async function identifyViaServerEndpoint(
       payload?.deterministicOverride ||
       payload?.pipeline?.deterministicOverride ||
       null;
+    const resolvedAlternativeSubcategories = Array.isArray(
+      payload?.alternativeSubcategories
+    )
+      ? payload.alternativeSubcategories
+      : Array.isArray(payload?.result?.alternativeSubcategories)
+      ? payload.result.alternativeSubcategories
+      : null;
 
     return normalizeParsedMachine(
       payload.result,
@@ -1084,6 +1110,10 @@ async function identifyViaServerEndpoint(
         ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
         ...(resolvedDeterministicOverride
           ? { deterministicOverride: resolvedDeterministicOverride }
+          : {}),
+        ...(resolvedAlternativeSubcategories &&
+        resolvedAlternativeSubcategories.length > 0
+          ? { alternativeSubcategories: resolvedAlternativeSubcategories }
           : {}),
         ...(Array.isArray(payload?.diagnosticNotes) &&
         payload.diagnosticNotes.length > 0

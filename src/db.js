@@ -23,6 +23,8 @@ import {
   removeEntryFromMachine,
   removeEntriesByIdFromMachine,
   normalizeCaptureSource,
+  resolveSubcategoryById,
+  fixTraktorBagerSpelling,
 } from './categories.js';
 import {
   recompressDataUrl,
@@ -1981,6 +1983,211 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
     }
   }
   return machine;
+}
+
+function buildUpdatedDisplayNameForBrand(existing, nextBrand, fallbackCategory) {
+  const prevExact = String(existing?.exactName || existing?.name || '').trim();
+  const prevBrand = String(existing?.brand || '').trim();
+  const prevModel = String(existing?.model || '').trim();
+
+  if (prevBrand && prevExact.toLowerCase().startsWith(prevBrand.toLowerCase())) {
+    const suffix = prevExact.slice(prevBrand.length).trim();
+    if (nextBrand) {
+      return suffix ? `${nextBrand} ${suffix}` : nextBrand;
+    }
+    return suffix || prevModel || fallbackCategory || prevExact;
+  }
+
+  if (nextBrand) {
+    if (prevModel && !nextBrand.toLowerCase().includes(prevModel.toLowerCase())) {
+      return `${nextBrand} ${prevModel}`;
+    }
+    return nextBrand;
+  }
+
+  return prevExact || fallbackCategory || '';
+}
+
+/**
+ * Bezpečne aktualizuje iba metadáta uloženého stroja (`groupId`, `subcategoryId`, `brand`,
+ * a odvodené polia `group`, `category`, `subcategoryIcon`, `exactName`, `name`) vo Firestore
+ * (cez `updateDoc`) aj v lokálnej IndexedDB cache — bez prepisovania fotiek, `entries` či GPS.
+ */
+export async function updateMachineMetadata(
+  machineId,
+  updates = {},
+  uid = null,
+  options = {}
+) {
+  const cleanId = String(machineId || '').trim();
+  if (!cleanId) {
+    throw new Error('Chýba ID stroja (machineId) pre úpravu metadát.');
+  }
+
+  const effectiveUid =
+    uid !== undefined && uid !== null
+      ? uid
+      : options.uid !== undefined
+      ? options.uid
+      : getLastSyncedUid();
+
+  // 1. Load existing local record (never overwrite photos or untouched fields)
+  let existingRecord = options.existingMachine || null;
+  if (!existingRecord) {
+    if (typeof options.localGetFn === 'function') {
+      existingRecord = await options.localGetFn(cleanId);
+    } else if (typeof indexedDB !== 'undefined') {
+      const db = await openDB();
+      existingRecord = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(cleanId);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    }
+  }
+
+  const baseRecord = existingRecord ? normalizeMachineRecord(existingRecord) : null;
+  const now = Date.now();
+  const firestorePatch = {
+    manuallyVerified: true,
+    updatedAt: now,
+  };
+
+  // 2. Resolve subcategoryId -> groupId authoritatively from src/categories.js
+  const rawSubInput = updates.subcategoryId ?? updates.category ?? null;
+  let resolvedSub = null;
+  if (typeof rawSubInput === 'string' && rawSubInput.trim()) {
+    resolvedSub = resolveSubcategoryById(rawSubInput);
+    if (!resolvedSub) {
+      throw new Error(`Neplatná podkategória: "${rawSubInput}".`);
+    }
+  }
+
+  const nextIsToy =
+    typeof updates.isToyOrModel === 'boolean'
+      ? updates.isToyOrModel
+      : updates.groupId === 'group-hracky' || updates.groupId === 'hracky'
+      ? true
+      : Boolean(baseRecord?.isToyOrModel);
+
+  if (resolvedSub) {
+    firestorePatch.group = resolvedSub.groupId;
+    firestorePatch.groupId = resolvedSub.groupId;
+    firestorePatch.category = resolvedSub.name;
+    firestorePatch.subcategoryId = resolvedSub.subcategoryId;
+    firestorePatch.subcategoryIcon = resolvedSub.icon;
+    firestorePatch.categoryEmoji = nextIsToy
+      ? '🧸'
+      : resolvedSub.emoji || baseRecord?.categoryEmoji || '🚜';
+  } else if (
+    typeof updates.groupId === 'string' &&
+    updates.groupId.trim() &&
+    updates.groupId !== 'group-hracky' &&
+    updates.groupId !== 'hracky'
+  ) {
+    firestorePatch.group = updates.groupId.trim();
+    firestorePatch.groupId = updates.groupId.trim();
+  }
+
+  if (
+    typeof updates.isToyOrModel === 'boolean' ||
+    updates.groupId === 'group-hracky' ||
+    updates.groupId === 'hracky'
+  ) {
+    firestorePatch.isToyOrModel = nextIsToy;
+    if (nextIsToy) {
+      firestorePatch.categoryEmoji = '🧸';
+    }
+  }
+
+  // 3. Brand (and derived display name if needed)
+  if (updates.brand !== undefined) {
+    const cleanBrand = fixTraktorBagerSpelling(String(updates.brand ?? '').trim());
+    firestorePatch.brand = cleanBrand;
+    const explicitExact =
+      typeof updates.exactName === 'string'
+        ? fixTraktorBagerSpelling(updates.exactName.trim())
+        : null;
+    const nextDisplayName =
+      explicitExact !== null && explicitExact !== ''
+        ? explicitExact
+        : buildUpdatedDisplayNameForBrand(
+            baseRecord,
+            cleanBrand,
+            resolvedSub?.name || baseRecord?.category || ''
+          );
+    if (nextDisplayName) {
+      firestorePatch.exactName = nextDisplayName;
+      firestorePatch.name = nextDisplayName;
+    }
+  } else if (typeof updates.exactName === 'string' && updates.exactName.trim()) {
+    const cleanExact = fixTraktorBagerSpelling(updates.exactName.trim());
+    firestorePatch.exactName = cleanExact;
+    firestorePatch.name = cleanExact;
+  }
+
+  // 4. Merge into local record & persist to IndexedDB cache (preserving all photos/entries)
+  const updatedMachine = baseRecord
+    ? normalizeMachineRecord({
+        ...baseRecord,
+        ...firestorePatch,
+        entries: getMachineEntries(baseRecord).map((entry) => ({
+          ...entry,
+          manuallyVerified: true,
+        })),
+      })
+    : normalizeMachineRecord({
+        id: cleanId,
+        ...firestorePatch,
+      });
+
+  if (typeof options.localPutFn === 'function') {
+    await options.localPutFn(updatedMachine);
+  } else if (typeof indexedDB !== 'undefined') {
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(updatedMachine);
+      tx.oncomplete = () => resolve(updatedMachine);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  // 5. Patch Firestore document via updateDoc (never setDoc -> photos & untouched fields stay safe)
+  let synced = false;
+  if (effectiveUid) {
+    const runUpdateDoc =
+      typeof options.updateDocFn === 'function'
+        ? () => options.updateDocFn(cleanId, firestorePatch, effectiveUid)
+        : () =>
+            updateDoc(
+              doc(firestoreDb, 'users', effectiveUid, 'machines', cleanId),
+              firestorePatch
+            );
+
+    try {
+      await withTimeout(
+        runUpdateDoc(),
+        FIRESTORE_WRITE_TIMEOUT_MS,
+        'firestore/timeout'
+      );
+      synced = true;
+    } catch (err) {
+      if (err?.code !== 'firestore/timeout') {
+        throw err;
+      }
+      console.warn(
+        '[firestore] Aktualizácia metadát trvá dlhšie – zmena je už uložená lokálne.'
+      );
+    }
+  }
+
+  return {
+    machine: updatedMachine,
+    patch: firestorePatch,
+    synced,
+  };
 }
 
 /**

@@ -29,6 +29,7 @@ import { getCategoryVisual } from './icons.js';
 import {
   initAndLoadMachines,
   saveMachineToDB,
+  updateMachineMetadata,
   replaceMachinePhotoInDB,
   deleteMachineFromDB,
   deleteMachineEntryFromDB,
@@ -901,12 +902,22 @@ export default function App() {
         return;
       }
 
-      if (status === 'ok' && confidence >= 0.65) {
+      const typeConf =
+        aiResult?.confidenceBreakdown?.typeConfidence ||
+        aiResult?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
+        null;
+      const needsCategoryConfirm =
+        typeConf !== 'high' &&
+        (typeConf === 'low' ||
+          (Array.isArray(aiResult?.alternativeSubcategories) &&
+            aiResult.alternativeSubcategories.length > 0));
+
+      if (status === 'ok' && confidence >= 0.65 && !needsCategoryConfirm) {
         await persistDraftMachineAndOpenDetail(mergedDraft);
         return;
       }
 
-      if (status === 'ok' && confidence >= 0.45) {
+      if (status === 'ok' && (confidence >= 0.45 || needsCategoryConfirm)) {
         const nextDraft = { ...mergedDraft, reviewMode: 'confirm' };
         draftRef.current = nextDraft;
         setDraft(nextDraft);
@@ -1728,13 +1739,22 @@ export default function App() {
           : 0.2;
 
       const nextDraft = buildDraftFromParkedItem(item, aiResult, locInfo);
+      const typeConf =
+        aiResult?.confidenceBreakdown?.typeConfidence ||
+        aiResult?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
+        null;
+      const needsCategoryConfirm =
+        typeConf !== 'high' &&
+        (typeConf === 'low' ||
+          (Array.isArray(aiResult?.alternativeSubcategories) &&
+            aiResult.alternativeSubcategories.length > 0));
 
-      if (status === 'ok' && confidence >= 0.65) {
+      if (status === 'ok' && confidence >= 0.65 && !needsCategoryConfirm) {
         await persistDraftMachineAndOpenDetail(nextDraft);
         return;
       }
 
-      if (status === 'ok' && confidence >= 0.45) {
+      if (status === 'ok' && (confidence >= 0.45 || needsCategoryConfirm)) {
         await updateParkedItemInStateAndDB({
           ...item,
           ...locInfo,
@@ -1876,13 +1896,22 @@ export default function App() {
           ? 0.7
           : 0.2;
       const nextDraft = buildDraftFromParkedItem(current, aiResult, locInfo);
+      const batchTypeConf =
+        aiResult?.confidenceBreakdown?.typeConfidence ||
+        aiResult?.aiDiagnostics?.confidenceBreakdown?.typeConfidence ||
+        null;
+      const batchNeedsCategoryConfirm =
+        batchTypeConf !== 'high' &&
+        (batchTypeConf === 'low' ||
+          (Array.isArray(aiResult?.alternativeSubcategories) &&
+            aiResult.alternativeSubcategories.length > 0));
 
-      if (status === 'ok' && confidence >= 0.65) {
+      if (status === 'ok' && confidence >= 0.65 && !batchNeedsCategoryConfirm) {
         await persistDraftMachineAndOpenDetail(nextDraft, {
           silentNavigation: true,
         });
         movedCount++;
-      } else if (status === 'ok' && confidence >= 0.45) {
+      } else if (status === 'ok' && (confidence >= 0.45 || batchNeedsCategoryConfirm)) {
         await updateParkedItemInStateAndDB({
           ...current,
           ...locInfo,
@@ -2427,6 +2456,35 @@ export default function App() {
     setScreen(activeSubcategory ? 'subcategory' : activeGroup ? 'group' : 'home');
   }, [activeGroup, activeMachineId, activeSubcategory, machines]);
 
+  const handleQuickUpdateMachineMetadata = useCallback(
+    async (targetMachine, updates) => {
+      if (!targetMachine?.id) return;
+      const uid =
+        auth.currentUser?.uid || currentUserRef.current?.uid || null;
+      const { machine: updated } = await updateMachineMetadata(
+        targetMachine.id,
+        updates,
+        uid,
+        { existingMachine: targetMachine }
+      );
+      setMachines((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      if (isToyRecord(updated)) {
+        setActiveGroup(TOYS_GROUP.id);
+        setActiveSubcategory('');
+      } else {
+        const subMeta = getSubcategoryMeta(updated.category);
+        setActiveGroup(updated.group || subMeta.groupId);
+        setActiveSubcategory(subMeta.name);
+      }
+      triggerHaptic(20);
+      showToast('Kategória a značka boli upravené ✓');
+      return updated;
+    },
+    [showToast]
+  );
+
   const handleEditMachine = useCallback((m, entryIndex = 0) => {
     if (!m) return;
     const isToy = isToyRecord(m);
@@ -2864,6 +2922,9 @@ export default function App() {
           }}
           onEdit={(m, entryIdx = 0) =>
             handleEditMachine(m || activeMachine, entryIdx)
+          }
+          onUpdateMetadata={(m, updates) =>
+            handleQuickUpdateMachineMetadata(m || activeMachine, updates)
           }
           onReidentify={(m, entryIdx = 0) =>
             handleReidentifyMachine(m || activeMachine, entryIdx)

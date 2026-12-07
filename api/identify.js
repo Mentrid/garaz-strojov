@@ -4,6 +4,7 @@ import {
   CATEGORY_GROUPS,
   GROUP_IDS,
   ALL_SUBCATEGORY_NAMES,
+  ALL_SUBCATEGORY_IDS,
   normalizeTaxonomyPair,
   getSubcategoryMeta,
   fixTraktorBagerSpelling,
@@ -11,6 +12,7 @@ import {
   normalizeMachineStats,
   applyEdgeCaseMachineGuards,
   applyDeterministicCategoryRules,
+  normalizeAlternativeSubcategories,
   formatVisualCluesText,
   normalizeLegoMetadata,
 } from '../src/categories.js';
@@ -740,6 +742,13 @@ export function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
 - stats: PRESNE 3 položky (stars 1=mini..5=gigant): 1) "Výkon motora" (HP), 2) "Hmotnosť" (t), 3) podľa podkategórie:
   Bagre→"Objem lyžice" (m³), Nakladače→"Nosnosť nakladača" (t), Buldozéry→"Šírka radlice" (m), Žeriavy a plošiny→"Nosnosť / Dosah" (m/t), Miešačky a betón→"Objem bubna" (m³), Valce a cestári→"Šírka valca" (m), Špeciálne stroje→"Pracovný dosah" (m/t), Sklápače→"Nosnosť korby" (t), Kamióny a valníky→"Nosnosť nákladu" (t), Cisterny→"Objem nádrže" (tis. l), Odťahovky a prepravníky→"Nosnosť plošiny" (t), Vysokozdvižné vozíky→"Nosnosť vidiel" (t), Traktory→"Ťažná sila" (t), Kombajny a zberače→"Šírka lišty" (m), Lesné stroje→"Dosah ramena" (m), Kosačky a záhrada→"Šírka záberu" (m), Smetiari→"Objem nadstavby" (m³), Zametacie a čistiace autá→"Objem zásobníka" (m³), Snežné pluhy a sypače→"Šírka radlice" (m), Ratraky a horské stroje→"Šírka radlice" (m).`;
 
+  const typeConf =
+    step1?.confidenceBreakdown?.typeConfidence || step1?.confidence || 'medium';
+  const alternativesRule =
+    typeConf !== 'high'
+      ? `- ALTERNATÍVY (typeConfidence="${typeConf}"): do poľa "alternativeSubcategories" uveď 2–3 najpravdepodobnejšie alternatívne platné subcategoryId (napr. ["sub-nakladace", "sub-bagre"]), okrem hlavnej podkategórie.`
+      : `- ALTERNATÍVY (typeConfidence="high"): nastav "alternativeSubcategories": [].`;
+
   return `Si sprievodca pracovnými strojmi pre 3-ročné dieťa a odborník na taxonómiu Garáže strojov. Z výsledku Kroku 1 vráť ČISTÝ slovenský JSON podľa schémy.
 
 KROK 1 (ZÁVÄZNÝ PODKLAD):
@@ -760,6 +769,7 @@ PRIORITNÁ ROZHODOVACIA TABUĽKA (HRANIČNÉ / HYBRIDNÉ STROJE):
 PRAVIDLÁ:
 1. status="ok", isMachine=true, isToyOrModel=${isToy}, confidence="${step1.confidence || 'low'}", retryHint="".
 ${brandRule}
+${alternativesRule}
 2. visualClues: markingsAndLogos z visibleText, colorSchemeAndDesign z dominantColor+visualNotes, chassisAndWorkPart z chassis+workTool, environmentAndScale z environment+scaleAssessment.
 3. TEXTY (SK): shortDescription = 1 veselá veta pre 3-ročné dieťa (pri brandConfidence="low" bez vymyslenej značky); detailedDescription = ${
     isToy
@@ -768,6 +778,14 @@ ${brandRule}
   }; colorName + colorHex (#RRGGBB) z farby stroja; detectedObjectLabel z machineType.
 ${modeSpecificRules}`;
 }
+
+const SCHEMA_SUBCATEGORY_ID_ENUM = (
+  Array.isArray(ALL_SUBCATEGORY_IDS) && ALL_SUBCATEGORY_IDS.length > 0
+    ? ALL_SUBCATEGORY_IDS
+    : []
+)
+  .map((v) => String(v || '').trim())
+  .filter(Boolean);
 
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -846,6 +864,18 @@ const RESPONSE_SCHEMA = {
       type: 'STRING',
       enum: SCHEMA_CATEGORY_ENUM,
       nullable: true,
+    },
+    alternativeSubcategories: {
+      type: 'ARRAY',
+      nullable: true,
+      description:
+        'Voliteľné pole max 2–3 platných subcategoryId (napr. ["sub-nakladace", "sub-bagre"]), vyplň iba ak typeConfidence !== "high"; pri typeConfidence === "high" vráť [].',
+      items: {
+        type: 'STRING',
+        ...(SCHEMA_SUBCATEGORY_ID_ENUM.length > 0
+          ? { enum: SCHEMA_SUBCATEGORY_ID_ENUM }
+          : {}),
+      },
     },
     isToyOrModel: { type: 'BOOLEAN' },
     isExactReplica: { type: 'BOOLEAN' },
@@ -2469,6 +2499,24 @@ export default async function handler(req, res) {
     }
 
     const subMeta = getSubcategoryMeta(parsedResult.category);
+    const step1TypeConf =
+      step1Normalized?.confidenceBreakdown?.typeConfidence ||
+      step1Normalized?.confidence ||
+      'medium';
+    const normalizedAlternatives =
+      step1TypeConf !== 'high'
+        ? normalizeAlternativeSubcategories(
+            parsedResult.alternativeSubcategories,
+            subMeta.icon,
+            3
+          )
+        : [];
+    if (normalizedAlternatives.length > 0) {
+      parsedResult.alternativeSubcategories = normalizedAlternatives;
+    } else {
+      delete parsedResult.alternativeSubcategories;
+    }
+
     const finalLego = normalizeLegoMetadata(parsedResult, { isToyOrModel: isToy });
     parsedResult.legoSeries = finalLego.legoSeries;
     parsedResult.legoSetNumber = finalLego.legoSetNumber;
@@ -2518,6 +2566,7 @@ export default async function handler(req, res) {
     parsedResult.legoSetNumber = null;
     parsedResult.legoReleaseYear = null;
     parsedResult.legoInfo = null;
+    delete parsedResult.alternativeSubcategories;
   }
 
   const finalConfidence = normalizeConfidenceLevel(
@@ -2525,6 +2574,9 @@ export default async function handler(req, res) {
     parsedResult?.status
   );
   const visualCluesText = formatVisualCluesText(parsedResult?.visualClues);
+  const finalAlternatives = Array.isArray(parsedResult?.alternativeSubcategories)
+    ? parsedResult.alternativeSubcategories
+    : [];
 
   return res.status(200).json({
     result: parsedResult,
@@ -2536,6 +2588,9 @@ export default async function handler(req, res) {
     visibleText: Array.isArray(step1Normalized?.visibleText)
       ? step1Normalized.visibleText
       : [],
+    ...(finalAlternatives.length > 0
+      ? { alternativeSubcategories: finalAlternatives }
+      : {}),
     visualClues: visualCluesText,
     inputImages,
     ...(deterministicOverride ? { deterministicOverride } : {}),
