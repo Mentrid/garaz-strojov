@@ -267,6 +267,42 @@ export default function AiDiagnosticsPanel({
             </div>
           )}
 
+          {diag.deterministicOverride && (
+            <div
+              data-ai-deterministic-override="true"
+              className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1"
+            >
+              <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-sky-400">
+                Deterministická oprava kategórie
+              </span>
+              <div className="text-[0.73rem] font-bold leading-[1.35] text-ink/90 break-words">
+                {diag.deterministicOverride.targetGroup ? (
+                  <span>
+                    Skupina → <code>{diag.deterministicOverride.targetGroup}</code>
+                  </span>
+                ) : (
+                  <span>
+                    {diag.deterministicOverride.fromCategory ||
+                      diag.deterministicOverride.fromSubcategoryId}{' '}
+                    →{' '}
+                    <strong>
+                      {diag.deterministicOverride.toCategory ||
+                        diag.deterministicOverride.toSubcategoryId}
+                    </strong>
+                    {diag.deterministicOverride.toSubcategoryId
+                      ? ` (${diag.deterministicOverride.toSubcategoryId})`
+                      : ''}
+                  </span>
+                )}
+              </div>
+              {diag.deterministicOverride.reason && (
+                <span className="text-[0.71rem] font-semibold text-muted break-words">
+                  {diag.deterministicOverride.reason}
+                </span>
+              )}
+            </div>
+          )}
+
           {Array.isArray(diag.diagnosticNotes) &&
             diag.diagnosticNotes.length > 0 && (
               <div className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1">

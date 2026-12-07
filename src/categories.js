@@ -619,6 +619,304 @@ export function applyEdgeCaseMachineGuards(parsed = {}, resolvedTaxonomy = null)
   };
 }
 
+const DETERMINISTIC_TOY_BRAND_REGEX =
+  /\b(bruder|siku|lego(?:\s*(?:city|technic|duplo|creator))?|lena|dickie\s*toys|wader|majorette|matchbox|hot\s*wheels)\b/;
+
+const DETERMINISTIC_TOY_SCALE_POSITIVE_REGEX =
+  /\b(hrack\w*|maket\w*|zberatelsk\w*\s*model|plastov[ey]\s*(?:model|diely|spoj|skrutk|koles)|na\s*koberci|na\s*stole|pieskovisk\w*|detska\s*ruka)\b/;
+
+const DETERMINISTIC_TOY_SCALE_NEGATION_REGEX =
+  /\b(?:nie\s+je\s+hrack\w*|nie\s+hrack\w*|nejde\s+o\s+hrack\w*|skutocn\w*\s+(?:stroj|bager|traktor|naklad\w*|ratrak|vozidl\w*)|realn\w*\s+(?:stroj|exterier))\b/;
+
+const DETERMINISTIC_KASSBOHRER_TRAILER_REGEX =
+  /\b(naves\w*|prives\w*|cistern\w*|valnik\w*|kontajner\w*|podvalnik\w*)\b/;
+
+export const DETERMINISTIC_MODEL_CATEGORY_RULES = [
+  {
+    id: 'model-snow-groomer',
+    subcategoryId: 'sub-ratraky',
+    label: 'PistenBully / Prinoth / Kässbohrer (ratrak)',
+    match: ({ brandText, combinedText }) => {
+      if (/\b(pisten\s*bully|prinoth)\b/.test(combinedText)) {
+        return combinedText.match(/\b(pisten\s*bully|prinoth)\b/)?.[0] || 'ratrak';
+      }
+      if (
+        /\bkassbohrer\b/.test(brandText || combinedText) &&
+        !DETERMINISTIC_KASSBOHRER_TRAILER_REGEX.test(combinedText)
+      ) {
+        return 'Kässbohrer';
+      }
+      return null;
+    },
+  },
+  {
+    id: 'model-lkt-forestry',
+    subcategoryId: 'sub-lesne-stroje',
+    label: 'LKT (lesný kolesový traktor)',
+    match: ({ brandText, combinedText }) => {
+      const m =
+        brandText.match(/\blkt(?:\s*\d+[a-z]?)?\b/) ||
+        combinedText.match(/\blkt(?:\s*\d+[a-z]?)?\b/);
+      return m ? m[0].toUpperCase() : null;
+    },
+  },
+  {
+    id: 'model-locust-unc-loader',
+    subcategoryId: 'sub-nakladace',
+    label: 'Locust / UNC (šmykom riadený nakladač)',
+    match: ({ brandText, combinedText }) => {
+      const m =
+        brandText.match(/\b(?:locust|unc)(?:\s*\d+[a-z]?)?\b/) ||
+        combinedText.match(/\b(?:locust|unc)(?:\s*\d+[a-z]?)?\b/);
+      return m ? m[0] : null;
+    },
+  },
+  {
+    id: 'hybrid-ratrak',
+    subcategoryId: 'sub-ratraky',
+    label: 'Pásy + radlica na úpravu zjazdoviek (ratrak)',
+    match: ({ combinedText }) => {
+      if (/\bratrak\w*\b/.test(combinedText)) return 'ratrak';
+      if (
+        /\bpas(?:y|ov\w*)\b/.test(combinedText) &&
+        /\b(zjazdovk\w*|lyziarsk\w*\s*(?:svah|trat)\w*|uprav\w*\s*(?:zjazdov|sneh)\w*)\b/.test(
+          combinedText
+        )
+      ) {
+        return 'pásy + úprava zjazdoviek';
+      }
+      return null;
+    },
+  },
+  {
+    id: 'hybrid-snow-plow',
+    subcategoryId: 'sub-snezne-pluhy',
+    label: 'Snežná radlica alebo posýpač',
+    match: ({ combinedText }) => {
+      const m = combinedText.match(
+        /\b(snezn\w*\s*(?:radlic|pluh)\w*|radlic\w*\s*na\s*sneh\w*|posypac\w*|sypac\w*(?:\s*sol\w*)?)\b/
+      );
+      return m ? m[0] : null;
+    },
+  },
+  {
+    id: 'hybrid-backhoe-loader',
+    subcategoryId: 'sub-bagre',
+    label: 'Rýpadlo-nakladač / traktor bager',
+    match: ({ combinedText }) => {
+      if (BACKHOE_LOADER_MODEL_REGEX.test(combinedText)) {
+        return combinedText.match(BACKHOE_LOADER_MODEL_REGEX)?.[0] || 'rýpadlo-nakladač';
+      }
+      if (
+        /\b(predn\w*\s*(?:lopat|lyzic))\b/.test(combinedText) &&
+        /\b(podkop\w*|zadn\w*\s*(?:ramen|kopac|lyzic))\b/.test(combinedText)
+      ) {
+        return 'predná lyžica + zadný podkop';
+      }
+      return null;
+    },
+  },
+  {
+    id: 'hybrid-concrete-mixer',
+    subcategoryId: 'sub-miesacky-beton',
+    label: 'Miešací bubon na betón / betónpumpa',
+    match: ({ combinedText }) => {
+      const m = combinedText.match(
+        /\b(miesac\w*\s*bub(?:on|n\w*)|autodomiesavac\w*|domiesavac\w*\s*beton\w*|betonpump\w*|cerpadl\w*\s*beton\w*)\b/
+      );
+      return m ? m[0] : null;
+    },
+  },
+  {
+    id: 'hybrid-street-sweeper',
+    subcategoryId: 'sub-zametacie',
+    label: 'Zametacie kefy / čistiace vozidlo',
+    match: ({ combinedText }) => {
+      const m = combinedText.match(
+        /\b(zametac\w*\s*kef\w*|zametac\w*\s*(?:aut|vozidl)\w*|kropiac\w*\s*aut\w*)\b/
+      );
+      return m ? m[0] : null;
+    },
+  },
+];
+
+function isToyFromStep1OrStep2(step1Result = {}, step2Result = {}) {
+  if (step1Result?.isToyOrModel === true || step2Result?.isToyOrModel === true) {
+    return true;
+  }
+  const s2GroupNorm = normalizeSlovakKey(step2Result?.group);
+  if (s2GroupNorm === 'hracky' || s2GroupNorm === 'group-hracky') {
+    return true;
+  }
+
+  const brandAndMarkersNorm = normalizeSlovakKey(
+    [
+      ...(Array.isArray(step1Result?.visibleText) ? step1Result.visibleText : []),
+      step1Result?.brand,
+      step1Result?.exactName,
+      step2Result?.brand,
+      step2Result?.exactName,
+      step2Result?.toyManufacturer,
+      step2Result?.visualClues?.markingsAndLogos,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+  if (DETERMINISTIC_TOY_BRAND_REGEX.test(brandAndMarkersNorm)) {
+    return true;
+  }
+
+  const scaleNorm = normalizeSlovakKey(
+    [
+      step1Result?.scaleAssessment,
+      step1Result?.visualCues?.environment,
+      step2Result?.visualClues?.environmentAndScale,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+  if (!scaleNorm) return false;
+
+  const cleanedScale = scaleNorm.replace(
+    new RegExp(DETERMINISTIC_TOY_SCALE_NEGATION_REGEX.source, 'g'),
+    ''
+  );
+  return DETERMINISTIC_TOY_SCALE_POSITIVE_REGEX.test(cleanedScale);
+}
+
+/**
+ * Deterministický post-processing kategórie po Kroku 2 na základe dôkazov z Kroku 1
+ * (`visibleText`, `brand`, `visualCues`, `scaleAssessment`) a výstupu Kroku 2.
+ *
+ * - Hračky (`isToyOrModel === true` alebo hračkárske znaky zo `scaleAssessment`) vždy zostávajú
+ *   v skupine `group-hracky` a nikdy sa neprepíšu na skutočný stroj.
+ * - Pri skutočných strojoch aplikuje slovník jednoznačných značiek/modelov (`PistenBully`,
+ *   `Prinoth`, `Kässbohrer`, `LKT`, `Locust`, `UNC`) a prioritné pravidlá pre hraničné/hybridné stroje.
+ */
+export function applyDeterministicCategoryRules(step1Result = {}, step2Result = {}) {
+  const s1 = step1Result && typeof step1Result === 'object' ? step1Result : {};
+  const s2 = step2Result && typeof step2Result === 'object' ? step2Result : {};
+
+  const currentTax = normalizeTaxonomyPair(
+    s2.group,
+    s2.category,
+    [s2.exactName, s1.machineType, s1.brand].filter(Boolean).join(' ')
+  );
+
+  const isToy = isToyFromStep1OrStep2(s1, s2);
+  if (isToy) {
+    const correctedToToy = s2.isToyOrModel !== true;
+    const appliedRule = correctedToToy
+      ? {
+          ruleId: 'toy-group-guard',
+          fromGroup: currentTax.group,
+          fromCategory: currentTax.category,
+          fromSubcategoryId: currentTax.subcategoryIcon,
+          toGroup: currentTax.group,
+          toCategory: currentTax.category,
+          toSubcategoryId: currentTax.subcategoryIcon,
+          targetGroup: TOYS_GROUP.icon,
+          reason: 'Hračkárske znaky z Kroku 1 / scaleAssessment → skupina group-hracky',
+        }
+      : null;
+
+    return {
+      group: currentTax.group,
+      category: currentTax.category,
+      subcategoryId: currentTax.subcategoryIcon,
+      groupIcon: TOYS_GROUP.icon,
+      effectiveGroup: TOYS_GROUP.icon,
+      isToyOrModel: true,
+      appliedRule,
+      diagnosticNote: appliedRule
+        ? `Deterministická oprava kategórie: označené ako hračka (${TOYS_GROUP.icon}) [${appliedRule.reason}]`
+        : null,
+    };
+  }
+
+  const brandText = normalizeSlovakKey(
+    [
+      ...(Array.isArray(s1.visibleText) ? s1.visibleText : []),
+      s1.brand,
+      s1.model,
+      s1.exactName,
+      s2.brand,
+      s2.model,
+      s2.exactName,
+      s2.name,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+
+  const cueText = normalizeSlovakKey(
+    [
+      s1.machineType,
+      s1.visualCues?.chassis,
+      s1.visualCues?.workTool,
+      s1.visualCues?.environment,
+      s1.visualNotes,
+      s2.detectedObjectLabel,
+      s2.shortDescription,
+      s2.visualClues?.markingsAndLogos,
+      s2.visualClues?.chassisAndWorkPart,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+
+  const combinedText = [brandText, cueText].filter(Boolean).join(' ');
+
+  for (const rule of DETERMINISTIC_MODEL_CATEGORY_RULES) {
+    const matchedToken = rule.match({ brandText, cueText, combinedText, step1: s1, step2: s2 });
+    if (!matchedToken) continue;
+
+    const targetSub = SUB_BY_NORM.get(normalizeSlovakKey(rule.subcategoryId));
+    if (!targetSub) continue;
+
+    const changed =
+      targetSub.groupId !== currentTax.group || targetSub.name !== currentTax.category;
+
+    const appliedRule = changed
+      ? {
+          ruleId: rule.id,
+          matchedToken: String(matchedToken),
+          fromGroup: currentTax.group,
+          fromCategory: currentTax.category,
+          fromSubcategoryId: currentTax.subcategoryIcon,
+          toGroup: targetSub.groupId,
+          toCategory: targetSub.name,
+          toSubcategoryId: targetSub.icon,
+          reason: `${rule.label} (zhoda: "${matchedToken}")`,
+        }
+      : null;
+
+    return {
+      group: targetSub.groupId,
+      category: targetSub.name,
+      subcategoryId: targetSub.icon,
+      groupIcon: targetSub.groupIcon,
+      effectiveGroup: targetSub.groupId,
+      isToyOrModel: false,
+      appliedRule,
+      diagnosticNote: appliedRule
+        ? `Deterministická oprava kategórie: ${currentTax.category} (${currentTax.subcategoryIcon}) → ${targetSub.name} (${targetSub.icon}) [${appliedRule.reason}]`
+        : null,
+    };
+  }
+
+  return {
+    group: currentTax.group,
+    category: currentTax.category,
+    subcategoryId: currentTax.subcategoryIcon,
+    groupIcon: currentTax.groupIcon,
+    effectiveGroup: currentTax.group,
+    isToyOrModel: false,
+    appliedRule: null,
+    diagnosticNote: null,
+  };
+}
+
 /**
  * Opraví nesprávny tvar „traktorbagor“ (vrátane skloňovania) na správny slovenský tvar „traktor bager“.
  */
@@ -932,8 +1230,29 @@ function normalizeVisibleTextList(raw) {
   return out;
 }
 
+function normalizeDeterministicOverride(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const ruleId = String(raw.ruleId || '').trim();
+  const reason = String(raw.reason || '').trim();
+  if (!ruleId && !reason) return null;
+  const fromCategory = String(raw.fromCategory || '').trim();
+  const fromSubcategoryId = String(raw.fromSubcategoryId || '').trim();
+  const toCategory = String(raw.toCategory || '').trim();
+  const toSubcategoryId = String(raw.toSubcategoryId || '').trim();
+  const targetGroup = String(raw.targetGroup || '').trim();
+  return {
+    ...(ruleId ? { ruleId } : {}),
+    ...(fromCategory ? { fromCategory } : {}),
+    ...(fromSubcategoryId ? { fromSubcategoryId } : {}),
+    ...(toCategory ? { toCategory } : {}),
+    ...(toSubcategoryId ? { toSubcategoryId } : {}),
+    ...(targetGroup ? { targetGroup } : {}),
+    ...(reason ? { reason } : {}),
+  };
+}
+
 /**
- * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `confidenceBreakdown`, `visibleText`, `visualClues`, `rebrickableStatus`, `inputImages`)
+ * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `confidenceBreakdown`, `visibleText`, `visualClues`, `rebrickableStatus`, `inputImages`, `deterministicOverride`)
  * z objektu odpovede API, draftu alebo uloženého stroja/fotografie.
  * Ak záznam nemá diagnostické údaje (napr. staršie stroje pred pridaním funkcie), vráti `null`.
  */
@@ -991,6 +1310,12 @@ export function normalizeAiDiagnostics(source) {
     base.inputImages ?? source.inputImages ?? source.pipeline?.inputImages
   );
 
+  const deterministicOverride = normalizeDeterministicOverride(
+    base.deterministicOverride ??
+      source.deterministicOverride ??
+      source.pipeline?.deterministicOverride
+  );
+
   return {
     modelUsed: modelUsed || 'neznámy model',
     escalated: Boolean(base.escalated ?? source.escalated),
@@ -1002,6 +1327,7 @@ export function normalizeAiDiagnostics(source) {
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     ...(rebrickableStatus ? { rebrickableStatus } : {}),
     ...(inputImages ? { inputImages } : {}),
+    ...(deterministicOverride ? { deterministicOverride } : {}),
   };
 }
 

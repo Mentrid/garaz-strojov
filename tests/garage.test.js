@@ -24,6 +24,7 @@ import {
   getWorkStatSpecForCategory,
   normalizeMachineStats,
   applyEdgeCaseMachineGuards,
+  applyDeterministicCategoryRules,
   formatVisualCluesText,
   normalizeAiDiagnostics,
   formatLegoInfo,
@@ -106,6 +107,7 @@ import {
 import identifyHandler, {
   DAILY_LIMIT,
   ESCALATION_CONFIDENCE_THRESHOLD,
+  STEP2_MAX_OUTPUT_TOKENS,
   normalizeConfidenceLevel,
   normalizeStep1Confidence,
   normalizeStep1Output,
@@ -116,6 +118,7 @@ import identifyHandler, {
   sanitizeRebrickableApiKey,
   estimateBase64Kb,
   buildStep1VisionPrompt,
+  buildStep2EnrichmentPrompt,
   STEP1_VISION_SCHEMA,
 } from '../api/identify.js';
 
@@ -4498,6 +4501,362 @@ test('api/identify.js enforces Step 2 anti-hallucination when brandConfidence/mo
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
   }
 });
+
+test('applyDeterministicCategoryRules enforces unambiguous model dictionary, hybrid priorities, and never overwrites toys in group-hracky', () => {
+  // 1. PistenBully / Prinoth / Kässbohrer -> sub-ratraky
+  const pisten = applyDeterministicCategoryRules(
+    {
+      isToyOrModel: false,
+      visibleText: ['PistenBully', '600'],
+      brand: 'PistenBully',
+      scaleAssessment: 'Skutočný ratrak na zjazdovke.',
+    },
+    { group: 'stavba', category: 'Buldozéry', isToyOrModel: false, exactName: 'PistenBully 600' }
+  );
+  assert.equal(pisten.group, 'mesto-zima');
+  assert.equal(pisten.category, 'Ratraky a horské stroje');
+  assert.equal(pisten.subcategoryId, 'sub-ratraky');
+  assert.equal(pisten.isToyOrModel, false);
+  assert.ok(pisten.appliedRule);
+  assert.match(pisten.diagnosticNote, /Deterministická oprava kategórie/);
+
+  const prinoth = applyDeterministicCategoryRules(
+    { isToyOrModel: false, visibleText: ['PRINOTH'], brand: 'Prinoth' },
+    { group: 'mesto-zima', category: 'Snežné pluhy a sypače', isToyOrModel: false }
+  );
+  assert.equal(prinoth.subcategoryId, 'sub-ratraky');
+  assert.ok(prinoth.appliedRule);
+
+  const kassbohrer = applyDeterministicCategoryRules(
+    { isToyOrModel: false, visibleText: ['Kässbohrer'], brand: 'Kässbohrer' },
+    { group: 'stavba', category: 'Špeciálne stroje', isToyOrModel: false }
+  );
+  assert.equal(kassbohrer.subcategoryId, 'sub-ratraky');
+
+  // 2. LKT -> sub-lesne-stroje
+  const lkt = applyDeterministicCategoryRules(
+    {
+      isToyOrModel: false,
+      visibleText: ['LKT', '81'],
+      brand: 'LKT',
+      scaleAssessment: 'Skutočný stroj v lese.',
+    },
+    { group: 'pole-les', category: 'Traktory', isToyOrModel: false, exactName: 'LKT 81' }
+  );
+  assert.equal(lkt.group, 'pole-les');
+  assert.equal(lkt.category, 'Lesné stroje');
+  assert.equal(lkt.subcategoryId, 'sub-lesne-stroje');
+  assert.ok(lkt.appliedRule);
+
+  // 3. Locust / UNC -> sub-nakladace
+  const locust = applyDeterministicCategoryRules(
+    { isToyOrModel: false, visibleText: ['LOCUST 752'], brand: 'Locust' },
+    { group: 'stavba', category: 'Bagre', isToyOrModel: false }
+  );
+  assert.equal(locust.group, 'stavba');
+  assert.equal(locust.category, 'Nakladače');
+  assert.equal(locust.subcategoryId, 'sub-nakladace');
+  assert.ok(locust.appliedRule);
+
+  const unc = applyDeterministicCategoryRules(
+    { isToyOrModel: false, visibleText: ['UNC 060'], brand: 'UNC' },
+    { group: 'stavba', category: 'Špeciálne stroje', isToyOrModel: false }
+  );
+  assert.equal(unc.subcategoryId, 'sub-nakladace');
+
+  // 4. Hybrid priority: tractor / Multicar with snow plow -> sub-snezne-pluhy
+  const multicarPlow = applyDeterministicCategoryRules(
+    {
+      isToyOrModel: false,
+      visibleText: ['MULTICAR'],
+      brand: 'Multicar',
+      visualCues: {
+        chassis: 'kolesá (2 nápravy)',
+        workTool: 'predná snežná radlica a zadný posýpač soli',
+        environment: 'zasnežená cesta',
+      },
+      scaleAssessment: 'Skutočné komunálne vozidlo na ceste.',
+    },
+    { group: 'pole-les', category: 'Traktory', isToyOrModel: false }
+  );
+  assert.equal(multicarPlow.group, 'mesto-zima');
+  assert.equal(multicarPlow.category, 'Snežné pluhy a sypače');
+  assert.equal(multicarPlow.subcategoryId, 'sub-snezne-pluhy');
+  assert.ok(multicarPlow.appliedRule);
+
+  // 5. Hybrid priority: street sweeper with brushes -> sub-zametacie
+  const sweeper = applyDeterministicCategoryRules(
+    {
+      isToyOrModel: false,
+      visualCues: { workTool: 'predné zametacie kefy' },
+    },
+    { group: 'nakladiaky', category: 'Kamióny a valníky', isToyOrModel: false }
+  );
+  assert.equal(sweeper.subcategoryId, 'sub-zametacie');
+
+  // 6. Toy MUST stay in group-hracky and NEVER get overwritten to real machine (even Bruder PistenBully or LEGO LKT!)
+  const toyPisten = applyDeterministicCategoryRules(
+    {
+      isToyOrModel: true,
+      visibleText: ['BRUDER', 'PistenBully'],
+      brand: 'Bruder',
+      scaleAssessment: 'Plastová hračka na koberci v detskej izbe.',
+    },
+    { group: 'stavba', category: 'Buldozéry', isToyOrModel: true, exactName: 'Bruder PistenBully' }
+  );
+  assert.equal(toyPisten.isToyOrModel, true);
+  assert.equal(toyPisten.groupIcon, 'group-hracky');
+  assert.equal(toyPisten.effectiveGroup, 'group-hracky');
+  assert.equal(toyPisten.appliedRule, null);
+
+  // Even if Step 2 forgot isToyOrModel=true while Step 1 scaleAssessment indicates a toy -> guarded to group-hracky
+  const scaleToyGuard = applyDeterministicCategoryRules(
+    {
+      isToyOrModel: false,
+      visibleText: ['LKT'],
+      scaleAssessment: 'Plastová hračka na pieskovisku, viditeľné hrubé plastové spoje.',
+    },
+    { group: 'pole-les', category: 'Traktory', isToyOrModel: false }
+  );
+  assert.equal(scaleToyGuard.isToyOrModel, true);
+  assert.equal(scaleToyGuard.effectiveGroup, 'group-hracky');
+  assert.ok(scaleToyGuard.appliedRule);
+  assert.equal(scaleToyGuard.appliedRule.targetGroup, 'group-hracky');
+});
+
+test('Step 2 prompt includes compact hybrid priority table, caps maxOutputTokens with thinkingLevel low, and api/identify.js records deterministic override in diagnostics', async () => {
+  // 1. Prompt verification (compact, includes subcategoryId priority table)
+  const step2Prompt = buildStep2EnrichmentPrompt({
+    isToyOrModel: false,
+    machineType: 'lesný kolesový traktor',
+    brand: 'LKT',
+    model: '81',
+    exactName: 'LKT 81',
+    confidence: 'high',
+    confidenceBreakdown: {
+      typeConfidence: 'high',
+      brandConfidence: 'high',
+      modelConfidence: 'high',
+    },
+    visibleText: ['LKT', '81'],
+    visualCues: {
+      chassis: 'kolesá',
+      workTool: 'navijak a lesný štít',
+      dominantColor: 'oranžová',
+      environment: 'les',
+    },
+    scaleAssessment: 'Skutočný stroj v lese.',
+  });
+  for (const token of [
+    'sub-snezne-pluhy',
+    'sub-ratraky',
+    'sub-bagre',
+    'sub-miesacky-beton',
+    'sub-zametacie',
+    'group-hracky',
+    'sub-lesne-stroje',
+    'sub-nakladace',
+  ]) {
+    assert.ok(step2Prompt.includes(token), `Expected Step 2 prompt to contain "${token}"`);
+  }
+
+  // 2. End-to-end api/identify.js call: Step 1 identifies LKT 81, Step 2 misclassifies as Traktory ->
+  // deterministic post-processing corrects to Lesné stroje (sub-lesne-stroje) and logs diagnostics.
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-step2-opt-key-123';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader: (k, v) => {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  const responses = [
+    {
+      visibleText: ['LKT', '81'],
+      visualCues: {
+        chassis: 'kolesá (kĺbový 4×4)',
+        workTool: 'lesný navijak a radlica',
+        dominantColor: 'oranžová',
+        environment: 'lesná cesta',
+      },
+      scaleAssessment: 'Skutočný stroj na lesnej ceste.',
+      confidence: {
+        typeConfidence: 'high',
+        brandConfidence: 'high',
+        modelConfidence: 'high',
+      },
+      isMachine: true,
+      isToyOrModel: false,
+      machineType: 'lesný kolesový traktor',
+      brand: 'LKT',
+      model: '81',
+      exactName: 'LKT 81',
+      visualNotes: 'Oranžový lesný traktor LKT 81 s navijakom.',
+    },
+    {
+      visualClues: {
+        markingsAndLogos: 'LKT, 81',
+        colorSchemeAndDesign: 'Oranžová kabína LKT',
+        chassisAndWorkPart: 'Kĺbové kolesá 4×4 a lesný navijak',
+        environmentAndScale: 'Skutočný stroj v lese',
+      },
+      brand: 'LKT',
+      model: '81',
+      name: 'LKT 81',
+      exactName: 'LKT 81',
+      status: 'ok',
+      confidence: 'high',
+      retryHint: '',
+      isMachine: true,
+      group: 'pole-les',
+      category: 'Traktory',
+      isToyOrModel: false,
+      isExactReplica: false,
+      originalMachineName: '',
+      toyManufacturer: '',
+      toyDimensions: '',
+      legoSeries: null,
+      legoSetNumber: null,
+      legoReleaseYear: null,
+      legoInfo: null,
+      detectedObjectLabel: 'lesný kolesový traktor',
+      categoryEmoji: '🚜',
+      colorName: 'oranžová',
+      colorHex: '#EA580C',
+      shortDescription: 'Silný lesný traktor LKT 81 ťahá kmene stromov z lesa!',
+      detailedDescription: 'Má silný navijak a prejde aj cez hlboké blato.',
+      chassis: 'Kolesový 4×4',
+      weight: '7,2 t',
+      capacityOrReach: '80 m',
+      stats: [
+        { label: 'Výkon motora', value: '98 HP', stars: 3 },
+        { label: 'Hmotnosť', value: '7,2 t', stars: 3 },
+        { label: 'Ťažná sila', value: '8 t', stars: 4 },
+      ],
+    },
+  ];
+
+  let idx = 0;
+  let capturedStep2Request = null;
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'step2-opt-tester', email: 'ipistej@gmail.com' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      const reqBody = JSON.parse(init?.body || '{}');
+      if (idx === 1) {
+        capturedStep2Request = reqBody;
+      }
+      const next = responses[idx++];
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify(next) }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${u}`);
+  };
+
+  try {
+    const res = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      res
+    );
+
+    assert.equal(res.out.statusCode, 200);
+    // Step 2 speed & purity checks
+    assert.ok(capturedStep2Request);
+    const step2Parts = capturedStep2Request.contents?.[0]?.parts || [];
+    assert.equal(step2Parts.filter((p) => Boolean(p?.inlineData)).length, 0);
+    assert.equal(
+      capturedStep2Request.generationConfig?.thinkingConfig?.thinkingLevel,
+      'low'
+    );
+    assert.equal(
+      capturedStep2Request.generationConfig?.maxOutputTokens,
+      STEP2_MAX_OUTPUT_TOKENS
+    );
+
+    // Deterministic override corrected Traktory -> Lesné stroje and updated category emoji
+    assert.equal(res.out.body.result.group, 'pole-les');
+    assert.equal(res.out.body.result.category, 'Lesné stroje');
+    assert.equal(res.out.body.result.categoryEmoji, '🌲');
+    assert.equal(res.out.body.result.stats.length, 3);
+    assert.equal(res.out.body.result.stats[2].key, 'work');
+    assert.equal(res.out.body.deterministicOverride?.toSubcategoryId, 'sub-lesne-stroje');
+    assert.equal(res.out.body.deterministicOverride?.fromSubcategoryId, 'sub-traktory');
+    assert.ok(
+      (res.out.body.diagnosticNotes || []).some((n) =>
+        /Deterministická oprava kategórie/.test(n)
+      )
+    );
+
+    // Diagnostics normalization & AiDiagnosticsPanel rendering check
+    const diag = normalizeAiDiagnostics({
+      modelUsed: 'gemini-4-neon',
+      confidence: 'high',
+      deterministicOverride: res.out.body.deterministicOverride,
+      visualClues: 'Nápisy a logá: LKT, 81',
+    });
+    assert.equal(diag.deterministicOverride?.toSubcategoryId, 'sub-lesne-stroje');
+
+    const diagPanelSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+      'utf8'
+    );
+    assert.match(diagPanelSrc, /data-ai-deterministic-override/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+  }
+});
+
 
 
 

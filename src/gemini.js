@@ -814,6 +814,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
   const resolvedVisibleText = Array.isArray(extra?.visibleText)
     ? extra.visibleText
     : null;
+  const resolvedDeterministicOverride = extra?.deterministicOverride || null;
   const aiDiagnostics = normalizeAiDiagnostics({
     modelUsed: resolvedModelUsed,
     escalated: resolvedEscalated,
@@ -834,6 +835,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
       ? { rebrickableStatus: resolvedRebrickableStatus }
       : {}),
     ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
+    ...(resolvedDeterministicOverride
+      ? { deterministicOverride: resolvedDeterministicOverride }
+      : {}),
   });
 
   return {
@@ -856,6 +860,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
       ? { rebrickableStatus: resolvedRebrickableStatus }
       : {}),
     ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
+    ...(resolvedDeterministicOverride
+      ? { deterministicOverride: resolvedDeterministicOverride }
+      : {}),
     ...(aiDiagnostics ? { aiDiagnostics } : {}),
     retryHint,
     isMachine,
@@ -1053,6 +1060,10 @@ async function identifyViaServerEndpoint(
       : Array.isArray(payload?.pipeline?.step1?.visibleText)
       ? payload.pipeline.step1.visibleText
       : null;
+    const resolvedDeterministicOverride =
+      payload?.deterministicOverride ||
+      payload?.pipeline?.deterministicOverride ||
+      null;
 
     return normalizeParsedMachine(
       payload.result,
@@ -1071,6 +1082,9 @@ async function identifyViaServerEndpoint(
         visualClues: payload?.visualClues,
         rebrickableStatus: payload?.pipeline?.rebrickable?.status || null,
         ...(resolvedInputImages ? { inputImages: resolvedInputImages } : {}),
+        ...(resolvedDeterministicOverride
+          ? { deterministicOverride: resolvedDeterministicOverride }
+          : {}),
         ...(Array.isArray(payload?.diagnosticNotes) &&
         payload.diagnosticNotes.length > 0
           ? { diagnosticNotes: payload.diagnosticNotes }
