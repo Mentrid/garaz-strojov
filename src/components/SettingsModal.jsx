@@ -254,8 +254,8 @@ export default function SettingsModal({
                     ? 'Vlastný kľúč (∞)'
                     : settingsQuota?.unlimited
                     ? 'Neobmedzene (∞)'
-                    : `${settingsQuota?.remaining ?? 100} / ${
-                        settingsQuota?.limit ?? 100
+                    : `${settingsQuota?.remaining ?? 10} / ${
+                        settingsQuota?.limit ?? 10
                       }`}
                 </span>
               </div>
@@ -263,7 +263,7 @@ export default function SettingsModal({
           ) : (
             <>
               <div className="text-[0.78rem] font-extrabold text-muted uppercase tracking-[0.04em]">
-                Google účet a ukladanie dát (100 AI rozpoznaní / deň)
+                Google účet a ukladanie dát (10 AI rozpoznaní / deň)
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -331,7 +331,7 @@ export default function SettingsModal({
             }`}
           >
             {syncInfo?.message ||
-              'Po prihlásení získavaš ukladanie v cloude a 100 AI rozpoznaní strojov denne zdarma bez zadávania API kľúča.'}
+              'Po prihlásení získavaš ukladanie v cloude a 10 AI rozpoznaní strojov denne zdarma bez zadávania API kľúča.'}
           </div>
 
           {authError && (

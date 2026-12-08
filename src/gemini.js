@@ -23,7 +23,7 @@ const MODELS_CACHE_STORAGE = 'garaz_gemini_models_cache';
 const QUOTA_CACHE_STORAGE = 'garaz_daily_quota_cache';
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 export const MIN_API_KEY_LENGTH = 20;
-export const DEFAULT_DAILY_LIMIT = 100;
+export const DEFAULT_DAILY_LIMIT = 10;
 export const UNLIMITED_ACCOUNT_EMAIL = 'ipistej@gmail.com';
 
 // Primary model: gemini-4-neon

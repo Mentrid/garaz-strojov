@@ -19,7 +19,7 @@ import {
   normalizeLegoMetadata,
 } from '../src/categories.js';
 
-export const DAILY_LIMIT = 100;
+export const DAILY_LIMIT = 10;
 const UNLIMITED_EMAIL = 'ipistej@gmail.com';
 const DEFAULT_PROJECT_ID = firebaseConfig.projectId || 'garaz-strojov';
 const IDENTITY_TOOLKIT_LOOKUP_URL =
@@ -2654,7 +2654,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // Enforce daily limit (100 requests/day on Tier 1 unless ipistej@gmail.com or 1 validated free ambiguity retry)
+  // Enforce daily limit (10 requests/day unless ipistej@gmail.com or 1 validated free ambiguity retry)
   if (!isUnlimited && !freeRetryGranted && currentCount >= DAILY_LIMIT) {
     return res.status(429).json({
       error: `Vyčerpal si denný limit ${DAILY_LIMIT} AI rozpoznaní. Skús to znova zajtra alebo vlož vlastný API kľúč v nastaveniach.`,

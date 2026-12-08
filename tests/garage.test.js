@@ -697,7 +697,7 @@ test('shouldEscalateToProModel triggers on low confidence or missing/rental bran
 
   // Confidence < 0.85 (numeric 0.84 or "medium" or "low") -> ESCALATE
   assert.equal(ESCALATION_CONFIDENCE_THRESHOLD, 0.85);
-  assert.equal(DAILY_LIMIT, 100);
+  assert.equal(DAILY_LIMIT, 10);
   assert.equal(
     shouldEscalateToProModel({
       status: 'ok',
@@ -965,7 +965,7 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     assert.equal(resA.out.body.modelUsed, 'gemini-4-neon');
     assert.equal(resA.out.body.usedModel, 'gemini-4-neon');
     assert.equal(resA.out.body.escalated, false);
-    assert.equal(resA.out.body.limit, 100);
+    assert.equal(resA.out.body.limit, 10);
     assert.equal(resA.out.body.confidence, 'high');
     assert.match(resA.out.body.visualClues, /Nápisy a logá: Takeuchi TB216/);
     assert.equal(resA.out.body.result.exactName, 'Takeuchi TB216');
