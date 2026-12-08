@@ -1529,6 +1529,12 @@ export function normalizeAiDiagnostics(source) {
       rawRbObj?.rateLimited ??
       (rebrickableStatus === 'rate_limited')
   );
+  const rebrickableLocalHit = Boolean(
+    base.rebrickableLocalHit ??
+      source.rebrickableLocalHit ??
+      rawRbObj?.localCatalogHit ??
+      (rawRbObj?.method === 'local_catalog')
+  );
   const rebrickableCacheHit = Boolean(
     base.rebrickableCacheHit ??
       source.rebrickableCacheHit ??
@@ -1582,6 +1588,7 @@ export function normalizeAiDiagnostics(source) {
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     ...(rebrickableStatus ? { rebrickableStatus } : {}),
     ...(rebrickableRateLimited ? { rebrickableRateLimited: true } : {}),
+    ...(rebrickableLocalHit ? { rebrickableLocalHit: true } : {}),
     ...(rebrickableCacheHit ? { rebrickableCacheHit: true } : {}),
     ...(rebrickableMethod ? { rebrickableMethod } : {}),
     ...(rebrickableFilters ? { rebrickableFilters } : {}),

@@ -1,7 +1,8 @@
 {
   "functions": {
     "api/identify.js": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "api/_data/lego-catalog.json"
     }
   },
   "headers": [

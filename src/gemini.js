@@ -880,6 +880,7 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
       ? { rebrickableStatus: resolvedRebrickableStatus }
       : {}),
     ...(extra?.rebrickableRateLimited ? { rebrickableRateLimited: true } : {}),
+    ...(extra?.rebrickableLocalHit ? { rebrickableLocalHit: true } : {}),
     ...(extra?.rebrickableCacheHit ? { rebrickableCacheHit: true } : {}),
     ...(extra?.rebrickableMethod ? { rebrickableMethod: extra.rebrickableMethod } : {}),
     ...(extra?.rebrickableFilters ? { rebrickableFilters: extra.rebrickableFilters } : {}),
@@ -1277,6 +1278,9 @@ async function identifyViaServerEndpoint(
         rebrickableStatus: payload?.pipeline?.rebrickable?.status || null,
         ...(payload?.pipeline?.rebrickable?.rateLimited
           ? { rebrickableRateLimited: true }
+          : {}),
+        ...(payload?.pipeline?.rebrickable?.localCatalogHit
+          ? { rebrickableLocalHit: true }
           : {}),
         ...(payload?.pipeline?.rebrickable?.cacheHit
           ? { rebrickableCacheHit: true }

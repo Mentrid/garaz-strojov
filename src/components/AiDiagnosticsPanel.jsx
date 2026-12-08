@@ -285,6 +285,7 @@ export default function AiDiagnosticsPanel({
 
           {(diag.rebrickableStatus ||
             diag.rebrickableRateLimited ||
+            diag.rebrickableLocalHit ||
             diag.rebrickableCacheHit) && (
             <div
               data-ai-rebrickable="true"
@@ -302,6 +303,14 @@ export default function AiDiagnosticsPanel({
                   Rebrickable katalóg
                 </span>
                 <div className="inline-flex items-center gap-1 flex-wrap justify-end">
+                  {diag.rebrickableLocalHit && (
+                    <span
+                      data-ai-rebrickable-local-hit="true"
+                      className="px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/40 text-[0.66rem] font-black"
+                    >
+                      Lokálny katalóg ✓
+                    </span>
+                  )}
                   {diag.rebrickableCacheHit && (
                     <span
                       data-ai-rebrickable-cache-hit="true"

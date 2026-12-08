@@ -432,8 +432,10 @@ async function runGoldenLego60498Check() {
   const origFetch = globalThis.fetch;
   const prevGeminiKey = process.env.GEMINI_API_KEY;
   const prevRbKey = process.env.REBRICKABLE_API_KEY;
+  const prevLocalDisabled = process.env.LEGO_LOCAL_CATALOG_DISABLED;
   process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || 'golden-test-gemini-key';
   process.env.REBRICKABLE_API_KEY = process.env.REBRICKABLE_API_KEY || 'golden-test-rb-key';
+  process.env.LEGO_LOCAL_CATALOG_DISABLED = '1';
 
   let sawGoogleSearchTool = false;
   let sawRebrickableVerify60498 = false;
@@ -654,6 +656,8 @@ async function runGoldenLego60498Check() {
     else process.env.GEMINI_API_KEY = prevGeminiKey;
     if (prevRbKey === undefined) delete process.env.REBRICKABLE_API_KEY;
     else process.env.REBRICKABLE_API_KEY = prevRbKey;
+    if (prevLocalDisabled === undefined) delete process.env.LEGO_LOCAL_CATALOG_DISABLED;
+    else process.env.LEGO_LOCAL_CATALOG_DISABLED = prevLocalDisabled;
   }
 
   const b = mockResState.body;

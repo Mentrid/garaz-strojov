@@ -135,6 +135,7 @@ import identifyHandler, {
   REQUEST_BUDGET_MS,
   REBRICKABLE_MIN_INTERVAL_MS,
   REBRICKABLE_MAX_SEARCH_REQUESTS,
+  LEGO_CATALOG_CACHE_COLLECTION,
   LEGO_WEB_SEARCH_FALLBACK_MODEL,
   LEGO_WEB_SEARCH_MIN_REMAINING_MS,
   STEP2_BUDGET_RESERVE_MS,
@@ -145,8 +146,16 @@ import identifyHandler, {
   buildRebrickablePartDetailsUrl,
   buildRebrickableSetPartsUrl,
   lookupRebrickableSetsByElementOrPart,
+  lookupRebrickableCatalog,
+  verifyLegoWebSearchWithRebrickable,
+  loadLocalLegoCatalog,
+  findInLocalLegoCatalog,
+  setLocalLegoCatalogForTests,
+  resetLocalLegoCatalogForTests,
   readRebrickableSetCache,
   writeRebrickableSetCache,
+  readLegoCatalogCache,
+  writeLegoCatalogCache,
   normalizeConfidenceLevel,
   normalizeStep1Confidence,
   normalizeStep1Output,
@@ -162,6 +171,7 @@ import identifyHandler, {
   buildStep2ResponseSchema,
   STEP1_VISION_SCHEMA,
 } from '../api/identify.js';
+import { buildCatalogSetsFromCsv } from '../scripts/sync-lego-catalog.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -1770,10 +1780,12 @@ test('api/identify.js two-step pipeline propagates LEGO series/year without hall
   const prevApiKey = process.env.GEMINI_API_KEY;
   const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
   const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+  const prevLocalDisabled = process.env.LEGO_LOCAL_CATALOG_DISABLED;
 
   process.env.GEMINI_API_KEY = 'test-gemini-key-1234567890';
   process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
   process.env.GEMINI_RETRY_DELAY_MS = '0';
+  process.env.LEGO_LOCAL_CATALOG_DISABLED = '1';
 
   const makeRes = () => {
     const out = { statusCode: 200, headers: {}, body: null };
@@ -2028,6 +2040,8 @@ test('api/identify.js two-step pipeline propagates LEGO series/year without hall
     else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
     if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
+    if (prevLocalDisabled === undefined) delete process.env.LEGO_LOCAL_CATALOG_DISABLED;
+    else process.env.LEGO_LOCAL_CATALOG_DISABLED = prevLocalDisabled;
   }
 });
 
@@ -2037,10 +2051,12 @@ test('api/identify.js Step 1b Rebrickable catalog lookup resolves direct set + p
   const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
   const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
   const prevRebrickableKey = process.env.REBRICKABLE_API_KEY;
+  const prevLocalDisabled = process.env.LEGO_LOCAL_CATALOG_DISABLED;
 
   process.env.GEMINI_API_KEY = 'test-gemini-key-1234567890';
   process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
   process.env.GEMINI_RETRY_DELAY_MS = '0';
+  process.env.LEGO_LOCAL_CATALOG_DISABLED = '1';
 
   const makeRes = () => {
     const out = { statusCode: 200, headers: {}, body: null };
@@ -2546,6 +2562,8 @@ test('api/identify.js Step 1b Rebrickable catalog lookup resolves direct set + p
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
     if (prevRebrickableKey === undefined) delete process.env.REBRICKABLE_API_KEY;
     else process.env.REBRICKABLE_API_KEY = prevRebrickableKey;
+    if (prevLocalDisabled === undefined) delete process.env.LEGO_LOCAL_CATALOG_DISABLED;
+    else process.env.LEGO_LOCAL_CATALOG_DISABLED = prevLocalDisabled;
   }
 });
 
@@ -2568,10 +2586,12 @@ test('sanitizeRebrickableApiKey cleans quotes/whitespace/key prefixes and api/id
   const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
   const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
   const prevRebrickableKey = process.env.REBRICKABLE_API_KEY;
+  const prevLocalDisabled = process.env.LEGO_LOCAL_CATALOG_DISABLED;
 
   process.env.GEMINI_API_KEY = 'test-gemini-key-1234567890';
   process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
   process.env.GEMINI_RETRY_DELAY_MS = '0';
+  process.env.LEGO_LOCAL_CATALOG_DISABLED = '1';
 
   const makeRes = () => {
     const out = { statusCode: 200, headers: {}, body: null };
@@ -2775,6 +2795,8 @@ test('sanitizeRebrickableApiKey cleans quotes/whitespace/key prefixes and api/id
     else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
     if (prevRebrickableKey === undefined) delete process.env.REBRICKABLE_API_KEY;
     else process.env.REBRICKABLE_API_KEY = prevRebrickableKey;
+    if (prevLocalDisabled === undefined) delete process.env.LEGO_LOCAL_CATALOG_DISABLED;
+    else process.env.LEGO_LOCAL_CATALOG_DISABLED = prevLocalDisabled;
   }
 });
 
@@ -7313,11 +7335,13 @@ test('LEGO Google Search grounding extracts XXXXX-1 set numbers, double-verifies
     REBRICKABLE_API_KEY: process.env.REBRICKABLE_API_KEY,
     LEGO_WEB_SEARCH_TIMEOUT_MS: process.env.LEGO_WEB_SEARCH_TIMEOUT_MS,
     GEMINI_RETRY_DELAY_MS: process.env.GEMINI_RETRY_DELAY_MS,
+    LEGO_LOCAL_CATALOG_DISABLED: process.env.LEGO_LOCAL_CATALOG_DISABLED,
   };
   process.env.GEMINI_API_KEY = 'test-gemini-key-lego-web';
   process.env.REBRICKABLE_API_KEY = 'test-rebrickable-key-lego-web';
   process.env.LEGO_WEB_SEARCH_TIMEOUT_MS = '2500';
   process.env.GEMINI_RETRY_DELAY_MS = '0';
+  process.env.LEGO_LOCAL_CATALOG_DISABLED = '1';
 
   const makeRes = () => {
     const out = { statusCode: 200, body: null };
@@ -7710,10 +7734,12 @@ test('60. Audit fixes: Rebrickable LEGO green promotion, 60s budget guard, 100% 
     REBRICKABLE_API_KEY: process.env.REBRICKABLE_API_KEY,
     FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
     IDENTIFY_REQUEST_BUDGET_MS: process.env.IDENTIFY_REQUEST_BUDGET_MS,
+    LEGO_LOCAL_CATALOG_DISABLED: process.env.LEGO_LOCAL_CATALOG_DISABLED,
   };
   process.env.GEMINI_API_KEY = 'fake-gemini-key';
   process.env.FIREBASE_WEB_API_KEY = 'fake-firebase-key';
   process.env.REBRICKABLE_API_KEY = 'fake-rebrickable-key';
+  process.env.LEGO_LOCAL_CATALOG_DISABLED = '1';
   delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   resetRebrickableThemeCacheForTests();
   resetAmbiguityRetryGuardForTests();
@@ -8299,11 +8325,13 @@ test('61. LEGO Web Search high-demand retry/fallback, 55s time budget (<18s skip
     IDENTIFY_REQUEST_BUDGET_MS: process.env.IDENTIFY_REQUEST_BUDGET_MS,
     LEGO_WEB_SEARCH_RETRY_DELAY_MS: process.env.LEGO_WEB_SEARCH_RETRY_DELAY_MS,
     LEGO_WEB_SEARCH_TIMEOUT_MS: process.env.LEGO_WEB_SEARCH_TIMEOUT_MS,
+    LEGO_LOCAL_CATALOG_DISABLED: process.env.LEGO_LOCAL_CATALOG_DISABLED,
   };
   process.env.GEMINI_API_KEY = 'fake-gemini-key-61';
   process.env.FIREBASE_WEB_API_KEY = 'fake-firebase-key-61';
   process.env.REBRICKABLE_API_KEY = 'fake-rebrickable-key-61';
   process.env.LEGO_WEB_SEARCH_RETRY_DELAY_MS = '0';
+  process.env.LEGO_LOCAL_CATALOG_DISABLED = '1';
   delete process.env.FIREBASE_SERVICE_ACCOUNT;
   delete process.env.LEGO_WEB_SEARCH_TIMEOUT_MS;
   resetRebrickableThemeCacheForTests();
@@ -8991,8 +9019,359 @@ test('62. Rebrickable API v3 upgrade: Authorization header only, smart search fi
   assert.match(diagPanelSrc, /Firestore cache ✓/);
 
   const rulesSrc = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
-  assert.match(rulesSrc, /match \/rebrickable_cache\/\{setDocId\}/);
+  assert.match(rulesSrc, /match \/lego_catalog_cache\/\{setDocId\}/);
 });
+
+test('63. 3-tier LEGO catalog lookup (local JSON -> Firestore lego_catalog_cache -> live Rebrickable API), sync script & GitHub Actions workflow', async () => {
+  assert.equal(LEGO_CATALOG_CACHE_COLLECTION, 'lego_catalog_cache');
+
+  const prevFetch = globalThis.fetch;
+  const prevLocalDisabled = process.env.LEGO_LOCAL_CATALOG_DISABLED;
+  const prevMinInterval = process.env.REBRICKABLE_MIN_INTERVAL_MS;
+  delete process.env.LEGO_LOCAL_CATALOG_DISABLED;
+  process.env.REBRICKABLE_MIN_INTERVAL_MS = '0';
+  resetLocalLegoCatalogForTests();
+  resetRebrickableThemeCacheForTests();
+
+  try {
+    // 1. Verify bundled api/_data/lego-catalog.json loads cleanly and contains curated machine sets
+    const catalog = loadLocalLegoCatalog();
+    assert.ok(
+      catalog.bySetNum.size >= 20,
+      `Expected >= 20 local LEGO sets, got ${catalog.bySetNum.size}`
+    );
+    const local60498 = findInLocalLegoCatalog('60498-1');
+    assert.equal(local60498?.set_num, '60498-1');
+    assert.equal(local60498?.name, 'Tractor');
+    assert.equal(local60498?.year, 2026);
+    assert.equal(local60498?.theme, 'City');
+    // Lookup without -1 suffix must also resolve cleanly
+    assert.equal(findInLocalLegoCatalog('60498')?.set_num, '60498-1');
+
+    // Shared mock Firestore store + chronological call trace to prove exact 3-tier order
+    const callTrace = [];
+    const firestoreDocs = new Map();
+    firestoreDocs.set('lego_catalog_cache/60999-1', {
+      fields: {
+        set_num: { stringValue: '60999-1' },
+        name: { stringValue: 'Test Crawler Crane' },
+        year: { integerValue: '2026' },
+        theme: { stringValue: 'Technic' },
+        theme_id: { integerValue: '1' },
+        num_parts: { integerValue: '412' },
+        img_url: { stringValue: 'https://cdn.rebrickable.com/media/sets/60999-1.jpg' },
+        updatedAt: { timestampValue: new Date().toISOString() },
+      },
+    });
+
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      const method = (opts.method || 'GET').toUpperCase();
+
+      if (u.includes('firestore.googleapis.com')) {
+        assert.equal(opts?.headers?.Authorization, 'Bearer fake-oauth-63');
+        const docKey = u.split('/documents/')[1]?.split('?')[0] || '';
+        callTrace.push(`firestore:${method}:${docKey}`);
+        if (method === 'GET') {
+          if (!firestoreDocs.has(docKey)) {
+            return { ok: false, status: 404, json: async () => ({}) };
+          }
+          return { ok: true, status: 200, json: async () => firestoreDocs.get(docKey) };
+        }
+        if (method === 'PATCH') {
+          const parsedBody = JSON.parse(opts.body);
+          firestoreDocs.set(docKey, parsedBody);
+          return { ok: true, status: 200, json: async () => ({ name: docKey }) };
+        }
+        throw new Error(`Unexpected Firestore method in Test 63: ${method} ${u}`);
+      }
+
+      if (u.startsWith('https://rebrickable.com/api/v3/lego/')) {
+        assert.equal(opts?.headers?.Authorization, 'key rb-test-63');
+        assert.ok(!u.includes('key='), 'Rebrickable key must never be in query string');
+        const rel = u.replace('https://rebrickable.com/api/v3/lego', '');
+        callTrace.push(`rebrickable:${rel}`);
+        if (u.includes('/sets/60998-1/')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              set_num: '60998-1',
+              name: 'Forestry Harvester',
+              year: 2026,
+              theme_id: 52,
+              num_parts: 318,
+              set_img_url: 'https://cdn.rebrickable.com/media/sets/60998-1.jpg',
+              set_url: 'https://rebrickable.com/sets/60998-1/forestry-harvester/',
+            }),
+          };
+        }
+        if (u.includes('/sets/60997-1/')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              set_num: '60997-1',
+              name: 'Compact Skid Steer Loader',
+              year: 2026,
+              theme_id: 52,
+              num_parts: 196,
+              set_img_url: 'https://cdn.rebrickable.com/media/sets/60997-1.jpg',
+              set_url: 'https://rebrickable.com/sets/60997-1/compact-skid-steer-loader/',
+            }),
+          };
+        }
+        if (u.includes('/themes/52/')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ id: 52, parent_id: null, name: 'City' }),
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({ detail: 'Not found' }) };
+      }
+
+      throw new Error(`Unexpected fetch URL in Test 63: ${u}`);
+    };
+
+    const fakeFsAuth = { accessToken: 'fake-oauth-63', projectId: 'garaz-strojov' };
+
+    // 2. Tier 1: Local JSON hit (`60498-1`) -> 0 Firestore calls, 0 live Rebrickable calls
+    callTrace.length = 0;
+    const ctxTier1 = createRebrickableContext({ firestoreAuth: fakeFsAuth, minIntervalMs: 0 });
+    const resTier1 = await lookupRebrickableCatalog(
+      { isLego: true, legoSetNumber: '60498-1', legoSeries: 'City' },
+      'rb-test-63',
+      5000,
+      ctxTier1
+    );
+    assert.equal(resTier1.status, 'exact_match');
+    assert.equal(resTier1.method, 'local_catalog');
+    assert.equal(resTier1.localCatalogHit, true);
+    assert.equal(resTier1.cacheHit, false);
+    assert.equal(resTier1.exactMatch?.set_num, '60498-1');
+    assert.equal(resTier1.exactMatch?.name, 'Tractor');
+    assert.equal(resTier1.requestCount, 0);
+    assert.deepEqual(callTrace, []);
+
+    // 3. Tier 2: Miss in local JSON, hit in Firestore `lego_catalog_cache` (`60999-1`) -> 0 live Rebrickable calls
+    callTrace.length = 0;
+    const ctxTier2 = createRebrickableContext({ firestoreAuth: fakeFsAuth, minIntervalMs: 0 });
+    const resTier2 = await lookupRebrickableCatalog(
+      { isLego: true, legoSetNumber: '60999-1', legoSeries: 'Technic' },
+      'rb-test-63',
+      5000,
+      ctxTier2
+    );
+    assert.equal(resTier2.status, 'exact_match');
+    assert.equal(resTier2.method, 'firestore_cache');
+    assert.equal(resTier2.localCatalogHit, false);
+    assert.equal(resTier2.cacheHit, true);
+    assert.equal(resTier2.exactMatch?.set_num, '60999-1');
+    assert.equal(resTier2.exactMatch?.name, 'Test Crawler Crane');
+    assert.equal(resTier2.exactMatch?.theme, 'Technic');
+    assert.equal(resTier2.exactMatch?.num_parts, 412);
+    assert.equal(resTier2.requestCount, 0);
+    assert.deepEqual(callTrace, ['firestore:GET:lego_catalog_cache/60999-1']);
+
+    // 4. Tier 3: Miss in local JSON & miss in Firestore -> live Rebrickable API -> saved to `lego_catalog_cache`
+    callTrace.length = 0;
+    const ctxTier3 = createRebrickableContext({ firestoreAuth: fakeFsAuth, minIntervalMs: 0 });
+    const resTier3 = await lookupRebrickableCatalog(
+      { isLego: true, legoSetNumber: '60998-1', legoSeries: 'City' },
+      'rb-test-63',
+      5000,
+      ctxTier3
+    );
+    assert.equal(resTier3.status, 'exact_match');
+    assert.equal(resTier3.method, 'direct_set');
+    assert.equal(resTier3.localCatalogHit, false);
+    assert.equal(resTier3.cacheHit, false);
+    assert.equal(resTier3.exactMatch?.set_num, '60998-1');
+    assert.equal(resTier3.exactMatch?.name, 'Forestry Harvester');
+    assert.equal(ctxTier3.cacheSaved, true);
+    assert.equal(callTrace[0], 'firestore:GET:lego_catalog_cache/60998-1');
+    assert.equal(callTrace[1], 'rebrickable:/sets/60998-1/');
+    assert.equal(
+      callTrace[callTrace.length - 1],
+      'firestore:PATCH:lego_catalog_cache/60998-1'
+    );
+
+    // Verify all required Firestore cache fields on saved document (`set_num`, `name`, `year`, `theme`, `num_parts`, `img_url`, `updatedAt`)
+    const savedDocFields = firestoreDocs.get('lego_catalog_cache/60998-1')?.fields;
+    assert.equal(savedDocFields?.set_num?.stringValue, '60998-1');
+    assert.equal(savedDocFields?.name?.stringValue, 'Forestry Harvester');
+    assert.equal(savedDocFields?.year?.integerValue, '2026');
+    assert.equal(savedDocFields?.theme?.stringValue, 'City');
+    assert.equal(savedDocFields?.num_parts?.integerValue, '318');
+    assert.equal(
+      savedDocFields?.img_url?.stringValue,
+      'https://cdn.rebrickable.com/media/sets/60998-1.jpg'
+    );
+    assert.match(savedDocFields?.updatedAt?.timestampValue || '', /^\d{4}-\d{2}-\d{2}T/);
+
+    // Subsequent read for `60998-1` must now hit Firestore cache with 0 live Rebrickable calls
+    callTrace.length = 0;
+    const ctxTier3Repeat = createRebrickableContext({
+      firestoreAuth: fakeFsAuth,
+      minIntervalMs: 0,
+    });
+    const resTier3Repeat = await lookupRebrickableCatalog(
+      { isLego: true, legoSetNumber: '60998-1', legoSeries: 'City' },
+      'rb-test-63',
+      5000,
+      ctxTier3Repeat
+    );
+    assert.equal(resTier3Repeat.method, 'firestore_cache');
+    assert.equal(resTier3Repeat.cacheHit, true);
+    assert.deepEqual(callTrace, ['firestore:GET:lego_catalog_cache/60998-1']);
+
+    // 5. Same 3-tier order in `verifyLegoWebSearchWithRebrickable` (local -> Firestore -> live + save)
+    callTrace.length = 0;
+    const webLocal = await verifyLegoWebSearchWithRebrickable({
+      webSearchResult: { bestSetNum: '60498-1', candidateSetNums: ['60498-1'] },
+      step1: { isLego: true, legoSeries: 'City' },
+      apiKey: 'rb-test-63',
+      timeoutMs: 5000,
+      ctx: createRebrickableContext({ firestoreAuth: fakeFsAuth, minIntervalMs: 0 }),
+    });
+    assert.equal(webLocal.status, 'verified');
+    assert.equal(webLocal.localCatalogHit, true);
+    assert.equal(webLocal.exactMatch?.set_num, '60498-1');
+    assert.deepEqual(callTrace, []);
+
+    callTrace.length = 0;
+    const webFs = await verifyLegoWebSearchWithRebrickable({
+      webSearchResult: { bestSetNum: '60999-1', candidateSetNums: ['60999-1'] },
+      step1: { isLego: true, legoSeries: 'Technic' },
+      apiKey: 'rb-test-63',
+      timeoutMs: 5000,
+      ctx: createRebrickableContext({ firestoreAuth: fakeFsAuth, minIntervalMs: 0 }),
+    });
+    assert.equal(webFs.status, 'verified');
+    assert.equal(webFs.cacheHit, true);
+    assert.equal(webFs.exactMatch?.set_num, '60999-1');
+    assert.deepEqual(callTrace, ['firestore:GET:lego_catalog_cache/60999-1']);
+
+    callTrace.length = 0;
+    const webLiveCtx = createRebrickableContext({ firestoreAuth: fakeFsAuth, minIntervalMs: 0 });
+    const webLive = await verifyLegoWebSearchWithRebrickable({
+      webSearchResult: { bestSetNum: '60997-1', candidateSetNums: ['60997-1'] },
+      step1: { isLego: true, legoSeries: 'City' },
+      apiKey: 'rb-test-63',
+      timeoutMs: 5000,
+      ctx: webLiveCtx,
+    });
+    assert.equal(webLive.status, 'verified');
+    assert.equal(webLive.exactMatch?.set_num, '60997-1');
+    assert.equal(webLive.exactMatch?.name, 'Compact Skid Steer Loader');
+    assert.equal(webLiveCtx.cacheSaved, true);
+    assert.equal(callTrace[0], 'firestore:GET:lego_catalog_cache/60997-1');
+    assert.equal(callTrace[1], 'rebrickable:/sets/60997-1/');
+    assert.equal(
+      callTrace[callTrace.length - 1],
+      'firestore:PATCH:lego_catalog_cache/60997-1'
+    );
+    assert.equal(
+      firestoreDocs.get('lego_catalog_cache/60997-1')?.fields?.name?.stringValue,
+      'Compact Skid Steer Loader'
+    );
+
+    // 6. Verify direct cache helper exports (`writeLegoCatalogCache` / `readLegoCatalogCache`)
+    const directSaved = await writeLegoCatalogCache(fakeFsAuth, {
+      set_num: '60996-1',
+      name: 'Direct Cache Dump Truck',
+      year: 2026,
+      theme: 'City',
+      num_parts: 250,
+      img_url: 'https://cdn.rebrickable.com/media/sets/60996-1.jpg',
+    });
+    assert.equal(directSaved, true);
+    const directLoaded = await readLegoCatalogCache(fakeFsAuth, '60996-1');
+    assert.equal(directLoaded?.set_num, '60996-1');
+    assert.equal(directLoaded?.theme, 'City');
+    assert.equal(directLoaded?.img_url, 'https://cdn.rebrickable.com/media/sets/60996-1.jpg');
+
+    // 7. Verify `scripts/sync-lego-catalog.mjs` CSV parser & machine-set filter
+    const sampleThemesCsv = [
+      'id,name,parent_id',
+      '52,City,',
+      '55,Construction,52',
+      '1,Technic,',
+      '504,DUPLO,',
+      '158,Star Wars,',
+    ].join('\n');
+    const sampleSetsCsv = [
+      'set_num,name,year,theme_id,num_parts,img_url',
+      '60498-1,Tractor,2026,52,204,https://cdn.rebrickable.com/media/sets/60498-1.jpg',
+      '60420-1,Yellow Construction Excavator,2024,55,633,https://cdn.rebrickable.com/media/sets/60420-1.jpg',
+      '42168-1,John Deere 9700 Forage Harvester,2024,1,559,https://cdn.rebrickable.com/media/sets/42168-1.jpg',
+      '75192-1,Millennium Falcon,2017,158,7541,https://cdn.rebrickable.com/media/sets/75192-1.jpg',
+      '60900-1,City Donut Shop,2025,52,190,https://cdn.rebrickable.com/media/sets/60900-1.jpg',
+    ].join('\n');
+    const syncedSets = buildCatalogSetsFromCsv(sampleThemesCsv, sampleSetsCsv);
+    const syncedIds = syncedSets.map((s) => s.set_num);
+    assert.ok(syncedIds.includes('60498-1'), 'City Tractor must be included');
+    assert.ok(syncedIds.includes('60420-1'), 'City Construction Excavator must be included');
+    assert.ok(syncedIds.includes('42168-1'), 'Technic Forage Harvester must be included');
+    assert.ok(!syncedIds.includes('75192-1'), 'Star Wars set must be excluded');
+    assert.ok(!syncedIds.includes('60900-1'), 'Non-machine Donut Shop must be excluded');
+    const parsedExcavator = syncedSets.find((s) => s.set_num === '60420-1');
+    assert.equal(parsedExcavator?.theme, 'City');
+
+    // 8. Verify GitHub Actions workflow, package.json, vercel.json, firestore.rules & diagnostics UI
+    const workflowSrc = fs.readFileSync(
+      path.join(rootDir, '.github/workflows/sync-lego.yml'),
+      'utf8'
+    );
+    assert.match(workflowSrc, /schedule:/);
+    assert.match(workflowSrc, /cron:/);
+    assert.match(workflowSrc, /workflow_dispatch:/);
+    assert.match(workflowSrc, /npm run sync:lego/);
+    assert.match(workflowSrc, /api\/_data\/lego-catalog\.json/);
+    assert.match(workflowSrc, /git commit/);
+    assert.match(workflowSrc, /git push/);
+
+    const pkgJson = JSON.parse(
+      fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')
+    );
+    assert.equal(pkgJson.scripts?.['sync:lego'], 'node scripts/sync-lego-catalog.mjs');
+
+    const vercelJson = JSON.parse(
+      fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8')
+    );
+    assert.equal(
+      vercelJson.functions?.['api/identify.js']?.includeFiles,
+      'api/_data/lego-catalog.json'
+    );
+
+    const rulesSrc = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+    assert.match(
+      rulesSrc,
+      /match \/lego_catalog_cache\/\{setDocId\}\s*\{\s*allow read, write: if false;\s*\}/
+    );
+
+    const identifySrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
+    assert.ok(!identifySrc.includes('firebase-admin'), 'Must never use firebase-admin');
+    assert.match(identifySrc, /thinkingLevel:\s*'low'/);
+
+    const diagSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+      'utf8'
+    );
+    assert.match(diagSrc, /data-ai-rebrickable-local-hit/);
+    assert.match(diagSrc, /Lokálny katalóg ✓/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevLocalDisabled === undefined) delete process.env.LEGO_LOCAL_CATALOG_DISABLED;
+    else process.env.LEGO_LOCAL_CATALOG_DISABLED = prevLocalDisabled;
+    if (prevMinInterval === undefined) delete process.env.REBRICKABLE_MIN_INTERVAL_MS;
+    else process.env.REBRICKABLE_MIN_INTERVAL_MS = prevMinInterval;
+    resetLocalLegoCatalogForTests();
+    resetRebrickableThemeCacheForTests();
+  }
+});
+
 
 
 
