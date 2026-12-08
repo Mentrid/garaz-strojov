@@ -883,6 +883,17 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ...(extra?.rebrickableLocalHit ? { rebrickableLocalHit: true } : {}),
     ...(extra?.rebrickableCacheHit ? { rebrickableCacheHit: true } : {}),
     ...(extra?.rebrickableMethod ? { rebrickableMethod: extra.rebrickableMethod } : {}),
+    ...(extra?.rebrickableQuery ? { rebrickableQuery: extra.rebrickableQuery } : {}),
+    ...(Array.isArray(extra?.rebrickableCheckedSetNums) &&
+    extra.rebrickableCheckedSetNums.length > 0
+      ? { rebrickableCheckedSetNums: extra.rebrickableCheckedSetNums }
+      : {}),
+    ...(extra?.rebrickableLookupSource
+      ? { rebrickableLookupSource: extra.rebrickableLookupSource }
+      : {}),
+    ...(typeof extra?.rebrickableRequestCount === 'number'
+      ? { rebrickableRequestCount: extra.rebrickableRequestCount }
+      : {}),
     ...(extra?.rebrickableFilters ? { rebrickableFilters: extra.rebrickableFilters } : {}),
     ...(extra?.legoWebSearchUsed ? { legoWebSearchUsed: true } : {}),
     ...(extra?.legoWebSearch ? { legoWebSearch: extra.legoWebSearch } : {}),
@@ -1287,6 +1298,19 @@ async function identifyViaServerEndpoint(
           : {}),
         ...(payload?.pipeline?.rebrickable?.method
           ? { rebrickableMethod: payload.pipeline.rebrickable.method }
+          : {}),
+        ...(payload?.pipeline?.rebrickable?.query
+          ? { rebrickableQuery: payload.pipeline.rebrickable.query }
+          : {}),
+        ...(Array.isArray(payload?.pipeline?.rebrickable?.checkedSetNums) &&
+        payload.pipeline.rebrickable.checkedSetNums.length > 0
+          ? { rebrickableCheckedSetNums: payload.pipeline.rebrickable.checkedSetNums }
+          : {}),
+        ...(payload?.pipeline?.rebrickable?.lookupSource
+          ? { rebrickableLookupSource: payload.pipeline.rebrickable.lookupSource }
+          : {}),
+        ...(typeof payload?.pipeline?.rebrickable?.requestCount === 'number'
+          ? { rebrickableRequestCount: payload.pipeline.rebrickable.requestCount }
           : {}),
         ...(payload?.pipeline?.rebrickable?.appliedFilters
           ? { rebrickableFilters: payload.pipeline.rebrickable.appliedFilters }

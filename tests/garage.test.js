@@ -137,14 +137,21 @@ import identifyHandler, {
   REBRICKABLE_MAX_SEARCH_REQUESTS,
   LEGO_CATALOG_CACHE_COLLECTION,
   LEGO_WEB_SEARCH_FALLBACK_MODEL,
+  LEGO_WEB_SEARCH_MIN_TIMEOUT_MS,
+  LEGO_WEB_SEARCH_MAX_TIMEOUT_MS,
   LEGO_WEB_SEARCH_MIN_REMAINING_MS,
   STEP2_BUDGET_RESERVE_MS,
+  computeLegoWebSearchBudget,
   isTransientCapacityError,
   createRebrickableContext,
   fetchRebrickableJson,
+  extractCandidateLegoSetNumbers,
+  deriveEnglishLegoSearchQuery,
+  resolveRebrickableLookupSource,
   buildRebrickableSetsSearchUrl,
   buildRebrickablePartDetailsUrl,
   buildRebrickableSetPartsUrl,
+  buildLegoWebSearchPrompt,
   lookupRebrickableSetsByElementOrPart,
   lookupRebrickableCatalog,
   verifyLegoWebSearchWithRebrickable,
@@ -7275,7 +7282,7 @@ test('LEGO Google Search grounding extracts XXXXX-1 set numbers, double-verifies
   assert.deepEqual(extractedFromPlainText.candidateSetNums, ['60498-1']);
 
   // 3. Trigger policy: ONLY for LEGO sets with uncertain model OR missing Rebrickable exact match
-  assert.ok(LEGO_WEB_SEARCH_TIMEOUT_MS >= 5000 && LEGO_WEB_SEARCH_TIMEOUT_MS <= 12000);
+  assert.ok(LEGO_WEB_SEARCH_TIMEOUT_MS >= 8000 && LEGO_WEB_SEARCH_TIMEOUT_MS <= 16000);
   assert.equal(
     shouldRunLegoWebSearchFallback(
       {
@@ -8264,7 +8271,9 @@ test('61. LEGO Web Search high-demand retry/fallback, 55s time budget (<18s skip
   assert.equal(isTransientCapacityError(404, 'Not found'), false);
 
   assert.equal(REQUEST_BUDGET_MS, 55000);
-  assert.equal(LEGO_WEB_SEARCH_MIN_REMAINING_MS, 18000);
+  assert.equal(LEGO_WEB_SEARCH_MIN_TIMEOUT_MS, 8000);
+  assert.equal(LEGO_WEB_SEARCH_MAX_TIMEOUT_MS, 16000);
+  assert.equal(LEGO_WEB_SEARCH_MIN_REMAINING_MS, 22000);
   assert.equal(STEP2_BUDGET_RESERVE_MS, 14000);
 
   // 2. Slim Step 2 schema & prompt checks
@@ -8621,10 +8630,10 @@ test('61. LEGO Web Search high-demand retry/fallback, 55s time budget (<18s skip
     assert.equal(normSkipDiag.legoWebSearch.status, 'skipped_budget');
     assert.equal(typeof normSkipDiag.step2BudgetRemainingMs, 'number');
 
-    // Case C: remainingMs between 18000 and 22000 (19500) -> clamps LEGO Web Search timeout to <= remainingMs - 14000
+    // Case C: remainingMs = 26000 (between 22000 and 30000) -> dynamic Web Search timeout clamped to remainingMs - 14000 (<= 12000ms, >= 8000ms)
     scenario = 'normal';
     webSearchAttempts = [];
-    process.env.IDENTIFY_REQUEST_BUDGET_MS = '19500';
+    process.env.IDENTIFY_REQUEST_BUDGET_MS = '26000';
     const resClamped = makeRes();
     await identifyHandler(
       {
@@ -8637,10 +8646,10 @@ test('61. LEGO Web Search high-demand retry/fallback, 55s time budget (<18s skip
     assert.equal(resClamped.out.statusCode, 200);
     assert.equal(webSearchAttempts.length, 1);
     assert.ok(
-      resClamped.out.body.legoWebSearch.timeoutAppliedMs <= 5500,
-      `Expected shortened timeout <= 5500ms, got ${resClamped.out.body.legoWebSearch.timeoutAppliedMs}`
+      resClamped.out.body.legoWebSearch.timeoutAppliedMs <= 12000,
+      `Expected shortened dynamic timeout <= 12000ms, got ${resClamped.out.body.legoWebSearch.timeoutAppliedMs}`
     );
-    assert.ok(resClamped.out.body.legoWebSearch.timeoutAppliedMs >= 1000);
+    assert.ok(resClamped.out.body.legoWebSearch.timeoutAppliedMs >= 8000);
   } finally {
     globalThis.fetch = prevFetch;
     for (const [k, v] of Object.entries(prevEnv)) {
@@ -9371,6 +9380,260 @@ test('63. 3-tier LEGO catalog lookup (local JSON -> Firestore lego_catalog_cache
     resetRebrickableThemeCacheForTests();
   }
 });
+
+test('64. Step 1b fixes: dynamic 8-16s Web Search timeout from 55s budget, ban /sets/ without search, candidateModels set extraction & direct verification, visualClues Grounding prompt & diagnostics UI', async () => {
+  // 1. Dynamic Web Search timeout calculation from 55 s budget with 14 000 ms Step 2 reserve:
+  //    Math.min(16000, Math.max(8000, remainingMs - 14000))
+  const highBudget = computeLegoWebSearchBudget(45000);
+  assert.equal(highBudget.allowed, true);
+  assert.equal(highBudget.timeoutMs, 16000);
+  assert.equal(highBudget.reserveMs, 14000);
+
+  const midBudget = computeLegoWebSearchBudget(26000);
+  assert.equal(midBudget.allowed, true);
+  assert.equal(midBudget.timeoutMs, 12000);
+
+  const exactMinBudget = computeLegoWebSearchBudget(22000);
+  assert.equal(exactMinBudget.allowed, true);
+  assert.equal(exactMinBudget.timeoutMs, 8000);
+
+  const lowBudget = computeLegoWebSearchBudget(21000);
+  assert.equal(lowBudget.allowed, false);
+  assert.equal(lowBudget.timeoutMs, 0);
+  assert.match(lowBudget.reason || '', /14000 ms/);
+
+  const criticalBudget = computeLegoWebSearchBudget(12000);
+  assert.equal(criticalBudget.allowed, false);
+  assert.equal(criticalBudget.timeoutMs, 0);
+  assert.ok(criticalBudget.reason && criticalBudget.reason.length > 10);
+
+  // 2. Ban calling /api/v3/lego/sets/ without `search` parameter + English query derivation & theme_id
+  const emptyBuilt = buildRebrickableSetsSearchUrl({
+    isLego: true,
+    legoSeries: 'City',
+    exactName: 'LEGO City',
+    model: '',
+    legoSearchQuery: '',
+    machineType: '',
+  });
+  assert.equal(emptyBuilt.url, null);
+  assert.equal(emptyBuilt.query, '');
+  assert.equal(emptyBuilt.filters, null);
+
+  // Slovak machineType translates automatically to English search term + preserves City theme_id=52
+  assert.equal(
+    deriveEnglishLegoSearchQuery({ isLego: true, machineType: 'recyklačné auto' }),
+    'recycling truck'
+  );
+  assert.equal(
+    deriveEnglishLegoSearchQuery({ isLego: true, machineType: 'smetiarske auto' }),
+    'garbage truck'
+  );
+  const translatedBuilt = buildRebrickableSetsSearchUrl({
+    isLego: true,
+    legoSeries: 'City',
+    exactName: 'LEGO City',
+    machineType: 'smetiarske auto',
+  });
+  assert.ok(translatedBuilt.url);
+  assert.match(translatedBuilt.url, /search=garbage\+truck/);
+  assert.match(translatedBuilt.url, /theme_id=52/);
+  assert.equal(translatedBuilt.filters?.search, 'garbage truck');
+  assert.equal(translatedBuilt.filters?.theme_id, 52);
+
+  // 3. Extract 4-5 digit LEGO set numbers from candidateModels while ignoring release years (2016, 2023)
+  const extractedCandidates = extractCandidateLegoSetNumbers({
+    candidateModels: [
+      { name: 'LEGO City 60386', hint: 'Recyklačné auto z roku 2023 s bielym ťahačom' },
+      { name: 'LEGO City 60118', hint: 'Zelené smetiarske auto (2016)' },
+      { name: 'LEGO City 60386-1', hint: 'Duplikát na odfiltrovanie' },
+    ],
+  });
+  assert.deepEqual(extractedCandidates, ['60386-1', '60118-1']);
+
+  const prevFetch = globalThis.fetch;
+  const prevLocalDisabled = process.env.LEGO_LOCAL_CATALOG_DISABLED;
+  const prevMinInterval = process.env.REBRICKABLE_MIN_INTERVAL_MS;
+  delete process.env.LEGO_LOCAL_CATALOG_DISABLED;
+  process.env.REBRICKABLE_MIN_INTERVAL_MS = '0';
+  resetLocalLegoCatalogForTests();
+  resetRebrickableThemeCacheForTests();
+
+  try {
+    // 3a. Defense-in-depth: fetchRebrickableJson refuses /sets/?ordering=-year&page_size=20 without search (0 fetch calls)
+    let fetchCalls = [];
+    globalThis.fetch = async (url, opts = {}) => {
+      fetchCalls.push({ url: String(url), auth: opts?.headers?.Authorization || '' });
+      if (String(url).includes('/sets/60118-1/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            set_num: '60118-1',
+            name: 'Garbage Truck',
+            year: 2016,
+            theme_id: 52,
+            num_parts: 248,
+            set_img_url: 'https://cdn.rebrickable.com/media/sets/60118-1.jpg',
+            set_url: 'https://rebrickable.com/sets/60118-1/garbage-truck/',
+          }),
+        };
+      }
+      if (String(url).includes('/themes/52/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 52, parent_id: null, name: 'City' }),
+        };
+      }
+      throw new Error(`Unexpected fetch URL in Test 64: ${url}`);
+    };
+
+    const blockedRes = await fetchRebrickableJson(
+      'https://rebrickable.com/api/v3/lego/sets/?ordering=-year&page_size=20',
+      'rb-key-64',
+      3000,
+      createRebrickableContext({ minIntervalMs: 0 })
+    );
+    assert.equal(blockedRes.ok, false);
+    assert.equal(blockedRes.blockedEmptySearch, true);
+    assert.equal(fetchCalls.length, 0);
+
+    // 3b. lookupRebrickableCatalog with no set_num, no candidates, and no search query makes 0 fetch calls
+    const noQueryRes = await lookupRebrickableCatalog(
+      { isLego: true, legoSeries: 'City', exactName: 'LEGO City', machineType: '' },
+      'rb-key-64',
+      3000,
+      createRebrickableContext({ minIntervalMs: 0 })
+    );
+    assert.equal(noQueryRes.status, 'no_query');
+    assert.equal(noQueryRes.requestCount, 0);
+    assert.equal(fetchCalls.length, 0);
+
+    // 3c. CandidateModels direct verification:
+    //     60386-1 resolves instantly from local api/_data/lego-catalog.json (0 network calls),
+    //     60118-1 verifies directly via GET /api/v3/lego/sets/60118-1/ with Authorization: key ... header,
+    //     and NEVER calls /api/v3/lego/sets/?... list endpoint!
+    fetchCalls = [];
+    const candCtx = createRebrickableContext({ minIntervalMs: 0 });
+    const candRes = await lookupRebrickableCatalog(
+      {
+        isLego: true,
+        legoSeries: 'City',
+        machineType: 'recyklačné auto',
+        candidateModels: [
+          { name: 'LEGO City 60386', hint: 'Recyklačné auto (2023)' },
+          { name: 'LEGO City 60118', hint: 'Smetiarske auto (2016)' },
+        ],
+      },
+      'rb-key-64',
+      5000,
+      candCtx
+    );
+    assert.equal(candRes.status, 'candidates');
+    assert.equal(candRes.method, 'candidate_direct_set');
+    assert.deepEqual(candRes.checkedSetNums, ['60386-1', '60118-1']);
+    assert.equal(candRes.localCatalogHit, true);
+    assert.equal(candRes.lookupSource, 'mixed');
+    assert.equal(candRes.candidates.length, 2);
+    assert.equal(candRes.candidates[0].set_num, '60386-1');
+    assert.equal(candRes.candidates[1].set_num, '60118-1');
+    // Only 60118-1 hit the live API (60386-1 came from local JSON); zero /sets/?... list calls
+    assert.ok(fetchCalls.some((c) => c.url.includes('/sets/60118-1/')));
+    assert.ok(!fetchCalls.some((c) => c.url.includes('/sets/60386-1/')));
+    assert.ok(!fetchCalls.some((c) => /\/sets\/\?/.test(c.url)));
+    for (const c of fetchCalls) {
+      assert.equal(c.auth, 'key rb-key-64');
+      assert.ok(!c.url.includes('key='));
+    }
+
+    // 4. Enriched LEGO Web Search prompt includes visualClues distinguishing elements
+    const enrichedPrompt = buildLegoWebSearchPrompt(
+      {
+        legoSeries: 'City',
+        machineType: 'recyklačné auto',
+        visualCues: {
+          dominantColor: 'biela kabína, svetlozelená nadstavba',
+          chassis: '2 nápravy, malé čierne kolesá so sivými diskami',
+          workTool: 'bočný výklopný zdvihák kontajnerov',
+          environment: '3 minifigúrky a mačka pri troch smetných kontajneroch',
+        },
+        visualClues: {
+          colorSchemeAndDesign: 'biela kabína so zeleným logom recyklácie',
+          distinctiveFeatures: 'minifigúrky pracovníkov a triediace koše',
+        },
+        candidateModels: [
+          { name: 'LEGO City 60386', hint: 'Recyklačné auto' },
+          { name: 'LEGO City 60118', hint: 'Smetiarske auto' },
+        ],
+      },
+      { verifiedCandidates: candRes.candidates }
+    );
+    assert.match(enrichedPrompt, /počet náprav/i);
+    assert.match(enrichedPrompt, /mechanizmu|ramena/i);
+    assert.match(enrichedPrompt, /farby kabíny a nadstavby/i);
+    assert.match(enrichedPrompt, /minifigúrok/i);
+    assert.match(enrichedPrompt, /recycling truck/i);
+    assert.match(enrichedPrompt, /60386-1/);
+    assert.match(enrichedPrompt, /60118-1/);
+
+    // 5. Diagnostics normalization & AiDiagnosticsPanel.jsx checks
+    assert.equal(resolveRebrickableLookupSource({ localCatalogHit: true, requestCount: 0 }), 'local');
+    assert.equal(resolveRebrickableLookupSource({ localCatalogHit: false, requestCount: 2 }), 'live_api');
+    assert.equal(resolveRebrickableLookupSource({ localCatalogHit: true, requestCount: 1 }), 'mixed');
+
+    const normalizedDiag = normalizeAiDiagnostics({
+      modelUsed: 'gemini-4-neon',
+      confidence: 'medium',
+      pipeline: {
+        rebrickable: {
+          status: 'candidates',
+          method: 'candidate_direct_set',
+          query: 'recycling truck',
+          checkedSetNums: ['60386-1', '60118-1'],
+          lookupSource: 'mixed',
+          localCatalogHit: true,
+          requestCount: 1,
+          appliedFilters: { search: 'recycling truck', theme_id: 52, ordering: '-year', page_size: 20 },
+          webSearch: {
+            used: true,
+            status: 'verified',
+            durationMs: 9240,
+            timeoutAppliedMs: 16000,
+            candidateSetNums: ['60386-1'],
+            verifiedSetNum: '60386-1',
+          },
+        },
+      },
+    });
+    assert.equal(normalizedDiag.rebrickableQuery, 'recycling truck');
+    assert.equal(normalizedDiag.rebrickableFilters?.search, 'recycling truck');
+    assert.deepEqual(normalizedDiag.rebrickableCheckedSetNums, ['60386-1', '60118-1']);
+    assert.equal(normalizedDiag.rebrickableLookupSource, 'mixed');
+    assert.equal(normalizedDiag.legoWebSearch?.timeoutAppliedMs, 16000);
+    assert.equal(normalizedDiag.legoWebSearch?.durationMs, 9240);
+
+    const diagPanelSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+      'utf8'
+    );
+    assert.match(diagPanelSrc, /data-ai-rebrickable-search="true"/);
+    assert.match(diagPanelSrc, /data-ai-rebrickable-checked-sets="true"/);
+    assert.match(diagPanelSrc, /data-ai-rebrickable-lookup-source=/);
+    assert.match(diagPanelSrc, /data-ai-lego-web-search-timeout=/);
+    assert.match(diagPanelSrc, /Hľadanie \(search\):/);
+    assert.match(diagPanelSrc, /Priamo overované sety:/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevLocalDisabled === undefined) delete process.env.LEGO_LOCAL_CATALOG_DISABLED;
+    else process.env.LEGO_LOCAL_CATALOG_DISABLED = prevLocalDisabled;
+    if (prevMinInterval === undefined) delete process.env.REBRICKABLE_MIN_INTERVAL_MS;
+    else process.env.REBRICKABLE_MIN_INTERVAL_MS = prevMinInterval;
+    resetLocalLegoCatalogForTests();
+    resetRebrickableThemeCacheForTests();
+  }
+});
+
 
 
 

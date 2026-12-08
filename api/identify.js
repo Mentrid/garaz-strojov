@@ -48,13 +48,78 @@ export const REBRICKABLE_MIN_INTERVAL_MS = 1000;
 export const REBRICKABLE_MAX_SEARCH_REQUESTS = 2;
 export const REBRICKABLE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const LEGO_CATALOG_CACHE_COLLECTION = 'lego_catalog_cache';
-export const LEGO_WEB_SEARCH_TIMEOUT_MS = 8000;
+export const LEGO_WEB_SEARCH_MIN_TIMEOUT_MS = 8000;
+export const LEGO_WEB_SEARCH_MAX_TIMEOUT_MS = 16000;
+export const LEGO_WEB_SEARCH_TIMEOUT_MS = LEGO_WEB_SEARCH_MAX_TIMEOUT_MS;
 export const LEGO_WEB_SEARCH_MAX_OUTPUT_TOKENS = 4096;
 export const LEGO_WEB_SEARCH_FALLBACK_MODEL = 'gemini-2.5-flash';
 export const LEGO_WEB_SEARCH_RETRY_DELAY_MS = 450;
 export const REQUEST_BUDGET_MS = 55000;
-export const LEGO_WEB_SEARCH_MIN_REMAINING_MS = 18000;
 export const STEP2_BUDGET_RESERVE_MS = 14000;
+export const LEGO_WEB_SEARCH_MIN_REMAINING_MS =
+  STEP2_BUDGET_RESERVE_MS + LEGO_WEB_SEARCH_MIN_TIMEOUT_MS;
+
+/**
+ * Dynamicky vypočíta timeout pre LEGO Web Search (Google Grounding) z 55 s rozpočtu requestu:
+ * vyhradí bezpečnú rezervu pre Krok 2 (14 000 ms) a Web Searchu pridelí
+ * `Math.min(16000, Math.max(8000, remainingMs - 14000))`.
+ * Ak zostávajúci čas nestačí na rezervu + minimálny timeout, Web Search preskočí s presným dôvodom.
+ */
+export function computeLegoWebSearchBudget(
+  remainingMs,
+  {
+    reserveMs = STEP2_BUDGET_RESERVE_MS,
+    minTimeoutMs = LEGO_WEB_SEARCH_MIN_TIMEOUT_MS,
+    maxTimeoutMs = LEGO_WEB_SEARCH_MAX_TIMEOUT_MS,
+    envTimeoutOverrideMs = null,
+  } = {}
+) {
+  const safeRemaining = Number.isFinite(Number(remainingMs))
+    ? Math.max(0, Math.round(Number(remainingMs)))
+    : 0;
+  const safeReserve = Math.max(0, Math.round(Number(reserveMs) || STEP2_BUDGET_RESERVE_MS));
+  const safeMin = Math.max(1000, Math.round(Number(minTimeoutMs) || LEGO_WEB_SEARCH_MIN_TIMEOUT_MS));
+  const safeMax = Math.max(
+    safeMin,
+    Math.round(Number(maxTimeoutMs) || LEGO_WEB_SEARCH_MAX_TIMEOUT_MS)
+  );
+
+  const hasEnvOverride =
+    envTimeoutOverrideMs !== null &&
+    envTimeoutOverrideMs !== undefined &&
+    String(envTimeoutOverrideMs).trim() !== '' &&
+    Number.isFinite(Number(envTimeoutOverrideMs)) &&
+    Number(envTimeoutOverrideMs) >= 1000;
+  const effectiveMax = hasEnvOverride
+    ? Math.min(safeMax, Math.round(Number(envTimeoutOverrideMs)))
+    : safeMax;
+  const effectiveMin = hasEnvOverride ? Math.min(safeMin, effectiveMax) : safeMin;
+  const requiredMinRemainingMs = safeReserve + effectiveMin;
+
+  if (safeRemaining < requiredMinRemainingMs) {
+    return {
+      allowed: false,
+      timeoutMs: 0,
+      remainingMs: safeRemaining,
+      reserveMs: safeReserve,
+      requiredMinRemainingMs,
+      reason: `Zostávajúci rozpočet ${safeRemaining} ms nestačí na rezervu Kroku 2 (${safeReserve} ms) + min. timeout Web Searchu (${effectiveMin} ms)`,
+    };
+  }
+
+  const dynamicTimeoutMs = Math.min(
+    effectiveMax,
+    Math.max(effectiveMin, safeRemaining - safeReserve)
+  );
+  return {
+    allowed: true,
+    timeoutMs: dynamicTimeoutMs,
+    remainingMs: safeRemaining,
+    reserveMs: safeReserve,
+    requiredMinRemainingMs,
+    reason: null,
+  };
+}
 
 // Anti-abuse guard for 1 free ambiguity retry with a 2nd photo (15 min TTL, max 1x per ambiguous 1st result)
 const AMBIGUITY_RETRY_TTL_MS = 15 * 60 * 1000;
@@ -384,7 +449,7 @@ function resolveRebrickableMinIntervalMs(overrideMs = null) {
 
 /**
  * Vytvorí zdieľaný kontext pre Rebrickable volania v rámci 1 HTTP requestu:
- * stráži 1 req/s rozostup, okamžité zastavenie pri HTTP 429 a voliteľný Firestore cache prístup.
+ * stráži 1 req/s rozostup, okamžité zastavenie pri HTTP 429, zoznam overovaných setov a Firestore cache prístup.
  */
 export function createRebrickableContext({
   minIntervalMs = null,
@@ -402,8 +467,35 @@ export function createRebrickableContext({
     localCatalogHit: false,
     cacheHit: false,
     cacheSaved: false,
+    checkedSetNums: [],
     firestoreAuth: firestoreAuth || null,
   };
+}
+
+function recordCheckedSetNum(ctx, setNum) {
+  if (!ctx || !setNum) return;
+  const normalized = String(setNum).trim();
+  if (!normalized) return;
+  if (!Array.isArray(ctx.checkedSetNums)) {
+    ctx.checkedSetNums = [];
+  }
+  if (!ctx.checkedSetNums.includes(normalized)) {
+    ctx.checkedSetNums.push(normalized);
+  }
+}
+
+export function resolveRebrickableLookupSource({
+  localCatalogHit = false,
+  cacheHit = false,
+  requestCount = 0,
+} = {}) {
+  const liveCount = Number(requestCount) || 0;
+  if (liveCount > 0 && (localCatalogHit || cacheHit)) return 'mixed';
+  if (liveCount > 0) return 'live_api';
+  if (localCatalogHit && cacheHit) return 'mixed';
+  if (localCatalogHit) return 'local';
+  if (cacheHit) return 'firestore_cache';
+  return 'none';
 }
 
 function stripKeyQueryParamFromUrl(rawUrl) {
@@ -420,8 +512,31 @@ function stripKeyQueryParamFromUrl(rawUrl) {
   }
 }
 
+function isUnfilteredRebrickableSetsListUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl));
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    if (pathname === '/api/v3/lego/sets') {
+      const searchVal = String(parsed.searchParams.get('search') || '').trim();
+      return !searchVal;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchRebrickableJson(url, cleanKey, timeoutMs, ctx = null) {
   const safeUrl = stripKeyQueryParamFromUrl(url);
+  if (isUnfilteredRebrickableSetsListUrl(safeUrl)) {
+    return {
+      ok: false,
+      status: 400,
+      blockedEmptySearch: true,
+      rateLimited: false,
+      data: { detail: 'Zakázané volanie /api/v3/lego/sets/ bez parametra search' },
+    };
+  }
   if (ctx?.rateLimited) {
     return {
       ok: false,
@@ -500,37 +615,216 @@ export async function fetchRebrickableJson(url, cleanKey, timeoutMs, ctx = null)
   }
 }
 
+const SLOVAK_TO_ENGLISH_LEGO_TERMS = [
+  [/recyklacn\w*\s*(?:auto|vozidl\w*|naklad\w*)?/i, 'recycling truck'],
+  [/smetiarsk\w*\s*(?:auto|vozidl\w*|naklad\w*)?|odpad\w*\s*auto/i, 'garbage truck'],
+  [/traktor[\s-]*bager/i, 'backhoe loader'],
+  [/domiesavac|miesack\w*\s*(?:betonu)?/i, 'cement mixer'],
+  [/autozeriav|mobiln\w*\s*zeriav|vezov\w*\s*zeriav|zeriav/i, 'crane'],
+  [/buldozer|dozer/i, 'bulldozer'],
+  [/sklapac|vyklapac|damper/i, 'dump truck'],
+  [/celn\w*\s*nakladac|kolesov\w*\s*nakladac|smykov\w*\s*nakladac|nakladac/i, 'wheel loader'],
+  [/minibager|minirypadlo|rypadlo|bager/i, 'excavator'],
+  [/cestn\w*\s*valec|valec/i, 'steamroller'],
+  [/kombajn|rezack\w*/i, 'harvester'],
+  [/traktor/i, 'tractor'],
+  [/hasicsk\w*/i, 'fire truck'],
+  [/policajn\w*/i, 'police'],
+  [/sanitk\w*/i, 'ambulance'],
+  [/snez\w*\s*pluh|ratrak/i, 'snow groomer'],
+  [/zametac\w*/i, 'street sweeper'],
+  [/vysokozdvizn\w*|jasterk\w*/i, 'forklift'],
+  [/odtahov\w*/i, 'tow truck'],
+  [/lesn\w*/i, 'forestry'],
+  [/tahac|kamion|nakladn\w*\s*auto/i, 'truck'],
+];
+
+function stripSlovakDiacritics(text) {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function translateSlovakLegoTerm(text) {
+  const ascii = stripSlovakDiacritics(text).trim();
+  if (!ascii) return '';
+  for (const [pattern, englishTerm] of SLOVAK_TO_ENGLISH_LEGO_TERMS) {
+    if (pattern.test(ascii)) {
+      return englishTerm;
+    }
+  }
+  return '';
+}
+
+function cleanRawLegoSearchText(text) {
+  return String(text || '')
+    .replace(/\blego\b/gi, '')
+    .replace(/\b(city|technic|duplo|creator|friends|speed\s+champions)\b/gi, '')
+    .replace(/\b\d{4,6}(?:-\d{1,2})?\b/g, '')
+    .replace(/[()[\],;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Odvodí čistý anglický vyhľadávací výraz (`search`) pre `GET /api/v3/lego/sets/` z výstupu Kroku 1.
+ * Ak Krok 1 nevyplnil `legoSearchQuery` (alebo vrátil len slovenský typ stroja), bezpečne ho preloží
+ * na anglický výraz (napr. `recycling truck`, `garbage truck`, `excavator`).
+ */
+export function deriveEnglishLegoSearchQuery(step1 = {}) {
+  const rawQuery = cleanRawLegoSearchText(step1?.legoSearchQuery || '');
+  if (rawQuery) {
+    const translatedRaw = translateSlovakLegoTerm(rawQuery);
+    if (translatedRaw) return translatedRaw;
+    return rawQuery;
+  }
+
+  const fromName = cleanRawLegoSearchText(step1?.exactName || step1?.model || '');
+  if (fromName) {
+    const translatedName = translateSlovakLegoTerm(fromName);
+    if (translatedName) return translatedName;
+    // Ak je očistený názov bez diakritiky a vyzerá ako anglický text (aspoň 3 znaky písmen), použime ho
+    if (/^[a-zA-Z0-9\s\-/&+]+$/.test(fromName) && /[a-zA-Z]{3,}/.test(fromName)) {
+      return fromName;
+    }
+  }
+
+  const slovakSources = [
+    step1?.machineType,
+    step1?.exactName,
+    step1?.model,
+    step1?.visualNotes,
+    step1?.visualCues?.workTool,
+    ...(Array.isArray(step1?.candidateModels)
+      ? step1.candidateModels.map((c) =>
+          typeof c === 'string' ? c : `${c?.name || ''} ${c?.hint || ''}`
+        )
+      : []),
+  ];
+  for (const src of slovakSources) {
+    const translated = translateSlovakLegoTerm(src);
+    if (translated) return translated;
+  }
+
+  // Posledný fallback: ak candidateModels obsahuje anglický názov modelu (napr. "LEGO City 60386 Recycling Truck")
+  if (Array.isArray(step1?.candidateModels)) {
+    for (const cand of step1.candidateModels) {
+      const nameStr = typeof cand === 'string' ? cand : cand?.name || '';
+      const cleaned = cleanRawLegoSearchText(nameStr);
+      if (cleaned && /^[a-zA-Z0-9\s\-/&+]+$/.test(cleaned) && /[a-zA-Z]{3,}/.test(cleaned)) {
+        return cleaned;
+      }
+    }
+  }
+
+  return '';
+}
+
+function resolveRebrickableThemeIdFromStep1(step1 = {}) {
+  const directKey = String(step1?.legoSeries || '')
+    .trim()
+    .toLowerCase();
+  if (directKey && KNOWN_REBRICKABLE_THEME_IDS[directKey]) {
+    return KNOWN_REBRICKABLE_THEME_IDS[directKey];
+  }
+
+  const probeTexts = [
+    step1?.exactName,
+    step1?.model,
+    step1?.brand,
+    ...(Array.isArray(step1?.candidateModels)
+      ? step1.candidateModels.map((c) => (typeof c === 'string' ? c : c?.name || ''))
+      : []),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  for (const [seriesKey, themeId] of Object.entries(KNOWN_REBRICKABLE_THEME_IDS)) {
+    const escaped = seriesKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b${escaped}\\b`, 'i').test(probeTexts)) {
+      return themeId;
+    }
+  }
+  return null;
+}
+
+/**
+ * Extrahuje 4–5-ciferné čísla LEGO setov z `step1.candidateModels` (napr. `LEGO City 60386`, `LEGO City 60118`)
+ * a normalizuje ich do Rebrickable formátu `XXXXX-1`. Ignoruje roky vydania (1950–2035 bez `-1` prípony).
+ */
+export function extractCandidateLegoSetNumbers(step1 = {}) {
+  const candidates = Array.isArray(step1?.candidateModels) ? step1.candidateModels : [];
+  if (candidates.length === 0) return [];
+
+  const result = [];
+  const seen = new Set();
+
+  const tryAddToken = (rawToken) => {
+    const token = String(rawToken || '').trim();
+    if (!token) return;
+    const match = token.match(/^(\d{4,5})(?:-(\d{1,2}))?$/);
+    if (!match) return;
+    const digits = match[1];
+    const explicitSuffix = match[2] || null;
+    const numericVal = Number(digits);
+    // Ochrana proti zámene roku vydania (napr. 2016, 2023, 2026) za 4-ciferné číslo setu
+    if (!explicitSuffix && digits.length === 4 && numericVal >= 1950 && numericVal <= 2035) {
+      return;
+    }
+    const normalized = explicitSuffix ? `${digits}-${explicitSuffix}` : `${digits}-1`;
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      result.push(normalized);
+    }
+  };
+
+  for (const item of candidates) {
+    const textParts =
+      typeof item === 'string'
+        ? [item]
+        : [item?.name || '', item?.hint || ''];
+    for (const part of textParts) {
+      const str = String(part || '');
+      if (!str) continue;
+      const matches = str.match(/\b\d{4,5}(?:-\d{1,2})?\b/g) || [];
+      for (const m of matches) {
+        tryAddToken(m);
+      }
+    }
+  }
+
+  return result.slice(0, 4);
+}
+
 /**
  * Zostaví cielenú URL pre `GET /api/v3/lego/sets/` s chytrými filtrami:
  * `search`, `theme_id`, `min_year`, `max_year`, `min_parts`, `max_parts`, `ordering=-year`, `page_size=20`.
- * Nikdy nevkladá API kľúč do query parametrov URL.
+ * Nikdy nevracia URL bez `search` parametra a nikdy nevkladá API kľúč do query parametrov URL.
  */
 export function buildRebrickableSetsSearchUrl(
   step1 = {},
   { includeTheme = true, includeSmartFilters = true, pageSize = 20 } = {}
 ) {
-  const rawQuery = String(step1?.legoSearchQuery || '').trim();
-  const fallbackQuery = String(step1?.exactName || step1?.model || '')
-    .replace(/\blego\b/gi, '')
-    .replace(/\b(city|technic|duplo|creator|friends|speed\s+champions)\b/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const searchQuery = rawQuery || fallbackQuery;
+  const searchQuery = deriveEnglishLegoSearchQuery(step1);
+  if (!searchQuery) {
+    return {
+      url: null,
+      query: '',
+      filters: null,
+    };
+  }
 
-  const seriesKey = String(step1?.legoSeries || '')
-    .trim()
-    .toLowerCase();
-  const knownThemeId = includeTheme ? KNOWN_REBRICKABLE_THEME_IDS[seriesKey] || null : null;
+  const knownThemeId = includeTheme ? resolveRebrickableThemeIdFromStep1(step1) : null;
 
   const safePageSize = Math.max(1, Math.min(Number(pageSize) || 20, 50));
   const params = new URLSearchParams();
-  if (searchQuery) {
-    params.set('search', searchQuery);
-  }
+  params.set('search', searchQuery);
   params.set('ordering', '-year');
   params.set('page_size', String(safePageSize));
 
   const appliedFilters = {
+    search: searchQuery,
     ordering: '-year',
     page_size: safePageSize,
   };
@@ -1022,92 +1316,125 @@ export async function lookupRebrickableCatalog(
     };
   };
 
+  const withMeta = (payload) => ({
+    localCatalogHit: Boolean(rbCtx.localCatalogHit),
+    cacheHit: Boolean(rbCtx.cacheHit),
+    checkedSetNums: Array.isArray(rbCtx.checkedSetNums) ? [...rbCtx.checkedSetNums] : [],
+    lookupSource: resolveRebrickableLookupSource({
+      localCatalogHit: Boolean(rbCtx.localCatalogHit),
+      cacheHit: Boolean(rbCtx.cacheHit),
+      requestCount: rbCtx.requestCount,
+    }),
+    ...payload,
+  });
+
+  const lookupSingleSetDirect = async (setParam, { resolveTheme = true } = {}) => {
+    recordCheckedSetNum(rbCtx, setParam);
+
+    // (1) Lokálny JSON katalóg `api/_data/lego-catalog.json` (0 ms, 0 sieťových volaní)
+    const localMatch = findInLocalLegoCatalog(setParam);
+    if (localMatch?.set_num) {
+      rbCtx.localCatalogHit = true;
+      const matchedLocal = await normalizeSetEntry(localMatch, { resolveTheme: false });
+      return { ok: true, source: 'local_catalog', set: matchedLocal, status: 200 };
+    }
+
+    // (2) Firestore cache `lego_catalog_cache` (pred volaním živého Rebrickable API)
+    if (rbCtx.firestoreAuth) {
+      const cacheBudgetMs = Math.min(1500, Math.max(0, deadlineMs - performance.now() - 250));
+      if (cacheBudgetMs >= 300) {
+        const cached = await readRebrickableSetCache(
+          rbCtx.firestoreAuth,
+          setParam,
+          cacheBudgetMs
+        );
+        if (cached?.set_num) {
+          rbCtx.cacheHit = true;
+          const matchedCached = await normalizeSetEntry(cached, { resolveTheme: false });
+          return { ok: true, source: 'firestore_cache', set: matchedCached, status: 200 };
+        }
+      }
+    }
+
+    // (3) Živé Rebrickable API `GET /api/v3/lego/sets/{set_num}/` (Authorization: key ..., 1 req/s)
+    if (!cleanKey) {
+      return { ok: false, skippedNoKey: true, status: 0 };
+    }
+    if (rbCtx.rateLimited) {
+      return {
+        ok: false,
+        rateLimited: true,
+        status: 429,
+        error: rbCtx.rateLimitError || 'HTTP 429',
+      };
+    }
+
+    const remainingMs = deadlineMs - performance.now();
+    if (remainingMs <= 200) {
+      return { ok: false, timeout: true, status: 0, error: 'Rebrickable direct lookup timeout' };
+    }
+
+    const directRes = await fetchRebrickableJson(
+      `${REBRICKABLE_API_BASE}/sets/${encodeURIComponent(setParam)}/`,
+      cleanKey,
+      remainingMs,
+      rbCtx
+    );
+
+    if (directRes.rateLimited || directRes.status === 429) {
+      return {
+        ok: false,
+        rateLimited: true,
+        status: 429,
+        error: formatRebrickableHttpError(directRes, cleanKey),
+      };
+    }
+
+    if (directRes.ok && directRes.data?.set_num) {
+      const matched = await normalizeSetEntry(directRes.data, { resolveTheme });
+      if (rbCtx.firestoreAuth) {
+        const writeBudgetMs = Math.min(1500, Math.max(0, deadlineMs - performance.now()));
+        if (writeBudgetMs >= 300) {
+          await writeRebrickableSetCache(rbCtx.firestoreAuth, matched, writeBudgetMs);
+          rbCtx.cacheSaved = true;
+        }
+      }
+      return { ok: true, source: 'direct_set', set: matched, status: 200 };
+    }
+
+    return {
+      ok: false,
+      status: directRes.status,
+      error: directRes.status === 404 ? null : formatRebrickableHttpError(directRes, cleanKey),
+    };
+  };
+
   try {
-    // 1. Direct lookup if Step 1 provided a concrete set number:
-    //    Poradie: (1) lokálny api/_data/lego-catalog.json -> (2) Firestore lego_catalog_cache -> (3) živé Rebrickable API
+    let directSetParam = null;
+
+    // 1a. Priame overenie, ak Krok 1 rozpoznal konkrétne číslo setu (`step1.legoSetNumber`):
+    //     Poradie: (1) lokálny api/_data/lego-catalog.json -> (2) Firestore lego_catalog_cache -> (3) živé Rebrickable API
     if (step1.legoSetNumber) {
       const cleanedNum = stripRebrickableSetSuffix(step1.legoSetNumber);
-      const setParam = /-\d+$/.test(cleanedNum) ? cleanedNum : `${cleanedNum}-1`;
+      directSetParam = /-\d+$/.test(cleanedNum) ? cleanedNum : `${cleanedNum}-1`;
 
-      // (1) Lokálny JSON katalóg (0 ms, 0 sieťových volaní)
-      const localMatch = findInLocalLegoCatalog(setParam);
-      if (localMatch?.set_num) {
-        rbCtx.localCatalogHit = true;
-        const matchedLocal = await normalizeSetEntry(localMatch, { resolveTheme: false });
-        return {
+      const directLookup = await lookupSingleSetDirect(directSetParam, { resolveTheme: true });
+      if (directLookup.ok && directLookup.set) {
+        return withMeta({
           called: true,
           status: 'exact_match',
-          method: 'local_catalog',
+          method: directLookup.source,
           durationMs: Math.max(0, Math.round(performance.now() - t0)),
-          exactMatch: matchedLocal,
-          candidates: [matchedLocal],
-          rateLimited: false,
-          localCatalogHit: true,
-          cacheHit: false,
+          exactMatch: directLookup.set,
+          candidates: [directLookup.set],
+          rateLimited: Boolean(rbCtx.rateLimited),
           appliedFilters: null,
           requestCount: rbCtx.requestCount,
           error: null,
-        };
+        });
       }
-
-      // (2) Firestore cache `lego_catalog_cache` (pred volaním živého Rebrickable API)
-      if (rbCtx.firestoreAuth) {
-        const cacheBudgetMs = Math.min(1500, Math.max(0, deadlineMs - performance.now() - 250));
-        if (cacheBudgetMs >= 300) {
-          const cached = await readRebrickableSetCache(
-            rbCtx.firestoreAuth,
-            setParam,
-            cacheBudgetMs
-          );
-          if (cached?.set_num) {
-            rbCtx.cacheHit = true;
-            const matchedCached = await normalizeSetEntry(cached, { resolveTheme: false });
-            return {
-              called: true,
-              status: 'exact_match',
-              method: 'firestore_cache',
-              durationMs: Math.max(0, Math.round(performance.now() - t0)),
-              exactMatch: matchedCached,
-              candidates: [matchedCached],
-              rateLimited: false,
-              localCatalogHit: false,
-              cacheHit: true,
-              appliedFilters: null,
-              requestCount: rbCtx.requestCount,
-              error: null,
-            };
-          }
-        }
-      }
-
-      if (!cleanKey) {
-        return {
-          called: false,
-          status: 'skipped_no_key',
-          method: null,
-          durationMs: Math.max(0, Math.round(performance.now() - t0)),
-          exactMatch: null,
-          candidates: [],
-          rateLimited: false,
-          localCatalogHit: false,
-          cacheHit: false,
-          appliedFilters: null,
-          requestCount: 0,
-          error: null,
-        };
-      }
-
-      // (3) Živé Rebrickable API `/sets/{set_num}/`
-      const remainingMs = deadlineMs - performance.now();
-      const directRes = await fetchRebrickableJson(
-        `${REBRICKABLE_API_BASE}/sets/${encodeURIComponent(setParam)}/`,
-        cleanKey,
-        remainingMs,
-        rbCtx
-      );
-
-      if (directRes.rateLimited || directRes.status === 429) {
-        return {
+      if (directLookup.rateLimited) {
+        return withMeta({
           called: true,
           status: 'rate_limited',
           method: 'direct_set',
@@ -1115,42 +1442,15 @@ export async function lookupRebrickableCatalog(
           exactMatch: null,
           candidates: [],
           rateLimited: true,
-          localCatalogHit: false,
-          cacheHit: false,
           appliedFilters: null,
           requestCount: rbCtx.requestCount,
-          error: formatRebrickableHttpError(directRes, cleanKey),
-        };
+          error: directLookup.error || 'HTTP 429',
+        });
       }
-
-      if (directRes.ok && directRes.data?.set_num) {
-        const matched = await normalizeSetEntry(directRes.data);
-        if (rbCtx.firestoreAuth) {
-          const writeBudgetMs = Math.min(1500, Math.max(0, deadlineMs - performance.now()));
-          if (writeBudgetMs >= 300) {
-            await writeRebrickableSetCache(rbCtx.firestoreAuth, matched, writeBudgetMs);
-            rbCtx.cacheSaved = true;
-          }
-        }
-        return {
-          called: true,
-          status: 'exact_match',
-          method: 'direct_set',
-          durationMs: Math.max(0, Math.round(performance.now() - t0)),
-          exactMatch: matched,
-          candidates: [matched],
-          rateLimited: Boolean(rbCtx.rateLimited),
-          localCatalogHit: false,
-          cacheHit: false,
-          appliedFilters: null,
-          requestCount: rbCtx.requestCount,
-          error: null,
-        };
-      }
-
-      // If non-404 error (e.g. 401/5xx), fall back gracefully without breaking analysis
-      if (directRes.status !== 404) {
-        return {
+      if (directLookup.skippedNoKey) {
+        // Ešte môžeme skúsiť lokálny katalóg / Firestore cache pre prípadné čísla z candidateModels nižšie
+      } else if (directLookup.status && directLookup.status !== 404) {
+        return withMeta({
           called: true,
           status: 'error',
           method: 'direct_set',
@@ -1158,17 +1458,70 @@ export async function lookupRebrickableCatalog(
           exactMatch: null,
           candidates: [],
           rateLimited: false,
-          localCatalogHit: false,
-          cacheHit: false,
           appliedFilters: null,
           requestCount: rbCtx.requestCount,
-          error: formatRebrickableHttpError(directRes, cleanKey),
-        };
+          error: directLookup.error,
+        });
+      }
+    }
+
+    // 1b. Priame overenie 4–5-ciferných čísel setov extrahovaných z `step1.candidateModels`
+    //     (napr. `LEGO City 60386`, `LEGO City 60118`) – najprv lokálny JSON, potom Firestore cache, potom živé API.
+    const candidateSetNums = extractCandidateLegoSetNumbers(step1).filter(
+      (num) => num !== directSetParam
+    );
+    if (candidateSetNums.length > 0) {
+      const verifiedCandidateSets = [];
+      let hitRateLimit = false;
+      let rateLimitErr = null;
+
+      for (const candSetNum of candidateSetNums) {
+        if (deadlineMs - performance.now() <= 200) break;
+        const candRes = await lookupSingleSetDirect(candSetNum, {
+          resolveTheme: verifiedCandidateSets.length === 0,
+        });
+        if (candRes.ok && candRes.set) {
+          verifiedCandidateSets.push(candRes.set);
+        } else if (candRes.rateLimited) {
+          hitRateLimit = true;
+          rateLimitErr = candRes.error || rbCtx.rateLimitError || 'HTTP 429';
+          break;
+        }
+      }
+
+      if (verifiedCandidateSets.length > 0) {
+        return withMeta({
+          called: true,
+          status: 'candidates',
+          method: 'candidate_direct_set',
+          durationMs: Math.max(0, Math.round(performance.now() - t0)),
+          exactMatch: null,
+          candidates: verifiedCandidateSets,
+          rateLimited: Boolean(rbCtx.rateLimited || hitRateLimit),
+          appliedFilters: null,
+          requestCount: rbCtx.requestCount,
+          error: null,
+        });
+      }
+
+      if (hitRateLimit) {
+        return withMeta({
+          called: true,
+          status: 'rate_limited',
+          method: 'candidate_direct_set',
+          durationMs: Math.max(0, Math.round(performance.now() - t0)),
+          exactMatch: null,
+          candidates: [],
+          rateLimited: true,
+          appliedFilters: null,
+          requestCount: rbCtx.requestCount,
+          error: rateLimitErr || 'HTTP 429',
+        });
       }
     }
 
     if (!cleanKey) {
-      return {
+      return withMeta({
         called: false,
         status: 'skipped_no_key',
         method: null,
@@ -1176,12 +1529,10 @@ export async function lookupRebrickableCatalog(
         exactMatch: null,
         candidates: [],
         rateLimited: false,
-        localCatalogHit: false,
-        cacheHit: false,
         appliedFilters: null,
-        requestCount: 0,
+        requestCount: rbCtx.requestCount,
         error: null,
-      };
+      });
     }
 
     // 2. Spätné hľadanie podľa viditeľného element_id alebo part_num + color_id (ak je dostupné)
@@ -1204,7 +1555,7 @@ export async function lookupRebrickableCatalog(
           ctx: rbCtx,
         });
         if (elLookup.rateLimited) {
-          return {
+          return withMeta({
             called: true,
             status: 'rate_limited',
             method: 'element_part',
@@ -1212,11 +1563,10 @@ export async function lookupRebrickableCatalog(
             exactMatch: null,
             candidates: [],
             rateLimited: true,
-            cacheHit: false,
             appliedFilters: null,
             requestCount: rbCtx.requestCount,
             error: elLookup.error || 'HTTP 429',
-          };
+          });
         }
         if (elLookup.sets.length > 0) {
           const normalizedSets = [];
@@ -1234,7 +1584,7 @@ export async function lookupRebrickableCatalog(
               await writeRebrickableSetCache(rbCtx.firestoreAuth, normalizedSets[0], 1500);
               rbCtx.cacheSaved = true;
             }
-            return {
+            return withMeta({
               called: true,
               status: 'exact_match',
               method: 'element_part',
@@ -1242,7 +1592,6 @@ export async function lookupRebrickableCatalog(
               exactMatch: normalizedSets[0],
               candidates: normalizedSets,
               rateLimited: Boolean(rbCtx.rateLimited),
-              cacheHit: false,
               appliedFilters: {
                 ...(step1.legoElementId ? { element_id: step1.legoElementId } : {}),
                 ...(elLookup.partNum ? { part_num: elLookup.partNum } : {}),
@@ -1250,10 +1599,10 @@ export async function lookupRebrickableCatalog(
               },
               requestCount: rbCtx.requestCount,
               error: null,
-            };
+            });
           }
           if (normalizedSets.length > 1) {
-            return {
+            return withMeta({
               called: true,
               status: 'candidates',
               method: 'element_part',
@@ -1261,7 +1610,6 @@ export async function lookupRebrickableCatalog(
               exactMatch: null,
               candidates: normalizedSets,
               rateLimited: Boolean(rbCtx.rateLimited),
-              cacheHit: false,
               appliedFilters: {
                 ...(step1.legoElementId ? { element_id: step1.legoElementId } : {}),
                 ...(elLookup.partNum ? { part_num: elLookup.partNum } : {}),
@@ -1269,13 +1617,14 @@ export async function lookupRebrickableCatalog(
               },
               requestCount: rbCtx.requestCount,
               error: null,
-            };
+            });
           }
         }
       }
     }
 
-    // 3. Chytré vyhľadávanie setov (`GET /api/v3/lego/sets/` s filtrami theme_id, min_year, max_year, min_parts, max_parts, ordering=-year, page_size=20)
+    // 3. Chytré vyhľadávanie setov (`GET /api/v3/lego/sets/` s povinným `search` + `theme_id` + smart filtrami).
+    //    NIKDY nevoláme `/api/v3/lego/sets/` bez `search` parametra!
     const primarySearch = buildRebrickableSetsSearchUrl(step1, {
       includeTheme: true,
       includeSmartFilters: true,
@@ -1283,20 +1632,20 @@ export async function lookupRebrickableCatalog(
     });
     const searchQuery = primarySearch.query;
 
-    if (!searchQuery) {
-      return {
-        called: Boolean(step1.legoSetNumber),
+    if (!primarySearch.url || !searchQuery) {
+      return withMeta({
+        called: Boolean(step1.legoSetNumber || rbCtx.checkedSetNums.length > 0),
         status: 'no_query',
         method: 'search',
+        query: '',
         durationMs: Math.max(0, Math.round(performance.now() - t0)),
         exactMatch: null,
         candidates: [],
         rateLimited: Boolean(rbCtx.rateLimited),
-        cacheHit: false,
         appliedFilters: null,
         requestCount: rbCtx.requestCount,
         error: null,
-      };
+      });
     }
 
     const runSearch = async ({ includeTheme, includeSmartFilters }) => {
@@ -1321,6 +1670,12 @@ export async function lookupRebrickableCatalog(
         includeSmartFilters,
         pageSize: 20,
       });
+      if (!built.url || !built.query) {
+        return {
+          res: { ok: false, status: 400, blockedEmptySearch: true, data: null },
+          built,
+        };
+      }
       rbCtx.searchRequestCount += 1;
       const res = await fetchRebrickableJson(built.url, cleanKey, remainingMs, rbCtx);
       return { res, built };
@@ -1334,7 +1689,7 @@ export async function lookupRebrickableCatalog(
     let appliedFilters = primaryRun.built.filters;
 
     if (searchRes.rateLimited || searchRes.status === 429) {
-      return {
+      return withMeta({
         called: true,
         status: 'rate_limited',
         method: 'search',
@@ -1343,15 +1698,14 @@ export async function lookupRebrickableCatalog(
         exactMatch: null,
         candidates: [],
         rateLimited: true,
-        cacheHit: false,
         appliedFilters,
         requestCount: rbCtx.requestCount,
         error: formatRebrickableHttpError(searchRes, cleanKey),
-      };
+      });
     }
 
     if (!searchRes.ok) {
-      return {
+      return withMeta({
         called: true,
         status: 'error',
         method: 'search',
@@ -1360,39 +1714,39 @@ export async function lookupRebrickableCatalog(
         exactMatch: null,
         candidates: [],
         rateLimited: false,
-        cacheHit: false,
         appliedFilters,
         requestCount: rbCtx.requestCount,
         error: formatRebrickableHttpError(searchRes, cleanKey),
-      };
+      });
     }
 
     let rawResults = Array.isArray(searchRes.data?.results)
       ? searchRes.data.results
       : [];
 
-    const hasStrictFilters = Boolean(
-      appliedFilters.theme_id ||
-        appliedFilters.min_year ||
-        appliedFilters.max_year ||
-        appliedFilters.min_parts ||
-        appliedFilters.max_parts
+    const hasSmartFilters = Boolean(
+      appliedFilters?.min_year ||
+        appliedFilters?.max_year ||
+        appliedFilters?.min_parts ||
+        appliedFilters?.max_parts
     );
+    const hasThemeFilter = Boolean(appliedFilters?.theme_id);
 
-    // Max 1 uvoľnený fallback dotaz, ak prísne filtre vrátili 0 setov, nedošlo k 429 a zostáva čas v rozpočte
+    // Max 1 uvoľnený fallback dotaz, ak prísne filtre vrátili 0 setov, nedošlo k 429 a zostáva čas v rozpočte.
+    // Ak boli zapnuté smart filtre (rok/dieliky), uvoľníme iba tie a ZACHOVÁME `search` aj rozpoznané `theme_id`.
     if (
       rawResults.length === 0 &&
-      hasStrictFilters &&
+      (hasSmartFilters || hasThemeFilter) &&
       !rbCtx.rateLimited &&
       rbCtx.searchRequestCount < rbCtx.maxSearchRequests &&
       deadlineMs - performance.now() > rbCtx.minIntervalMs + 350
     ) {
       const broadRun = await runSearch({
-        includeTheme: false,
+        includeTheme: hasSmartFilters ? true : false,
         includeSmartFilters: false,
       });
       if (broadRun.res.rateLimited || broadRun.res.status === 429) {
-        return {
+        return withMeta({
           called: true,
           status: 'rate_limited',
           method: 'search',
@@ -1401,11 +1755,10 @@ export async function lookupRebrickableCatalog(
           exactMatch: null,
           candidates: [],
           rateLimited: true,
-          cacheHit: false,
           appliedFilters: broadRun.built.filters,
           requestCount: rbCtx.requestCount,
           error: formatRebrickableHttpError(broadRun.res, cleanKey),
-        };
+        });
       }
       if (broadRun.res.ok && Array.isArray(broadRun.res.data?.results)) {
         rawResults = broadRun.res.data.results;
@@ -1421,7 +1774,7 @@ export async function lookupRebrickableCatalog(
     }
 
     if (candidates.length === 0) {
-      return {
+      return withMeta({
         called: true,
         status: 'no_match',
         method: 'search',
@@ -1430,14 +1783,13 @@ export async function lookupRebrickableCatalog(
         exactMatch: null,
         candidates: [],
         rateLimited: Boolean(rbCtx.rateLimited),
-        cacheHit: false,
         appliedFilters,
         requestCount: rbCtx.requestCount,
         error: null,
-      };
+      });
     }
 
-    return {
+    return withMeta({
       called: true,
       status: 'candidates',
       method: 'search',
@@ -1446,13 +1798,12 @@ export async function lookupRebrickableCatalog(
       exactMatch: null,
       candidates,
       rateLimited: Boolean(rbCtx.rateLimited),
-      cacheHit: false,
       appliedFilters,
       requestCount: rbCtx.requestCount,
       error: null,
-    };
+    });
   } catch (err) {
-    return {
+    return withMeta({
       called: true,
       status: rbCtx.rateLimited ? 'rate_limited' : 'error',
       method: step1.legoSetNumber ? 'direct_set' : 'search',
@@ -1460,11 +1811,10 @@ export async function lookupRebrickableCatalog(
       exactMatch: null,
       candidates: [],
       rateLimited: Boolean(rbCtx.rateLimited),
-      cacheHit: false,
       appliedFilters: null,
       requestCount: rbCtx.requestCount,
       error: err?.message || 'sieťová chyba / timeout',
-    };
+    });
   }
 }
 
@@ -1638,23 +1988,76 @@ export function extractLegoSetCandidatesFromWebSearch(geminiJson) {
 
 /**
  * Zostaví cielený prompt pre webové vyhľadávanie (Google Search grounding) LEGO setu
- * na `rebrickable.com/sets/` a oficiálnych LEGO katalógoch podľa vizuálnych znakov z Kroku 1.
+ * na `rebrickable.com/sets/` a oficiálnych LEGO katalógoch podľa rozlišovacích znakov z Kroku 1
+ * (počet náprav, typ mechanizmu/ramena, farby kabíny a nadstavby, prítomnosť minifigúrok).
  */
-export function buildLegoWebSearchPrompt(step1 = {}) {
+export function buildLegoWebSearchPrompt(step1 = {}, { verifiedCandidates = [] } = {}) {
   const cues = step1?.visualCues || {};
-  const visibleText = Array.isArray(step1?.visibleText) && step1.visibleText.length > 0
-    ? step1.visibleText.join(', ')
-    : 'žiadne čitateľné číslo setu';
+  const clues = step1?.visualClues || {};
+  const visibleText =
+    Array.isArray(step1?.visibleText) && step1.visibleText.length > 0
+      ? step1.visibleText.join(', ')
+      : clues.markingsAndLogos || 'žiadne čitateľné číslo setu';
+  const englishSearchTerm = deriveEnglishLegoSearchQuery(step1);
+
+  const colorDetails = [cues.dominantColor, clues.colorSchemeAndDesign]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .filter((v, idx, arr) => arr.indexOf(v) === idx)
+    .join(' | ');
+  const chassisDetails = [cues.chassis, clues.chassisAndWorkPart]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .filter((v, idx, arr) => arr.indexOf(v) === idx)
+    .join(' | ');
+  const mechanismDetails = [cues.workTool, clues.workTool, clues.mechanism]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .filter((v, idx, arr) => arr.indexOf(v) === idx)
+    .join(' | ');
+  const minifigAndExtras = [cues.environment, clues.distinctiveFeatures, clues.minifigures]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .filter((v, idx, arr) => arr.indexOf(v) === idx)
+    .join(' | ');
+
+  const candidateModelsText =
+    Array.isArray(step1?.candidateModels) && step1.candidateModels.length > 0
+      ? step1.candidateModels
+          .slice(0, 4)
+          .map((c) =>
+            typeof c === 'string'
+              ? c
+              : `${c?.name || ''}${c?.hint ? ` (${c.hint})` : ''}`.trim()
+          )
+          .filter(Boolean)
+          .join('; ')
+      : '';
+
+  const verifiedCandidatesText =
+    Array.isArray(verifiedCandidates) && verifiedCandidates.length > 0
+      ? verifiedCandidates
+          .slice(0, 4)
+          .map(
+            (s) =>
+              `${s.set_num} ${s.name || ''}${s.year ? ` (${s.year})` : ''}${
+                s.num_parts ? `, ${s.num_parts} dielikov` : ''
+              }`.trim()
+          )
+          .join('; ')
+      : '';
+
   const details = [
     step1.legoSeries ? `LEGO séria: LEGO ${step1.legoSeries}` : 'Výrobca: LEGO',
     step1.machineType ? `Typ stroja: ${step1.machineType}` : '',
-    step1.legoSearchQuery ? `Anglický popis modelu: ${step1.legoSearchQuery}` : '',
-    cues.dominantColor ? `Dominantné farby: ${cues.dominantColor}` : '',
-    cues.chassis ? `Podvozok a kolesá/pásy: ${cues.chassis}` : '',
-    cues.workTool ? `Pracovný nástroj / nadstavba: ${cues.workTool}` : '',
+    englishSearchTerm ? `Anglický vyhľadávací výraz: ${englishSearchTerm}` : '',
+    colorDetails ? `Farby kabíny a nadstavby: ${colorDetails}` : '',
+    chassisDetails ? `Podvozok, počet náprav a kolesá/pásy: ${chassisDetails}` : '',
+    mechanismDetails ? `Typ mechanizmu / ramena / pracovnej nadstavby: ${mechanismDetails}` : '',
+    minifigAndExtras ? `Prítomnosť minifigúrok, doplnkov a kontajnerov: ${minifigAndExtras}` : '',
     `Viditeľné nápisy/čísla: ${visibleText}`,
-    step1.visualNotes ? `Vizuálne detaily: ${step1.visualNotes}` : '',
+    step1.visualNotes ? `Ďalšie vizuálne rozlišovacie znaky: ${step1.visualNotes}` : '',
     step1.legoSetNumber ? `Predbežný odhad z Kroku 1 (overiť): ${step1.legoSetNumber}` : '',
+    candidateModelsText ? `Kandidáti na porovnanie z Kroku 1: ${candidateModelsText}` : '',
+    verifiedCandidatesText
+      ? `Overené sety v Rebrickable na rozlíšenie: ${verifiedCandidatesText}`
+      : '',
   ]
     .filter(Boolean)
     .join('\n- ');
@@ -1662,19 +2065,23 @@ export function buildLegoWebSearchPrompt(step1 = {}) {
   return `Si expert na identifikáciu stavebníc LEGO (vrátane najnovších setov z rokov 2024, 2025 a 2026).
 Pomocou Google Search vyhľadaj PRESNÉ číslo tohto LEGO setu na stránke site:rebrickable.com/sets/ alebo v oficiálnom LEGO katalógu (lego.com, brickset.com).
 
-POZOROVANÉ VIZUÁLNE ZNAKY Z FOTKY:
+POZOROVANÉ ROZLIŠOVACIE ZNAKY Z FOTKY:
 - ${details}
 
-POSTUP VYHĽADÁVANIA:
-1. Hľadaj na rebrickable.com/sets/ podľa kombinácie LEGO série, typu stroja, farieb karosérie, kolies/diskov, príslušenstva a moderných dielikov (vrátane noviniek 2025–2026, napr. tyrkysovo-čierny LEGO City traktor 60498-1 s bielymi diskami).
-2. Nezamieňaj novší set so staršou generáciou (skontroluj farebnú schému, disky kolies, kabínu a rok vydania).
-3. Čísla setov uvádzaj PRESNE v Rebrickable formáte "XXXXX-1" (napr. "60498-1"). Nikdy nevymýšľaj číslo, ktoré neexistuje vo výsledkoch vyhľadávania!
+POSTUP VYHĽADÁVANIA A ROZLIŠOVANIA ROČNÍKOV:
+1. Hľadaj na rebrickable.com/sets/ podľa kombinácie LEGO série, anglického typu stroja (${englishSearchTerm || 'LEGO vehicle/machine'}) a presných rozlišovacích znakov:
+   - počet náprav a typ kolies/diskov (napr. 2 nápravy vs 3 nápravy, biele vs sivé disky),
+   - typ mechanizmu/ramena/nadstavby (napr. bočný zdvihák kontajnerov vs zadný vyklápací lis vs predné rameno),
+   - presné farby kabíny a nadstavby (napr. bielo-zelené recyklačné auto vs zeleno-biele smetiarske auto, tyrkysovo-čierny traktor 60498-1),
+   - prítomnosť minifigúrok, smetných kontajnerov, zvierat alebo potlačí/nálepiek.
+2. Nezamieňaj podobné ročníky rovnakého typu setu (napr. LEGO City 60386 Recycling Truck 2023 vs 60118 Garbage Truck 2016 vs 60220 Garbage Truck 2019) — porovnaj počet náprav, mechanizmus ramena, farby kabíny a nadstavby a minifigúrky!
+3. Čísla setov uvádzaj PRESNE v Rebrickable formáte "XXXXX-1" (napr. "60498-1", "60386-1"). Nikdy nevymýšľaj číslo, ktoré neexistuje vo výsledkoch vyhľadávania!
 
 Odpovedz VÝHRADNE čistým JSON objektom bez markdownu navyše:
 {
   "bestSetNumber": "60498-1 alebo null ak nie je jednoznačné",
   "candidateSetNumbers": ["60498-1"],
-  "reasoning": "1 krátka slovenská veta, prečo tento set sedí podľa farieb a detailov z rebrickable.com"
+  "reasoning": "1 krátka slovenská veta, prečo tento set sedí podľa počtu náprav, mechanizmu, farieb a detailov z rebrickable.com"
 }`;
 }
 
@@ -1721,12 +2128,13 @@ export async function runLegoWebSearchFallback({
   fallbackModel = process.env.LEGO_WEB_SEARCH_FALLBACK_MODEL ||
     LEGO_WEB_SEARCH_FALLBACK_MODEL,
   retryDelayMs = null,
+  verifiedCandidates = [],
 } = {}) {
   const t0 = performance.now();
   const startedAtMs = Date.now();
   const effectiveTimeoutMs = Math.max(
     1000,
-    Math.min(Number(timeoutMs) || LEGO_WEB_SEARCH_TIMEOUT_MS, 15000)
+    Math.min(Number(timeoutMs) || LEGO_WEB_SEARCH_TIMEOUT_MS, LEGO_WEB_SEARCH_MAX_TIMEOUT_MS)
   );
   const overallDeadlineMs = startedAtMs + effectiveTimeoutMs;
 
@@ -1747,7 +2155,7 @@ export async function runLegoWebSearchFallback({
     };
   }
 
-  const promptText = buildLegoWebSearchPrompt(step1);
+  const promptText = buildLegoWebSearchPrompt(step1, { verifiedCandidates });
   const parts = [{ text: promptText }];
   if (imageBase64) {
     parts.push({
@@ -1967,6 +2375,7 @@ export async function verifyLegoWebSearchWithRebrickable({
     if (remainingMs <= 200) break;
 
     try {
+      recordCheckedSetNum(rbCtx, setNum);
       // 1. Lokálny JSON katalóg `api/_data/lego-catalog.json` (0 ms, bez siete)
       const localMatch = findInLocalLegoCatalog(setNum);
       if (localMatch?.set_num) {
@@ -4517,11 +4926,14 @@ export default async function handler(req, res) {
         !rebrickableCtx.rateLimited &&
         shouldRunLegoWebSearchFallback(step1Normalized, rebrickableResult)
       ) {
-        const rawWebSearchTimeout = Number(
-          process.env.LEGO_WEB_SEARCH_TIMEOUT_MS ?? LEGO_WEB_SEARCH_TIMEOUT_MS
-        );
         const remainingBeforeWebMs = getRemainingMs();
-        if (remainingBeforeWebMs < LEGO_WEB_SEARCH_MIN_REMAINING_MS) {
+        const webBudget = computeLegoWebSearchBudget(remainingBeforeWebMs, {
+          reserveMs: STEP2_BUDGET_RESERVE_MS,
+          minTimeoutMs: LEGO_WEB_SEARCH_MIN_TIMEOUT_MS,
+          maxTimeoutMs: LEGO_WEB_SEARCH_MAX_TIMEOUT_MS,
+          envTimeoutOverrideMs: process.env.LEGO_WEB_SEARCH_TIMEOUT_MS,
+        });
+        if (!webBudget.allowed) {
           legoWebSearchSummary = {
             used: false,
             status: 'skipped_budget',
@@ -4537,22 +4949,24 @@ export default async function handler(req, res) {
             retried: false,
             retryCount: 0,
             fallbackModelUsed: false,
+            timeoutAppliedMs: 0,
             budgetRemainingMs: remainingBeforeWebMs,
+            skipReason: webBudget.reason,
           };
           diagnosticNotes.push(
-            `LEGO Web Search (Google Grounding): preskočené pre nízky zostávajúci rozpočet (${remainingBeforeWebMs} ms < ${LEGO_WEB_SEARCH_MIN_REMAINING_MS} ms pred Krokom 2)`
+            `LEGO Web Search (Google Grounding): preskočené – ${webBudget.reason}`
           );
         } else {
-          const webSearchTimeout = Math.max(
-            1000,
-            Math.min(rawWebSearchTimeout, remainingBeforeWebMs - STEP2_BUDGET_RESERVE_MS)
-          );
+          const webSearchTimeout = webBudget.timeoutMs;
           const webSearchRes = await runLegoWebSearchFallback({
             step1: step1Normalized,
             geminiApiKey,
             timeoutMs: webSearchTimeout,
             imageBase64,
             mimeType,
+            verifiedCandidates: Array.isArray(rebrickableResult?.candidates)
+              ? rebrickableResult.candidates
+              : [],
           });
 
           let verifyRes = {
@@ -4561,6 +4975,7 @@ export default async function handler(req, res) {
             verifiedSets: [],
             durationMs: 0,
             rateLimited: Boolean(rebrickableCtx.rateLimited),
+            localCatalogHit: false,
             cacheHit: false,
             error: webSearchRes.error || null,
           };
@@ -4599,6 +5014,8 @@ export default async function handler(req, res) {
               rateLimited: Boolean(rebrickableCtx.rateLimited),
               localCatalogHit: Boolean(rebrickableCtx.localCatalogHit),
               cacheHit: Boolean(rebrickableCtx.cacheHit),
+              checkedSetNums: [...rebrickableCtx.checkedSetNums],
+              lookupSource: resolveRebrickableLookupSource(rebrickableCtx),
               requestCount: rebrickableCtx.requestCount,
               error: null,
             };
@@ -4609,7 +5026,10 @@ export default async function handler(req, res) {
               status: 'rate_limited',
               durationMs: rebrickableMs,
               rateLimited: true,
+              localCatalogHit: Boolean(rebrickableCtx.localCatalogHit),
               cacheHit: Boolean(rebrickableCtx.cacheHit),
+              checkedSetNums: [...rebrickableCtx.checkedSetNums],
+              lookupSource: resolveRebrickableLookupSource(rebrickableCtx),
               requestCount: rebrickableCtx.requestCount,
               error: verifyRes.error || rebrickableCtx.rateLimitError || 'HTTP 429',
             };
@@ -4632,7 +5052,10 @@ export default async function handler(req, res) {
               exactMatch: null,
               candidates: Array.from(mergedMap.values()).slice(0, 5),
               rateLimited: Boolean(rebrickableCtx.rateLimited),
+              localCatalogHit: Boolean(rebrickableCtx.localCatalogHit),
               cacheHit: Boolean(rebrickableCtx.cacheHit),
+              checkedSetNums: [...rebrickableCtx.checkedSetNums],
+              lookupSource: resolveRebrickableLookupSource(rebrickableCtx),
               requestCount: rebrickableCtx.requestCount,
               error: null,
             };
@@ -4671,38 +5094,42 @@ export default async function handler(req, res) {
               `LEGO Web Search (Google Grounding)${retryTag}: nájdené [${webSearchRes.candidateSetNums.join(
                 ', '
               )}] → overené v Rebrickable${
-                verifyRes.cacheHit ? ' (Firestore cache)' : ' API'
+                verifyRes.localCatalogHit
+                  ? ' (lokálny JSON)'
+                  : verifyRes.cacheHit
+                  ? ' (Firestore cache)'
+                  : ' API'
               }: ${verifiedPrimary.set_num} – ${verifiedPrimary.name}${
                 verifiedPrimary.year ? ` (${verifiedPrimary.year})` : ''
-              } (${totalWebMs} ms)`
+              } (${totalWebMs} ms / timeout ${webSearchTimeout} ms)`
             );
           } else if (verifyRes.rateLimited) {
             diagnosticNotes.push(
-              `LEGO Web Search (Google Grounding)${retryTag}: Rebrickable HTTP 429 (rate limit) – ďalšie overovacie pokusy zastavené (${totalWebMs} ms)`
+              `LEGO Web Search (Google Grounding)${retryTag}: Rebrickable HTTP 429 (rate limit) – ďalšie overovacie pokusy zastavené (${totalWebMs} ms / timeout ${webSearchTimeout} ms)`
             );
           } else if (verifyRes.verifiedSets.length > 0) {
             diagnosticNotes.push(
               `LEGO Web Search (Google Grounding)${retryTag}: overení kandidáti v Rebrickable API: ${verifyRes.verifiedSets
                 .map((s) => s.set_num)
-                .join(', ')} (${totalWebMs} ms)`
+                .join(', ')} (${totalWebMs} ms / timeout ${webSearchTimeout} ms)`
             );
           } else if (webSearchRes.status === 'timeout') {
             diagnosticNotes.push(
-              `LEGO Web Search (Google Grounding)${retryTag}: timeout po ${totalWebMs} ms – použitý pôvodný fallback`
+              `LEGO Web Search (Google Grounding)${retryTag}: timeout po ${totalWebMs} ms (limit ${webSearchTimeout} ms) – použitý pôvodný fallback`
             );
           } else if (webSearchRes.candidateSetNums.length > 0) {
             diagnosticNotes.push(
               `LEGO Web Search (Google Grounding)${retryTag}: kandidáti [${webSearchRes.candidateSetNums.join(
                 ', '
-              )}] neoverení v Rebrickable API (${verifyRes.status}, ${totalWebMs} ms)`
+              )}] neoverení v Rebrickable API (${verifyRes.status}, ${totalWebMs} ms / timeout ${webSearchTimeout} ms)`
             );
           } else if (webSearchRes.error) {
             diagnosticNotes.push(
-              `LEGO Web Search (Google Grounding)${retryTag}: chyba (${webSearchRes.error}, ${totalWebMs} ms)`
+              `LEGO Web Search (Google Grounding)${retryTag}: chyba (${webSearchRes.error}, ${totalWebMs} ms / timeout ${webSearchTimeout} ms)`
             );
           } else {
             diagnosticNotes.push(
-              `LEGO Web Search (Google Grounding)${retryTag}: bez nájdených čísel setov (${totalWebMs} ms)`
+              `LEGO Web Search (Google Grounding)${retryTag}: bez nájdených čísel setov (${totalWebMs} ms / timeout ${webSearchTimeout} ms)`
             );
           }
         }
@@ -4952,6 +5379,20 @@ export default async function handler(req, res) {
       const isRbCacheHit = Boolean(
         rebrickableResult.cacheHit || rebrickableCtx?.cacheHit
       );
+      const rbRequestCount = Number(
+        rebrickableResult.requestCount ?? rebrickableCtx?.requestCount ?? 0
+      );
+      const rbCheckedSetNums = Array.isArray(rebrickableCtx?.checkedSetNums) &&
+        rebrickableCtx.checkedSetNums.length > 0
+        ? [...rebrickableCtx.checkedSetNums]
+        : Array.isArray(rebrickableResult.checkedSetNums)
+        ? [...rebrickableResult.checkedSetNums]
+        : [];
+      const rbLookupSource = resolveRebrickableLookupSource({
+        localCatalogHit: isRbLocalHit,
+        cacheHit: isRbCacheHit,
+        requestCount: rbRequestCount,
+      });
       rebrickableSummary = {
         called: Boolean(rebrickableResult.called),
         status: verifiedCatalogMatch
@@ -4960,7 +5401,9 @@ export default async function handler(req, res) {
           ? 'rate_limited'
           : rebrickableResult.status || 'no_match',
         method: rebrickableResult.method || null,
-        query: rebrickableResult.query || null,
+        query: rebrickableResult.query || rebrickableResult.appliedFilters?.search || null,
+        checkedSetNums: rbCheckedSetNums,
+        lookupSource: rbLookupSource,
         durationMs: rebrickableMs,
         candidateCount: Array.isArray(rebrickableResult.candidates)
           ? rebrickableResult.candidates.length
@@ -4968,9 +5411,7 @@ export default async function handler(req, res) {
         rateLimited: isRbRateLimited,
         localCatalogHit: isRbLocalHit,
         cacheHit: isRbCacheHit,
-        requestCount: Number(
-          rebrickableResult.requestCount ?? rebrickableCtx?.requestCount ?? 0
-        ),
+        requestCount: rbRequestCount,
         ...(rebrickableResult.appliedFilters
           ? { appliedFilters: rebrickableResult.appliedFilters }
           : {}),

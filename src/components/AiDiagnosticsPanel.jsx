@@ -319,6 +319,22 @@ export default function AiDiagnosticsPanel({
                       Firestore cache ✓
                     </span>
                   )}
+                  {diag.rebrickableLookupSource === 'live_api' && (
+                    <span
+                      data-ai-rebrickable-live-api="true"
+                      className="px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-500/40 text-[0.66rem] font-black"
+                    >
+                      Živé API
+                    </span>
+                  )}
+                  {diag.rebrickableLookupSource === 'mixed' && (
+                    <span
+                      data-ai-rebrickable-live-api="true"
+                      className="px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-500/40 text-[0.66rem] font-black"
+                    >
+                      Lokálny/Cache + Živé API
+                    </span>
+                  )}
                   <span
                     className={`px-2 py-0.5 rounded-full border text-[0.68rem] font-black ${
                       diag.rebrickableRateLimited ||
@@ -346,6 +362,56 @@ export default function AiDiagnosticsPanel({
                   </span>
                 </div>
               </div>
+              {diag.rebrickableLookupSource && (
+                <div
+                  data-ai-rebrickable-lookup-source={diag.rebrickableLookupSource}
+                  className="text-[0.69rem] font-semibold text-muted break-words"
+                >
+                  Zdroj lookupu:{' '}
+                  <strong className="text-ink">
+                    {diag.rebrickableLookupSource === 'local'
+                      ? 'Lokálny katalóg (JSON)'
+                      : diag.rebrickableLookupSource === 'firestore_cache'
+                      ? 'Firestore cache'
+                      : diag.rebrickableLookupSource === 'mixed'
+                      ? 'Lokálny/Cache + Živé API'
+                      : diag.rebrickableLookupSource === 'live_api'
+                      ? 'Živé Rebrickable API'
+                      : 'Bez sieťového volania'}
+                  </strong>
+                  {typeof diag.rebrickableRequestCount === 'number'
+                    ? ` (${diag.rebrickableRequestCount} API req)`
+                    : ''}
+                </div>
+              )}
+              {(diag.rebrickableQuery || diag.rebrickableFilters?.search) && (
+                <div
+                  data-ai-rebrickable-search="true"
+                  className="text-[0.69rem] font-semibold text-muted break-words"
+                >
+                  Hľadanie (search):{' '}
+                  <code className="px-1.5 py-0.5 rounded-[6px] bg-elevated text-ink font-extrabold">
+                    {diag.rebrickableQuery || diag.rebrickableFilters?.search}
+                  </code>
+                </div>
+              )}
+              {Array.isArray(diag.rebrickableCheckedSetNums) &&
+                diag.rebrickableCheckedSetNums.length > 0 && (
+                  <div
+                    data-ai-rebrickable-checked-sets="true"
+                    className="flex items-center flex-wrap gap-1 text-[0.69rem] font-semibold text-muted"
+                  >
+                    <span>Priamo overované sety:</span>
+                    {diag.rebrickableCheckedSetNums.map((setNum, idx) => (
+                      <code
+                        key={`${setNum}-${idx}`}
+                        className="px-1.5 py-0.5 rounded-[6px] bg-elevated border border-highest/70 text-[0.69rem] font-extrabold text-ink"
+                      >
+                        {setNum}
+                      </code>
+                    ))}
+                  </div>
+                )}
               {diag.rebrickableFilters &&
                 typeof diag.rebrickableFilters === 'object' &&
                 Object.keys(diag.rebrickableFilters).length > 0 && (
@@ -365,6 +431,11 @@ export default function AiDiagnosticsPanel({
             <div
               data-ai-lego-web-search="true"
               data-ai-lego-web-search-used={diag.legoWebSearch.used ? 'true' : 'false'}
+              data-ai-lego-web-search-timeout={
+                typeof diag.legoWebSearch.timeoutAppliedMs === 'number'
+                  ? String(diag.legoWebSearch.timeoutAppliedMs)
+                  : ''
+              }
               className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1.5"
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -397,6 +468,10 @@ export default function AiDiagnosticsPanel({
                   {typeof diag.legoWebSearch.durationMs === 'number'
                     ? ` • ${diag.legoWebSearch.durationMs} ms`
                     : ''}
+                  {typeof diag.legoWebSearch.timeoutAppliedMs === 'number' &&
+                  diag.legoWebSearch.timeoutAppliedMs > 0
+                    ? ` / limit ${diag.legoWebSearch.timeoutAppliedMs} ms`
+                    : ''}
                 </span>
               </div>
 
@@ -426,12 +501,14 @@ export default function AiDiagnosticsPanel({
                       ({diag.legoWebSearch.retryReason})
                     </span>
                   )}
-                  {diag.legoWebSearch.status === 'skipped_budget' &&
-                    typeof diag.legoWebSearch.budgetRemainingMs === 'number' && (
-                      <span className="text-muted">
-                        Zostávalo {(diag.legoWebSearch.budgetRemainingMs / 1000).toFixed(1)} s pred Krokom 2
-                      </span>
-                    )}
+                  {diag.legoWebSearch.status === 'skipped_budget' && (
+                    <span className="text-muted">
+                      {diag.legoWebSearch.skipReason ||
+                        (typeof diag.legoWebSearch.budgetRemainingMs === 'number'
+                          ? `Zostávalo ${(diag.legoWebSearch.budgetRemainingMs / 1000).toFixed(1)} s pred Krokom 2`
+                          : 'Nedostatok času pred Krokom 2')}
+                    </span>
+                  )}
                 </div>
               )}
 

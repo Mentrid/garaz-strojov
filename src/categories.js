@@ -1477,6 +1477,10 @@ export function normalizeAiDiagnostics(source) {
       Number(rawWebSearch.timeoutAppliedMs) >= 0
         ? Math.round(Number(rawWebSearch.timeoutAppliedMs))
         : null;
+    const skipReason =
+      typeof rawWebSearch.skipReason === 'string' && rawWebSearch.skipReason.trim()
+        ? rawWebSearch.skipReason.trim().slice(0, 200)
+        : null;
     if (
       used ||
       candidateSetNums.length > 0 ||
@@ -1500,6 +1504,7 @@ export function normalizeAiDiagnostics(source) {
         ...(wsBudgetRemainingMs !== null
           ? { budgetRemainingMs: wsBudgetRemainingMs }
           : {}),
+        ...(skipReason ? { skipReason } : {}),
       };
     }
   } else if (base.legoWebSearchUsed === true || source.legoWebSearchUsed === true) {
@@ -1547,6 +1552,17 @@ export function normalizeAiDiagnostics(source) {
         rawRbObj?.method ??
         ''
     ).trim() || null;
+  const rawRbRequestCount =
+    base.rebrickableRequestCount ??
+    source.rebrickableRequestCount ??
+    rawRbObj?.requestCount;
+  const rebrickableRequestCount =
+    rawRbRequestCount !== null &&
+    rawRbRequestCount !== undefined &&
+    Number.isFinite(Number(rawRbRequestCount)) &&
+    Number(rawRbRequestCount) >= 0
+      ? Math.trunc(Number(rawRbRequestCount))
+      : null;
   const rawRbFilters =
     base.rebrickableFilters ??
     source.rebrickableFilters ??
@@ -1556,6 +1572,7 @@ export function normalizeAiDiagnostics(source) {
   if (rawRbFilters && typeof rawRbFilters === 'object' && !Array.isArray(rawRbFilters)) {
     const cleanFilters = {};
     for (const key of [
+      'search',
       'theme_id',
       'min_year',
       'max_year',
@@ -1576,6 +1593,47 @@ export function normalizeAiDiagnostics(source) {
       rebrickableFilters = cleanFilters;
     }
   }
+  const rebrickableQuery =
+    String(
+      base.rebrickableQuery ??
+        source.rebrickableQuery ??
+        rawRbObj?.query ??
+        rebrickableFilters?.search ??
+        ''
+    ).trim() || null;
+  const rawCheckedSetNums =
+    base.rebrickableCheckedSetNums ??
+    source.rebrickableCheckedSetNums ??
+    rawRbObj?.checkedSetNums ??
+    null;
+  const rebrickableCheckedSetNums = Array.isArray(rawCheckedSetNums)
+    ? Array.from(
+        new Set(
+          rawCheckedSetNums
+            .map((n) => String(n || '').trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 8)
+    : [];
+  const rawLookupSource = String(
+    base.rebrickableLookupSource ??
+      source.rebrickableLookupSource ??
+      rawRbObj?.lookupSource ??
+      ''
+  ).trim();
+  const rebrickableLookupSource =
+    rawLookupSource ||
+    (rebrickableRequestCount > 0 && (rebrickableLocalHit || rebrickableCacheHit)
+      ? 'mixed'
+      : rebrickableRequestCount > 0
+      ? 'live_api'
+      : rebrickableLocalHit && rebrickableCacheHit
+      ? 'mixed'
+      : rebrickableLocalHit
+      ? 'local'
+      : rebrickableCacheHit
+      ? 'firestore_cache'
+      : null);
 
   return {
     modelUsed: modelUsed || 'neznámy model',
@@ -1591,6 +1649,12 @@ export function normalizeAiDiagnostics(source) {
     ...(rebrickableLocalHit ? { rebrickableLocalHit: true } : {}),
     ...(rebrickableCacheHit ? { rebrickableCacheHit: true } : {}),
     ...(rebrickableMethod ? { rebrickableMethod } : {}),
+    ...(rebrickableQuery ? { rebrickableQuery } : {}),
+    ...(rebrickableCheckedSetNums.length > 0
+      ? { rebrickableCheckedSetNums }
+      : {}),
+    ...(rebrickableLookupSource ? { rebrickableLookupSource } : {}),
+    ...(rebrickableRequestCount !== null ? { rebrickableRequestCount } : {}),
     ...(rebrickableFilters ? { rebrickableFilters } : {}),
     ...(legoWebSearch
       ? { legoWebSearchUsed: Boolean(legoWebSearch.used), legoWebSearch }
