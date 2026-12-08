@@ -879,6 +879,10 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     ...(resolvedRebrickableStatus
       ? { rebrickableStatus: resolvedRebrickableStatus }
       : {}),
+    ...(extra?.rebrickableRateLimited ? { rebrickableRateLimited: true } : {}),
+    ...(extra?.rebrickableCacheHit ? { rebrickableCacheHit: true } : {}),
+    ...(extra?.rebrickableMethod ? { rebrickableMethod: extra.rebrickableMethod } : {}),
+    ...(extra?.rebrickableFilters ? { rebrickableFilters: extra.rebrickableFilters } : {}),
     ...(extra?.legoWebSearchUsed ? { legoWebSearchUsed: true } : {}),
     ...(extra?.legoWebSearch ? { legoWebSearch: extra.legoWebSearch } : {}),
     ...(typeof extra?.step2BudgetRemainingMs === 'number'
@@ -1271,6 +1275,18 @@ async function identifyViaServerEndpoint(
           : {}),
         visualClues: payload?.visualClues,
         rebrickableStatus: payload?.pipeline?.rebrickable?.status || null,
+        ...(payload?.pipeline?.rebrickable?.rateLimited
+          ? { rebrickableRateLimited: true }
+          : {}),
+        ...(payload?.pipeline?.rebrickable?.cacheHit
+          ? { rebrickableCacheHit: true }
+          : {}),
+        ...(payload?.pipeline?.rebrickable?.method
+          ? { rebrickableMethod: payload.pipeline.rebrickable.method }
+          : {}),
+        ...(payload?.pipeline?.rebrickable?.appliedFilters
+          ? { rebrickableFilters: payload.pipeline.rebrickable.appliedFilters }
+          : {}),
         ...(payload?.legoWebSearchUsed || payload?.pipeline?.rebrickable?.webSearch?.used
           ? { legoWebSearchUsed: true }
           : {}),

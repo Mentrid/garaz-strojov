@@ -283,6 +283,75 @@ export default function AiDiagnosticsPanel({
               </div>
             )}
 
+          {(diag.rebrickableStatus ||
+            diag.rebrickableRateLimited ||
+            diag.rebrickableCacheHit) && (
+            <div
+              data-ai-rebrickable="true"
+              data-ai-rebrickable-status={diag.rebrickableStatus || ''}
+              data-ai-rebrickable-rate-limited={
+                diag.rebrickableRateLimited ||
+                diag.rebrickableStatus === 'rate_limited'
+                  ? 'true'
+                  : 'false'
+              }
+              className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                  Rebrickable katalóg
+                </span>
+                <div className="inline-flex items-center gap-1 flex-wrap justify-end">
+                  {diag.rebrickableCacheHit && (
+                    <span
+                      data-ai-rebrickable-cache-hit="true"
+                      className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/40 text-[0.66rem] font-black"
+                    >
+                      Firestore cache ✓
+                    </span>
+                  )}
+                  <span
+                    className={`px-2 py-0.5 rounded-full border text-[0.68rem] font-black ${
+                      diag.rebrickableRateLimited ||
+                      diag.rebrickableStatus === 'rate_limited'
+                        ? 'bg-red-500/15 text-red-400 border-red-500/40'
+                        : diag.rebrickableStatus === 'matched'
+                        ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40'
+                        : diag.rebrickableStatus === 'error'
+                        ? 'bg-red-500/15 text-red-400 border-red-500/40'
+                        : 'bg-amber-500/15 text-amber-500 border-amber-500/40'
+                    }`}
+                  >
+                    {diag.rebrickableRateLimited ||
+                    diag.rebrickableStatus === 'rate_limited'
+                      ? 'HTTP 429 – Rate limit (zastavené)'
+                      : diag.rebrickableStatus === 'matched'
+                      ? 'Overené ✓'
+                      : diag.rebrickableStatus === 'candidates'
+                      ? 'Kandidáti'
+                      : diag.rebrickableStatus === 'skipped_no_key'
+                      ? 'Bez API kľúča'
+                      : diag.rebrickableStatus === 'error'
+                      ? 'Chyba API'
+                      : 'Bez zhody'}
+                  </span>
+                </div>
+              </div>
+              {diag.rebrickableFilters &&
+                typeof diag.rebrickableFilters === 'object' &&
+                Object.keys(diag.rebrickableFilters).length > 0 && (
+                  <div className="text-[0.69rem] font-semibold text-muted break-words">
+                    Filtre:{' '}
+                    <code>
+                      {Object.entries(diag.rebrickableFilters)
+                        .map(([k, v]) => `${k}=${v}`)
+                        .join(', ')}
+                    </code>
+                  </div>
+                )}
+            </div>
+          )}
+
           {diag.legoWebSearch && (
             <div
               data-ai-lego-web-search="true"

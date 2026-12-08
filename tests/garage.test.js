@@ -133,10 +133,20 @@ import identifyHandler, {
   STEP1_MAX_OUTPUT_TOKENS,
   STEP2_MAX_OUTPUT_TOKENS,
   REQUEST_BUDGET_MS,
+  REBRICKABLE_MIN_INTERVAL_MS,
+  REBRICKABLE_MAX_SEARCH_REQUESTS,
   LEGO_WEB_SEARCH_FALLBACK_MODEL,
   LEGO_WEB_SEARCH_MIN_REMAINING_MS,
   STEP2_BUDGET_RESERVE_MS,
   isTransientCapacityError,
+  createRebrickableContext,
+  fetchRebrickableJson,
+  buildRebrickableSetsSearchUrl,
+  buildRebrickablePartDetailsUrl,
+  buildRebrickableSetPartsUrl,
+  lookupRebrickableSetsByElementOrPart,
+  readRebrickableSetCache,
+  writeRebrickableSetCache,
   normalizeConfidenceLevel,
   normalizeStep1Confidence,
   normalizeStep1Output,
@@ -8621,6 +8631,369 @@ test('61. LEGO Web Search high-demand retry/fallback, 55s time budget (<18s skip
   assert.match(diagPanelSrc, /data-ai-step2-budget="true"/);
   assert.match(diagPanelSrc, /Rozpočet pred Krokom 2/);
 });
+
+test('62. Rebrickable API v3 upgrade: Authorization header only, smart search filters, element/part reverse lookup, 1 req/s rate limit, HTTP 429 stop, Firestore REST cache, and diagnostics UI', async () => {
+  // 1. Constants & Step 1 schema checks
+  assert.equal(REBRICKABLE_MIN_INTERVAL_MS, 1000);
+  assert.ok(REBRICKABLE_MAX_SEARCH_REQUESTS <= 2);
+  assert.ok(STEP1_VISION_SCHEMA.properties.minPartsEstimate);
+  assert.ok(STEP1_VISION_SCHEMA.properties.maxPartsEstimate);
+  assert.ok(STEP1_VISION_SCHEMA.properties.minYearEstimate);
+  assert.ok(STEP1_VISION_SCHEMA.properties.legoElementId);
+  assert.ok(STEP1_VISION_SCHEMA.properties.legoPartNum);
+
+  // 2. Smart URL builder for GET /api/v3/lego/sets/
+  const built = buildRebrickableSetsSearchUrl({
+    legoSeries: 'City',
+    legoSearchQuery: 'turquoise tractor',
+    minYearEstimate: 2020,
+    maxYearEstimate: 2026,
+    minPartsEstimate: 100,
+    maxPartsEstimate: 300,
+  });
+  const parsedUrl = new URL(built.url);
+  assert.equal(parsedUrl.pathname, '/api/v3/lego/sets/');
+  assert.equal(parsedUrl.searchParams.get('search'), 'turquoise tractor');
+  assert.equal(parsedUrl.searchParams.get('theme_id'), '52');
+  assert.equal(parsedUrl.searchParams.get('min_year'), '2020');
+  assert.equal(parsedUrl.searchParams.get('max_year'), '2026');
+  assert.equal(parsedUrl.searchParams.get('min_parts'), '100');
+  assert.equal(parsedUrl.searchParams.get('max_parts'), '300');
+  assert.equal(parsedUrl.searchParams.get('ordering'), '-year');
+  assert.equal(parsedUrl.searchParams.get('page_size'), '20');
+  assert.equal(parsedUrl.searchParams.get('key'), null);
+
+  // 3. Batch part details URL (part_nums=... + inc_color_details=0) & set parts URL
+  const batchPartsUrl = buildRebrickablePartDetailsUrl(['3001', '4599b', '6141']);
+  assert.ok(batchPartsUrl);
+  const parsedPartsUrl = new URL(batchPartsUrl);
+  assert.equal(parsedPartsUrl.pathname, '/api/v3/lego/parts/');
+  assert.equal(parsedPartsUrl.searchParams.get('part_nums'), '3001,4599b,6141');
+  assert.equal(parsedPartsUrl.searchParams.get('inc_color_details'), '0');
+  assert.equal(parsedPartsUrl.searchParams.get('key'), null);
+
+  const setPartsUrl = buildRebrickableSetPartsUrl('60498-1');
+  assert.ok(setPartsUrl);
+  const parsedSetPartsUrl = new URL(setPartsUrl);
+  assert.equal(parsedSetPartsUrl.pathname, '/api/v3/lego/sets/60498-1/parts/');
+  assert.equal(parsedSetPartsUrl.searchParams.get('inc_color_details'), '0');
+
+  const prevFetch = globalThis.fetch;
+  const prevEnv = {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    FIREBASE_WEB_API_KEY: process.env.FIREBASE_WEB_API_KEY,
+    REBRICKABLE_API_KEY: process.env.REBRICKABLE_API_KEY,
+    REBRICKABLE_MIN_INTERVAL_MS: process.env.REBRICKABLE_MIN_INTERVAL_MS,
+    FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT,
+    IDENTIFY_REQUEST_BUDGET_MS: process.env.IDENTIFY_REQUEST_BUDGET_MS,
+  };
+
+  try {
+    // 4. Secure Authorization header + stripping accidental ?key= + 1 req/s spacing enforcement
+    const seenHeadersAndUrls = [];
+    const callTimestamps = [];
+    globalThis.fetch = async (url, opts = {}) => {
+      seenHeadersAndUrls.push({
+        url: String(url),
+        auth: opts?.headers?.Authorization || '',
+        hasSignal: Boolean(opts?.signal),
+      });
+      callTimestamps.push(Date.now());
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ results: [] }),
+      };
+    };
+
+    const spacedCtx = createRebrickableContext({ minIntervalMs: 80 });
+    await fetchRebrickableJson(
+      'https://rebrickable.com/api/v3/lego/sets/?search=tractor&key=LEAKED_SECRET',
+      'rb-secret-key-62',
+      3000,
+      spacedCtx
+    );
+    await fetchRebrickableJson(
+      'https://rebrickable.com/api/v3/lego/sets/?search=excavator',
+      'rb-secret-key-62',
+      3000,
+      spacedCtx
+    );
+    assert.equal(seenHeadersAndUrls.length, 2);
+    assert.equal(seenHeadersAndUrls[0].auth, 'key rb-secret-key-62');
+    assert.equal(seenHeadersAndUrls[0].hasSignal, true);
+    assert.ok(!seenHeadersAndUrls[0].url.includes('key='));
+    assert.ok(!seenHeadersAndUrls[0].url.includes('LEAKED_SECRET'));
+    assert.ok(
+      callTimestamps[1] - callTimestamps[0] >= 60,
+      `Expected rate-limit spacing >= 60ms, got ${callTimestamps[1] - callTimestamps[0]}ms`
+    );
+
+    // 5. Reverse lookup via /elements/{element_id}/ -> /parts/{part_num}/colors/{color_id}/sets/
+    const reverseCalls = [];
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      reverseCalls.push({ url: u, auth: opts?.headers?.Authorization || '' });
+      if (u.includes('/elements/6428123/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            element_id: '6428123',
+            part: { part_num: '4599b' },
+            color: { id: 323 },
+          }),
+        };
+      }
+      if (u.includes('/parts/4599b/colors/323/sets/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            results: [
+              { set_num: '60498-1', name: 'Tractor', year: 2026, num_parts: 204, theme_id: 52 },
+              { set_num: '60100-1', name: 'Old Set', year: 2016, num_parts: 80, theme_id: 52 },
+            ],
+          }),
+        };
+      }
+      throw new Error(`Unexpected reverse lookup URL: ${u}`);
+    };
+    const fastCtx = createRebrickableContext({ minIntervalMs: 0 });
+    const revRes = await lookupRebrickableSetsByElementOrPart({
+      elementId: '6428123',
+      step1: { minYearEstimate: 2020, minPartsEstimate: 100, maxPartsEstimate: 300 },
+      apiKey: 'rb-secret-key-62',
+      timeoutMs: 3000,
+      ctx: fastCtx,
+    });
+    assert.equal(revRes.status, 'found');
+    assert.equal(revRes.partNum, '4599b');
+    assert.equal(revRes.colorId, 323);
+    assert.equal(revRes.sets.length, 1);
+    assert.equal(revRes.sets[0].set_num, '60498-1');
+    assert.equal(reverseCalls[0].auth, 'key rb-secret-key-62');
+    assert.equal(reverseCalls[1].auth, 'key rb-secret-key-62');
+
+    // 6. HTTP 429 stops ALL subsequent Rebrickable requests in the same request & logs diagnostics
+    process.env.GEMINI_API_KEY = 'fake-gemini-key-62';
+    process.env.FIREBASE_WEB_API_KEY = 'fake-firebase-key-62';
+    process.env.REBRICKABLE_API_KEY = 'rb-secret-key-62';
+    process.env.REBRICKABLE_MIN_INTERVAL_MS = '0';
+    delete process.env.FIREBASE_SERVICE_ACCOUNT;
+    delete process.env.IDENTIFY_REQUEST_BUDGET_MS;
+    resetRebrickableThemeCacheForTests();
+    resetAmbiguityRetryGuardForTests();
+
+    const rb429Calls = [];
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('identitytoolkit.googleapis.com')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            users: [{ localId: 'u-rb-429', email: 'ipistej@gmail.com' }],
+          }),
+        };
+      }
+      if (u.includes('rebrickable.com/api/v3/lego/')) {
+        rb429Calls.push({ url: u, auth: opts?.headers?.Authorization || '' });
+        return {
+          ok: false,
+          status: 429,
+          json: async () => ({ detail: 'Request was throttled. Expected available in 2 seconds.' }),
+        };
+      }
+      if (u.includes('generativelanguage.googleapis.com')) {
+        const reqBody = JSON.parse(opts.body || '{}');
+        const hasImg = (reqBody?.contents?.[0]?.parts || []).some((p) => Boolean(p?.inlineData));
+        if (hasImg) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              candidates: [
+                {
+                  finishReason: 'STOP',
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          isMachine: true,
+                          isToyOrModel: true,
+                          machineType: 'traktor',
+                          brand: 'LEGO',
+                          model: '',
+                          exactName: 'LEGO City Traktor',
+                          legoSeries: 'City',
+                          legoSetNumber: null,
+                          legoReleaseYear: null,
+                          legoSearchQuery: 'tractor',
+                          minPartsEstimate: 120,
+                          maxPartsEstimate: 280,
+                          minYearEstimate: 2022,
+                          confidence: {
+                            typeConfidence: 'high',
+                            brandConfidence: 'high',
+                            modelConfidence: 'low',
+                          },
+                          scaleAssessment: 'LEGO stavebnica.',
+                          visibleText: ['LEGO'],
+                          visualCues: {
+                            dominantColor: 'tyrkysová',
+                            chassis: 'kolesá',
+                            workTool: 'predná časť',
+                            environment: 'stôl',
+                          },
+                          visualNotes: 'Tyrkysový LEGO City traktor.',
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        group: 'hracky',
+                        category: 'Hračky',
+                        detectedObjectLabel: 'traktor',
+                        categoryEmoji: '🧸',
+                        colorName: 'Tyrkysová',
+                        colorHex: '#00B8D9',
+                        shortDescription: 'LEGO City traktor.',
+                        detailedDescription: '',
+                        isExactReplica: false,
+                        originalMachineName: 'Traktor',
+                        toyManufacturer: 'LEGO',
+                        toyDimensions: '17 cm',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      throw new Error(`Unexpected URL in Test 62 (429): ${u}`);
+    };
+
+    const out429 = { statusCode: 200, headers: {}, body: null };
+    const res429 = {
+      setHeader(k, v) {
+        out429.headers[k] = v;
+      },
+      status(code) {
+        out429.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out429.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      res429
+    );
+    assert.equal(out429.statusCode, 200);
+    // Strictly ONLY 1 Rebrickable API call — no retry, no broad fallback, no post-web-search call!
+    assert.equal(rb429Calls.length, 1);
+    assert.equal(rb429Calls[0].auth, 'key rb-secret-key-62');
+    assert.ok(!rb429Calls[0].url.includes('key='));
+    assert.match(rb429Calls[0].url, /min_year=2022/);
+    assert.match(rb429Calls[0].url, /min_parts=120/);
+    assert.match(rb429Calls[0].url, /max_parts=280/);
+    assert.match(rb429Calls[0].url, /ordering=-year/);
+    assert.match(rb429Calls[0].url, /page_size=20/);
+    assert.equal(out429.body.pipeline.rebrickable.status, 'rate_limited');
+    assert.equal(out429.body.pipeline.rebrickable.rateLimited, true);
+    assert.ok(
+      out429.body.diagnosticNotes.some((n) => /HTTP 429 rate limit/.test(n))
+    );
+
+    const norm429Diag = normalizeAiDiagnostics(out429.body);
+    assert.equal(norm429Diag.rebrickableStatus, 'rate_limited');
+    assert.equal(norm429Diag.rebrickableRateLimited, true);
+
+    // 7. Firestore REST API cache write + read (no firebase-admin)
+    const firestoreDocs = new Map();
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      assert.equal(opts?.headers?.Authorization, 'Bearer fake-oauth-token');
+      const docKey = u.split('/documents/')[1]?.split('?')[0] || '';
+      if (opts.method === 'PATCH') {
+        firestoreDocs.set(docKey, JSON.parse(opts.body));
+        return { ok: true, status: 200, json: async () => ({ name: docKey }) };
+      }
+      if (opts.method === 'GET') {
+        if (!firestoreDocs.has(docKey)) {
+          return { ok: false, status: 404, json: async () => ({}) };
+        }
+        return { ok: true, status: 200, json: async () => firestoreDocs.get(docKey) };
+      }
+      throw new Error(`Unexpected Firestore REST call: ${opts.method} ${u}`);
+    };
+    const fakeFsAuth = { accessToken: 'fake-oauth-token', projectId: 'garaz-strojov' };
+    const saved = await writeRebrickableSetCache(fakeFsAuth, {
+      set_num: '60498-1',
+      setNumber: '60498',
+      name: 'Tractor',
+      year: 2026,
+      theme_id: 52,
+      theme_name: 'City',
+      num_parts: 204,
+      set_img_url: 'https://cdn.rebrickable.com/media/sets/60498-1.jpg',
+      set_url: 'https://rebrickable.com/sets/60498-1/tractor/',
+    });
+    assert.equal(saved, true);
+    const loaded = await readRebrickableSetCache(fakeFsAuth, '60498-1');
+    assert.equal(loaded?.set_num, '60498-1');
+    assert.equal(loaded?.theme_name, 'City');
+    assert.equal(loaded?.year, 2026);
+    assert.equal(loaded?.num_parts, 204);
+  } finally {
+    globalThis.fetch = prevFetch;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+
+  // 8. Diagnostics UI & firestore.rules verification
+  const diagPanelSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+    'utf8'
+  );
+  assert.match(diagPanelSrc, /data-ai-rebrickable="true"/);
+  assert.match(diagPanelSrc, /data-ai-rebrickable-rate-limited/);
+  assert.match(diagPanelSrc, /HTTP 429 – Rate limit \(zastavené\)/);
+  assert.match(diagPanelSrc, /Firestore cache ✓/);
+
+  const rulesSrc = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+  assert.match(rulesSrc, /match \/rebrickable_cache\/\{setDocId\}/);
+});
+
 
 
 

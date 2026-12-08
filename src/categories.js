@@ -1196,6 +1196,7 @@ const VALID_REBRICKABLE_STATUSES = new Set([
   'candidates',
   'no_match',
   'no_query',
+  'rate_limited',
   'error',
   'skipped_no_key',
 ]);
@@ -1210,6 +1211,9 @@ function normalizeRebrickableStatus(rawStatus, diagnosticNotes = []) {
     for (const note of diagnosticNotes) {
       const text = String(note || '').toLowerCase();
       if (!text.includes('rebrickable')) continue;
+      if (text.includes('429') || text.includes('rate limit')) {
+        return 'rate_limited';
+      }
       if (text.includes('zhoda ') && !text.includes('bez jednoznačnej zhody')) {
         return 'matched';
       }
@@ -1518,6 +1522,55 @@ export function normalizeAiDiagnostics(source) {
       ? Math.round(Number(rawStep2Budget))
       : null;
 
+  const rawRbObj = source.pipeline?.rebrickable || null;
+  const rebrickableRateLimited = Boolean(
+    base.rebrickableRateLimited ??
+      source.rebrickableRateLimited ??
+      rawRbObj?.rateLimited ??
+      (rebrickableStatus === 'rate_limited')
+  );
+  const rebrickableCacheHit = Boolean(
+    base.rebrickableCacheHit ??
+      source.rebrickableCacheHit ??
+      rawRbObj?.cacheHit
+  );
+  const rebrickableMethod =
+    String(
+      base.rebrickableMethod ??
+        source.rebrickableMethod ??
+        rawRbObj?.method ??
+        ''
+    ).trim() || null;
+  const rawRbFilters =
+    base.rebrickableFilters ??
+    source.rebrickableFilters ??
+    rawRbObj?.appliedFilters ??
+    null;
+  let rebrickableFilters = null;
+  if (rawRbFilters && typeof rawRbFilters === 'object' && !Array.isArray(rawRbFilters)) {
+    const cleanFilters = {};
+    for (const key of [
+      'theme_id',
+      'min_year',
+      'max_year',
+      'min_parts',
+      'max_parts',
+      'ordering',
+      'page_size',
+      'element_id',
+      'part_num',
+      'color_id',
+    ]) {
+      const val = rawRbFilters[key];
+      if (val !== null && val !== undefined && String(val).trim() !== '') {
+        cleanFilters[key] = val;
+      }
+    }
+    if (Object.keys(cleanFilters).length > 0) {
+      rebrickableFilters = cleanFilters;
+    }
+  }
+
   return {
     modelUsed: modelUsed || 'neznámy model',
     escalated: Boolean(base.escalated ?? source.escalated),
@@ -1528,6 +1581,10 @@ export function normalizeAiDiagnostics(source) {
     ...(visualCluesDetails ? { visualCluesDetails } : {}),
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     ...(rebrickableStatus ? { rebrickableStatus } : {}),
+    ...(rebrickableRateLimited ? { rebrickableRateLimited: true } : {}),
+    ...(rebrickableCacheHit ? { rebrickableCacheHit: true } : {}),
+    ...(rebrickableMethod ? { rebrickableMethod } : {}),
+    ...(rebrickableFilters ? { rebrickableFilters } : {}),
     ...(legoWebSearch
       ? { legoWebSearchUsed: Boolean(legoWebSearch.used), legoWebSearch }
       : {}),

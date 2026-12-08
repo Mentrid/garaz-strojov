@@ -42,7 +42,10 @@ export const STEP2_MAX_OUTPUT_TOKENS = 8192;
 const PRO_ESCALATION_TIMEOUT_MS = 40000;
 
 const REBRICKABLE_API_BASE = 'https://rebrickable.com/api/v3/lego';
-export const REBRICKABLE_TIMEOUT_MS = 5000;
+export const REBRICKABLE_TIMEOUT_MS = 6000;
+export const REBRICKABLE_MIN_INTERVAL_MS = 1000;
+export const REBRICKABLE_MAX_SEARCH_REQUESTS = 2;
+export const REBRICKABLE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const LEGO_WEB_SEARCH_TIMEOUT_MS = 8000;
 export const LEGO_WEB_SEARCH_MAX_OUTPUT_TOKENS = 4096;
 export const LEGO_WEB_SEARCH_FALLBACK_MODEL = 'gemini-2.5-flash';
@@ -163,11 +166,14 @@ function consumeAmbiguityRetryEligibility(uid, token, nowMs = Date.now()) {
 }
 
 // Official Rebrickable root theme IDs for common LEGO construction/machine series
-const KNOWN_REBRICKABLE_THEME_IDS = {
+export const KNOWN_REBRICKABLE_THEME_IDS = {
   city: 52,
   technic: 1,
   duplo: 504,
   creator: 22,
+  'creator 3-in-1': 672,
+  'speed champions': 601,
+  friends: 494,
 };
 
 // Warm in-memory cache for Rebrickable theme metadata (theme_id -> { id, name, parent_id })
@@ -232,28 +238,525 @@ function isStep1LegoToy(step1) {
   return /\blego\b/i.test(brandText);
 }
 
-async function fetchRebrickableJson(url, cleanKey, timeoutMs) {
-  const safeTimeout = Math.max(200, Math.round(timeoutMs));
-  const opts = {
-    method: 'GET',
-    headers: {
-      Authorization: `key ${cleanKey}`,
-      Accept: 'application/json',
-    },
+function resolveRebrickableMinIntervalMs(overrideMs = null) {
+  const raw = Number(
+    overrideMs ??
+      process.env.REBRICKABLE_MIN_INTERVAL_MS ??
+      REBRICKABLE_MIN_INTERVAL_MS
+  );
+  if (!Number.isFinite(raw) || raw < 0) return REBRICKABLE_MIN_INTERVAL_MS;
+  return Math.min(Math.round(raw), 5000);
+}
+
+/**
+ * Vytvorí zdieľaný kontext pre Rebrickable volania v rámci 1 HTTP requestu:
+ * stráži 1 req/s rozostup, okamžité zastavenie pri HTTP 429 a voliteľný Firestore cache prístup.
+ */
+export function createRebrickableContext({
+  minIntervalMs = null,
+  maxSearchRequests = REBRICKABLE_MAX_SEARCH_REQUESTS,
+  firestoreAuth = null,
+} = {}) {
+  return {
+    lastRequestAtMs: 0,
+    requestCount: 0,
+    searchRequestCount: 0,
+    maxSearchRequests: Math.max(1, Number(maxSearchRequests) || REBRICKABLE_MAX_SEARCH_REQUESTS),
+    minIntervalMs: resolveRebrickableMinIntervalMs(minIntervalMs),
+    rateLimited: false,
+    rateLimitError: null,
+    cacheHit: false,
+    cacheSaved: false,
+    firestoreAuth: firestoreAuth || null,
   };
-  if (typeof AbortSignal?.timeout === 'function') {
-    opts.signal = AbortSignal.timeout(safeTimeout);
+}
+
+function stripKeyQueryParamFromUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl));
+    if (parsed.searchParams.has('key')) {
+      parsed.searchParams.delete('key');
+    }
+    return parsed.toString();
+  } catch {
+    return String(rawUrl || '').replace(/([?&])key=[^&]*(&?)/gi, (_, p1, p2) =>
+      p1 === '?' && p2 ? '?' : p2 ? p1 : ''
+    );
   }
-  const res = await fetch(url, opts);
-  const data = await res.json().catch(() => null);
-  return { ok: res.ok, status: res.status, data };
+}
+
+export async function fetchRebrickableJson(url, cleanKey, timeoutMs, ctx = null) {
+  const safeUrl = stripKeyQueryParamFromUrl(url);
+  if (ctx?.rateLimited) {
+    return {
+      ok: false,
+      status: 429,
+      rateLimited: true,
+      skippedAfter429: true,
+      data: null,
+    };
+  }
+
+  let effectiveTimeout = Math.max(200, Math.round(Number(timeoutMs) || REBRICKABLE_TIMEOUT_MS));
+
+  // Rešpektuj rate limit Rebrickable API (1 req/s) medzi sekvenčnými volaniami v rámci requestu
+  if (ctx && ctx.lastRequestAtMs > 0 && ctx.minIntervalMs > 0) {
+    const elapsedSinceLast = Date.now() - ctx.lastRequestAtMs;
+    const waitMs = ctx.minIntervalMs - elapsedSinceLast;
+    if (waitMs > 0) {
+      if (effectiveTimeout <= waitMs + 250) {
+        return {
+          ok: false,
+          status: 0,
+          timeout: true,
+          data: null,
+          error: `Nedostatok časovej rezervy pre 1 req/s rozostup Rebrickable (${effectiveTimeout} ms)`,
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      effectiveTimeout = Math.max(200, effectiveTimeout - waitMs);
+    }
+  }
+
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => {
+        try {
+          controller.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }, effectiveTimeout)
+    : null;
+
+  if (ctx) {
+    ctx.lastRequestAtMs = Date.now();
+    ctx.requestCount += 1;
+  }
+
+  try {
+    const res = await fetch(safeUrl, {
+      method: 'GET',
+      headers: {
+        Authorization: `key ${cleanKey}`,
+        Accept: 'application/json',
+      },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    const data = await res.json().catch(() => null);
+
+    if (res.status === 429 && ctx) {
+      ctx.rateLimited = true;
+      ctx.rateLimitError = formatRebrickableHttpError(
+        { status: 429, data },
+        cleanKey
+      );
+    }
+
+    return {
+      ok: res.ok,
+      status: res.status,
+      rateLimited: res.status === 429,
+      data,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Zostaví cielenú URL pre `GET /api/v3/lego/sets/` s chytrými filtrami:
+ * `search`, `theme_id`, `min_year`, `max_year`, `min_parts`, `max_parts`, `ordering=-year`, `page_size=20`.
+ * Nikdy nevkladá API kľúč do query parametrov URL.
+ */
+export function buildRebrickableSetsSearchUrl(
+  step1 = {},
+  { includeTheme = true, includeSmartFilters = true, pageSize = 20 } = {}
+) {
+  const rawQuery = String(step1?.legoSearchQuery || '').trim();
+  const fallbackQuery = String(step1?.exactName || step1?.model || '')
+    .replace(/\blego\b/gi, '')
+    .replace(/\b(city|technic|duplo|creator|friends|speed\s+champions)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const searchQuery = rawQuery || fallbackQuery;
+
+  const seriesKey = String(step1?.legoSeries || '')
+    .trim()
+    .toLowerCase();
+  const knownThemeId = includeTheme ? KNOWN_REBRICKABLE_THEME_IDS[seriesKey] || null : null;
+
+  const safePageSize = Math.max(1, Math.min(Number(pageSize) || 20, 50));
+  const params = new URLSearchParams();
+  if (searchQuery) {
+    params.set('search', searchQuery);
+  }
+  params.set('ordering', '-year');
+  params.set('page_size', String(safePageSize));
+
+  const appliedFilters = {
+    ordering: '-year',
+    page_size: safePageSize,
+  };
+
+  if (knownThemeId) {
+    params.set('theme_id', String(knownThemeId));
+    appliedFilters.theme_id = knownThemeId;
+  }
+
+  if (includeSmartFilters) {
+    const currentYear = new Date().getUTCFullYear();
+    const rawMinYear = Number(step1?.minYearEstimate);
+    const rawMaxYear = Number(step1?.maxYearEstimate);
+    const exactYear = Number(step1?.legoReleaseYear);
+
+    let minYear =
+      Number.isFinite(rawMinYear) && rawMinYear >= 1958 && rawMinYear <= currentYear + 1
+        ? Math.trunc(rawMinYear)
+        : Number.isFinite(exactYear) && exactYear >= 1958 && exactYear <= currentYear + 1
+        ? Math.max(1958, Math.trunc(exactYear) - 1)
+        : null;
+    let maxYear =
+      Number.isFinite(rawMaxYear) && rawMaxYear >= 1958 && rawMaxYear <= currentYear + 1
+        ? Math.trunc(rawMaxYear)
+        : Number.isFinite(exactYear) && exactYear >= 1958 && exactYear <= currentYear + 1
+        ? Math.trunc(exactYear)
+        : null;
+    if (minYear !== null && maxYear !== null && minYear > maxYear) {
+      maxYear = null;
+    }
+    if (minYear !== null) {
+      params.set('min_year', String(minYear));
+      appliedFilters.min_year = minYear;
+    }
+    if (maxYear !== null) {
+      params.set('max_year', String(maxYear));
+      appliedFilters.max_year = maxYear;
+    }
+
+    const rawMinParts = Number(step1?.minPartsEstimate);
+    const rawMaxParts = Number(step1?.maxPartsEstimate);
+    const minParts =
+      Number.isFinite(rawMinParts) && rawMinParts >= 1 && rawMinParts <= 20000
+        ? Math.trunc(rawMinParts)
+        : null;
+    const maxParts =
+      Number.isFinite(rawMaxParts) && rawMaxParts >= 1 && rawMaxParts <= 25000
+        ? Math.trunc(rawMaxParts)
+        : null;
+    if (minParts !== null && (maxParts === null || minParts <= maxParts)) {
+      params.set('min_parts', String(minParts));
+      appliedFilters.min_parts = minParts;
+    }
+    if (maxParts !== null && (minParts === null || maxParts >= minParts)) {
+      params.set('max_parts', String(maxParts));
+      appliedFilters.max_parts = maxParts;
+    }
+  }
+
+  return {
+    url: `${REBRICKABLE_API_BASE}/sets/?${params.toString()}`,
+    query: searchQuery,
+    filters: appliedFilters,
+  };
+}
+
+/**
+ * Zostaví dávkovú URL pre detail viacerých dielikov (`part_nums=...&inc_color_details=0`),
+ * aby boli odpovede malé a rýchle (1 request namiesto N).
+ */
+export function buildRebrickablePartDetailsUrl(partNums = []) {
+  const cleaned = (Array.isArray(partNums) ? partNums : [partNums])
+    .map((p) => String(p || '').trim())
+    .filter((p) => /^[0-9a-zA-Z._-]+$/.test(p))
+    .slice(0, 20);
+  if (cleaned.length === 0) return null;
+  const params = new URLSearchParams({
+    part_nums: cleaned.join(','),
+    inc_color_details: '0',
+  });
+  return `${REBRICKABLE_API_BASE}/parts/?${params.toString()}`;
+}
+
+/**
+ * Zostaví URL pre dieliky setu s `inc_color_details=0` pre minimalizáciu veľkosti payloadu.
+ */
+export function buildRebrickableSetPartsUrl(setNum, { pageSize = 20 } = {}) {
+  const cleanSetNum = String(setNum || '').trim();
+  if (!cleanSetNum) return null;
+  const safePageSize = Math.max(1, Math.min(Number(pageSize) || 20, 100));
+  const params = new URLSearchParams({
+    inc_color_details: '0',
+    page_size: String(safePageSize),
+  });
+  return `${REBRICKABLE_API_BASE}/sets/${encodeURIComponent(cleanSetNum)}/parts/?${params.toString()}`;
+}
+
+/**
+ * Dávkové načítanie metadát viacerých dielikov cez `GET /api/v3/lego/parts/?part_nums=...&inc_color_details=0`.
+ */
+export async function lookupRebrickablePartsBatch({
+  partNums = [],
+  apiKey,
+  timeoutMs = REBRICKABLE_TIMEOUT_MS,
+  ctx = null,
+} = {}) {
+  const cleanKey = sanitizeRebrickableApiKey(apiKey);
+  const url = buildRebrickablePartDetailsUrl(partNums);
+  if (!cleanKey || !url) {
+    return { ok: false, status: 'skipped', parts: [], rateLimited: Boolean(ctx?.rateLimited) };
+  }
+  if (ctx?.rateLimited) {
+    return { ok: false, status: 'rate_limited', parts: [], rateLimited: true };
+  }
+  const res = await fetchRebrickableJson(url, cleanKey, timeoutMs, ctx);
+  if (res.rateLimited || res.status === 429) {
+    return {
+      ok: false,
+      status: 'rate_limited',
+      parts: [],
+      rateLimited: true,
+      error: formatRebrickableHttpError(res, cleanKey),
+    };
+  }
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: 'error',
+      parts: [],
+      rateLimited: false,
+      error: formatRebrickableHttpError(res, cleanKey),
+    };
+  }
+  return {
+    ok: true,
+    status: 'ok',
+    parts: Array.isArray(res.data?.results) ? res.data.results : [],
+    rateLimited: false,
+  };
+}
+
+/**
+ * Spätné hľadanie LEGO setov podľa viditeľného `element_id` alebo dvojice (`part_num`, `color_id`):
+ * - `/api/v3/lego/elements/{element_id}/` → získa `part_num` a `color_id`
+ * - `/api/v3/lego/parts/{part_num}/colors/{color_id}/sets/` → zúži kandidátske sety.
+ */
+export async function lookupRebrickableSetsByElementOrPart({
+  elementId = null,
+  partNum = null,
+  colorId = null,
+  step1 = {},
+  apiKey,
+  timeoutMs = REBRICKABLE_TIMEOUT_MS,
+  ctx = null,
+} = {}) {
+  const cleanKey = sanitizeRebrickableApiKey(apiKey);
+  const cleanElementId =
+    typeof elementId === 'string' || typeof elementId === 'number'
+      ? String(elementId).trim().replace(/[^0-9a-zA-Z_-]/g, '')
+      : '';
+  let resolvedPartNum =
+    typeof partNum === 'string' && partNum.trim()
+      ? partNum.trim().replace(/[^0-9a-zA-Z._-]/g, '')
+      : '';
+  let resolvedColorId =
+    colorId !== null && colorId !== undefined && Number.isFinite(Number(colorId))
+      ? Math.trunc(Number(colorId))
+      : null;
+
+  if (!cleanKey || (!cleanElementId && (!resolvedPartNum || resolvedColorId === null))) {
+    return {
+      called: false,
+      status: 'skipped',
+      sets: [],
+      partNum: resolvedPartNum || null,
+      colorId: resolvedColorId,
+      rateLimited: Boolean(ctx?.rateLimited),
+      error: null,
+    };
+  }
+
+  if (ctx?.rateLimited) {
+    return {
+      called: false,
+      status: 'rate_limited',
+      sets: [],
+      partNum: resolvedPartNum || null,
+      colorId: resolvedColorId,
+      rateLimited: true,
+      error: ctx.rateLimitError || 'HTTP 429',
+    };
+  }
+
+  const deadlineMs = performance.now() + Math.max(500, Number(timeoutMs) || REBRICKABLE_TIMEOUT_MS);
+
+  try {
+    // 1. Ak máme element_id, prelož ho na part_num + color_id cez /elements/{element_id}/
+    if (cleanElementId && (!resolvedPartNum || resolvedColorId === null)) {
+      const rem1 = deadlineMs - performance.now();
+      if (rem1 <= 200) {
+        return {
+          called: true,
+          status: 'timeout',
+          sets: [],
+          partNum: null,
+          colorId: null,
+          rateLimited: false,
+          error: 'Element lookup timeout',
+        };
+      }
+      const elRes = await fetchRebrickableJson(
+        `${REBRICKABLE_API_BASE}/elements/${encodeURIComponent(cleanElementId)}/`,
+        cleanKey,
+        rem1,
+        ctx
+      );
+      if (elRes.rateLimited || elRes.status === 429) {
+        return {
+          called: true,
+          status: 'rate_limited',
+          sets: [],
+          partNum: null,
+          colorId: null,
+          rateLimited: true,
+          error: formatRebrickableHttpError(elRes, cleanKey),
+        };
+      }
+      if (!elRes.ok || !elRes.data) {
+        return {
+          called: true,
+          status: elRes.status === 404 ? 'no_match' : 'error',
+          sets: [],
+          partNum: null,
+          colorId: null,
+          rateLimited: false,
+          error: elRes.status === 404 ? null : formatRebrickableHttpError(elRes, cleanKey),
+        };
+      }
+      if (!resolvedPartNum && typeof elRes.data?.part?.part_num === 'string') {
+        resolvedPartNum = elRes.data.part.part_num.trim();
+      }
+      if (
+        resolvedColorId === null &&
+        elRes.data?.color?.id !== null &&
+        elRes.data?.color?.id !== undefined &&
+        Number.isFinite(Number(elRes.data.color.id))
+      ) {
+        resolvedColorId = Math.trunc(Number(elRes.data.color.id));
+      }
+    }
+
+    if (!resolvedPartNum || resolvedColorId === null) {
+      return {
+        called: true,
+        status: 'no_match',
+        sets: [],
+        partNum: resolvedPartNum || null,
+        colorId: resolvedColorId,
+        rateLimited: Boolean(ctx?.rateLimited),
+        error: null,
+      };
+    }
+
+    // 2. Zúž kandidátske sety cez /parts/{part_num}/colors/{color_id}/sets/
+    const rem2 = deadlineMs - performance.now();
+    if (rem2 <= 200) {
+      return {
+        called: true,
+        status: 'timeout',
+        sets: [],
+        partNum: resolvedPartNum,
+        colorId: resolvedColorId,
+        rateLimited: false,
+        error: 'Part-color sets lookup timeout',
+      };
+    }
+
+    const setsParams = new URLSearchParams({
+      ordering: '-year',
+      page_size: '20',
+    });
+    const setsRes = await fetchRebrickableJson(
+      `${REBRICKABLE_API_BASE}/parts/${encodeURIComponent(
+        resolvedPartNum
+      )}/colors/${encodeURIComponent(resolvedColorId)}/sets/?${setsParams.toString()}`,
+      cleanKey,
+      rem2,
+      ctx
+    );
+
+    if (setsRes.rateLimited || setsRes.status === 429) {
+      return {
+        called: true,
+        status: 'rate_limited',
+        sets: [],
+        partNum: resolvedPartNum,
+        colorId: resolvedColorId,
+        rateLimited: true,
+        error: formatRebrickableHttpError(setsRes, cleanKey),
+      };
+    }
+
+    if (!setsRes.ok) {
+      return {
+        called: true,
+        status: setsRes.status === 404 ? 'no_match' : 'error',
+        sets: [],
+        partNum: resolvedPartNum,
+        colorId: resolvedColorId,
+        rateLimited: false,
+        error: setsRes.status === 404 ? null : formatRebrickableHttpError(setsRes, cleanKey),
+      };
+    }
+
+    let rawSets = Array.isArray(setsRes.data?.results) ? setsRes.data.results : [];
+
+    // Lokálne zúženie podľa odhadovaného roku/počtu dielikov z Kroku 1 (ak zostane aspoň 1 zhoda)
+    const minY = Number(step1?.minYearEstimate);
+    const maxY = Number(step1?.maxYearEstimate);
+    const minP = Number(step1?.minPartsEstimate);
+    const maxP = Number(step1?.maxPartsEstimate);
+    const narrowed = rawSets.filter((s) => {
+      const y = Number(s?.year);
+      const p = Number(s?.num_parts);
+      if (Number.isFinite(minY) && minY >= 1958 && Number.isFinite(y) && y < minY) return false;
+      if (Number.isFinite(maxY) && maxY >= 1958 && Number.isFinite(y) && y > maxY) return false;
+      if (Number.isFinite(minP) && minP > 0 && Number.isFinite(p) && p < minP) return false;
+      if (Number.isFinite(maxP) && maxP > 0 && Number.isFinite(p) && p > maxP) return false;
+      return true;
+    });
+    if (narrowed.length > 0) {
+      rawSets = narrowed;
+    }
+
+    return {
+      called: true,
+      status: rawSets.length > 0 ? 'found' : 'no_match',
+      sets: rawSets.slice(0, 10),
+      partNum: resolvedPartNum,
+      colorId: resolvedColorId,
+      rateLimited: false,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      called: true,
+      status: 'error',
+      sets: [],
+      partNum: resolvedPartNum || null,
+      colorId: resolvedColorId,
+      rateLimited: Boolean(ctx?.rateLimited),
+      error: err?.message || 'Chyba spätného hľadania dielika v Rebrickable',
+    };
+  }
 }
 
 /**
  * Resolves a Rebrickable `theme_id` up through `parent_id` to its root LEGO series name
- * (e.g., Construction -> City) using an in-memory warm cache.
+ * (e.g., Construction -> City) using an in-memory warm cache and per-request rate-limit guard.
  */
-async function resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs) {
+async function resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs, ctx = null) {
   const startId = Number(themeId);
   if (!Number.isFinite(startId) || startId <= 0) return null;
 
@@ -269,15 +772,17 @@ async function resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs) {
 
     let themeObj = rebrickableThemeCache.get(currentId);
     if (!themeObj) {
+      if (ctx?.rateLimited) break;
       const remainingMs = deadlineMs - performance.now();
       if (remainingMs <= 150) break;
       try {
         const res = await fetchRebrickableJson(
           `${REBRICKABLE_API_BASE}/themes/${encodeURIComponent(currentId)}/`,
           cleanKey,
-          remainingMs
+          remainingMs,
+          ctx
         );
-        if (!res.ok || !res.data || typeof res.data !== 'object') {
+        if (res.rateLimited || res.status === 429 || !res.ok || !res.data || typeof res.data !== 'object') {
           break;
         }
         themeObj = {
@@ -312,11 +817,19 @@ async function resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs) {
 }
 
 /**
- * Step 1b: Verifies a LEGO toy detected in Step 1 against Rebrickable REST API v3.
- * Never throws; on missing API key, HTTP error, or timeout, returns a safe fallback object.
+ * Step 1b: Verifies a LEGO toy detected in Step 1 against Rebrickable REST API v3
+ * (with Firestore set cache, element/part reverse lookup, smart search filters, 1 req/s rate limiting & 429 guard).
+ * Never throws; on missing API key, 429, HTTP error, or timeout, returns a safe fallback object.
  */
-async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_TIMEOUT_MS) {
+async function lookupRebrickableCatalog(
+  step1,
+  apiKey,
+  timeoutMs = REBRICKABLE_TIMEOUT_MS,
+  ctx = null
+) {
   const cleanKey = sanitizeRebrickableApiKey(apiKey);
+  const rbCtx = ctx || createRebrickableContext();
+
   if (!cleanKey) {
     return {
       called: false,
@@ -325,6 +838,10 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
       durationMs: 0,
       exactMatch: null,
       candidates: [],
+      rateLimited: false,
+      cacheHit: false,
+      appliedFilters: null,
+      requestCount: 0,
       error: null,
     };
   }
@@ -332,7 +849,7 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
   const t0 = performance.now();
   const deadlineMs = t0 + Math.max(500, Number(timeoutMs) || REBRICKABLE_TIMEOUT_MS);
 
-  const normalizeSetEntry = async (rawSet) => {
+  const normalizeSetEntry = async (rawSet, { resolveTheme = true } = {}) => {
     const setNum = String(rawSet?.set_num || '').trim();
     const setNumber = stripRebrickableSetSuffix(setNum);
     const name = String(rawSet?.name || '').trim();
@@ -350,9 +867,15 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
       rawSet?.theme_id !== null && rawSet?.theme_id !== undefined
         ? Number(rawSet.theme_id)
         : null;
-    const rootTheme = themeId
-      ? await resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs)
-      : null;
+    const existingThemeName =
+      typeof rawSet?.theme_name === 'string' && rawSet.theme_name.trim()
+        ? rawSet.theme_name.trim()
+        : null;
+    const rootTheme =
+      existingThemeName ||
+      (resolveTheme && themeId && !rbCtx.rateLimited
+        ? await resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs, rbCtx)
+        : null);
 
     return {
       set_num: setNum,
@@ -374,19 +897,62 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
   };
 
   try {
-    // 1. Direct lookup if Step 1 provided a concrete set number
+    // 1. Direct lookup if Step 1 provided a concrete set number (checks Firestore cache first!)
     if (step1.legoSetNumber) {
       const cleanedNum = stripRebrickableSetSuffix(step1.legoSetNumber);
       const setParam = /-\d+$/.test(cleanedNum) ? cleanedNum : `${cleanedNum}-1`;
+
+      if (rbCtx.firestoreAuth) {
+        const cached = await readRebrickableSetCache(rbCtx.firestoreAuth, setParam, 1500);
+        if (cached?.set_num) {
+          rbCtx.cacheHit = true;
+          const matchedCached = await normalizeSetEntry(cached, { resolveTheme: false });
+          return {
+            called: true,
+            status: 'exact_match',
+            method: 'firestore_cache',
+            durationMs: Math.max(0, Math.round(performance.now() - t0)),
+            exactMatch: matchedCached,
+            candidates: [matchedCached],
+            rateLimited: false,
+            cacheHit: true,
+            appliedFilters: null,
+            requestCount: rbCtx.requestCount,
+            error: null,
+          };
+        }
+      }
+
       const remainingMs = deadlineMs - performance.now();
       const directRes = await fetchRebrickableJson(
         `${REBRICKABLE_API_BASE}/sets/${encodeURIComponent(setParam)}/`,
         cleanKey,
-        remainingMs
+        remainingMs,
+        rbCtx
       );
+
+      if (directRes.rateLimited || directRes.status === 429) {
+        return {
+          called: true,
+          status: 'rate_limited',
+          method: 'direct_set',
+          durationMs: Math.max(0, Math.round(performance.now() - t0)),
+          exactMatch: null,
+          candidates: [],
+          rateLimited: true,
+          cacheHit: false,
+          appliedFilters: null,
+          requestCount: rbCtx.requestCount,
+          error: formatRebrickableHttpError(directRes, cleanKey),
+        };
+      }
 
       if (directRes.ok && directRes.data?.set_num) {
         const matched = await normalizeSetEntry(directRes.data);
+        if (rbCtx.firestoreAuth) {
+          await writeRebrickableSetCache(rbCtx.firestoreAuth, matched, 1500);
+          rbCtx.cacheSaved = true;
+        }
         return {
           called: true,
           status: 'exact_match',
@@ -394,11 +960,15 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
           durationMs: Math.max(0, Math.round(performance.now() - t0)),
           exactMatch: matched,
           candidates: [matched],
+          rateLimited: Boolean(rbCtx.rateLimited),
+          cacheHit: false,
+          appliedFilters: null,
+          requestCount: rbCtx.requestCount,
           error: null,
         };
       }
 
-      // If non-404 error (e.g. 401/429/5xx), fall back gracefully without breaking analysis
+      // If non-404 error (e.g. 401/5xx), fall back gracefully without breaking analysis
       if (directRes.status !== 404) {
         return {
           called: true,
@@ -407,19 +977,113 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
           durationMs: Math.max(0, Math.round(performance.now() - t0)),
           exactMatch: null,
           candidates: [],
+          rateLimited: false,
+          cacheHit: false,
+          appliedFilters: null,
+          requestCount: rbCtx.requestCount,
           error: formatRebrickableHttpError(directRes, cleanKey),
         };
       }
     }
 
-    // 2. Keyword search fallback when set number is null or returned 404
-    const rawQuery = String(step1.legoSearchQuery || '').trim();
-    const fallbackQuery = String(step1.exactName || step1.model || '')
-      .replace(/\blego\b/gi, '')
-      .replace(/\b(city|technic|duplo|creator)\b/gi, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const searchQuery = rawQuery || fallbackQuery;
+    // 2. Spätné hľadanie podľa viditeľného element_id alebo part_num + color_id (ak je dostupné)
+    if (
+      !rbCtx.rateLimited &&
+      (step1.legoElementId ||
+        (step1.legoPartNum &&
+          step1.legoPartColorId !== null &&
+          step1.legoPartColorId !== undefined))
+    ) {
+      const remElMs = deadlineMs - performance.now();
+      if (remElMs > 400) {
+        const elLookup = await lookupRebrickableSetsByElementOrPart({
+          elementId: step1.legoElementId,
+          partNum: step1.legoPartNum,
+          colorId: step1.legoPartColorId,
+          step1,
+          apiKey: cleanKey,
+          timeoutMs: remElMs,
+          ctx: rbCtx,
+        });
+        if (elLookup.rateLimited) {
+          return {
+            called: true,
+            status: 'rate_limited',
+            method: 'element_part',
+            durationMs: Math.max(0, Math.round(performance.now() - t0)),
+            exactMatch: null,
+            candidates: [],
+            rateLimited: true,
+            cacheHit: false,
+            appliedFilters: null,
+            requestCount: rbCtx.requestCount,
+            error: elLookup.error || 'HTTP 429',
+          };
+        }
+        if (elLookup.sets.length > 0) {
+          const normalizedSets = [];
+          for (const item of elLookup.sets.slice(0, 5)) {
+            if (item?.set_num) {
+              normalizedSets.push(
+                await normalizeSetEntry(item, {
+                  resolveTheme: normalizedSets.length === 0,
+                })
+              );
+            }
+          }
+          if (normalizedSets.length === 1) {
+            if (rbCtx.firestoreAuth) {
+              await writeRebrickableSetCache(rbCtx.firestoreAuth, normalizedSets[0], 1500);
+              rbCtx.cacheSaved = true;
+            }
+            return {
+              called: true,
+              status: 'exact_match',
+              method: 'element_part',
+              durationMs: Math.max(0, Math.round(performance.now() - t0)),
+              exactMatch: normalizedSets[0],
+              candidates: normalizedSets,
+              rateLimited: Boolean(rbCtx.rateLimited),
+              cacheHit: false,
+              appliedFilters: {
+                ...(step1.legoElementId ? { element_id: step1.legoElementId } : {}),
+                ...(elLookup.partNum ? { part_num: elLookup.partNum } : {}),
+                ...(elLookup.colorId !== null ? { color_id: elLookup.colorId } : {}),
+              },
+              requestCount: rbCtx.requestCount,
+              error: null,
+            };
+          }
+          if (normalizedSets.length > 1) {
+            return {
+              called: true,
+              status: 'candidates',
+              method: 'element_part',
+              durationMs: Math.max(0, Math.round(performance.now() - t0)),
+              exactMatch: null,
+              candidates: normalizedSets,
+              rateLimited: Boolean(rbCtx.rateLimited),
+              cacheHit: false,
+              appliedFilters: {
+                ...(step1.legoElementId ? { element_id: step1.legoElementId } : {}),
+                ...(elLookup.partNum ? { part_num: elLookup.partNum } : {}),
+                ...(elLookup.colorId !== null ? { color_id: elLookup.colorId } : {}),
+              },
+              requestCount: rbCtx.requestCount,
+              error: null,
+            };
+          }
+        }
+      }
+    }
+
+    // 3. Chytré vyhľadávanie setov (`GET /api/v3/lego/sets/` s filtrami theme_id, min_year, max_year, min_parts, max_parts, ordering=-year, page_size=20)
+    const primarySearch = buildRebrickableSetsSearchUrl(step1, {
+      includeTheme: true,
+      includeSmartFilters: true,
+      pageSize: 20,
+    });
+    const searchQuery = primarySearch.query;
 
     if (!searchQuery) {
       return {
@@ -429,36 +1093,65 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
         durationMs: Math.max(0, Math.round(performance.now() - t0)),
         exactMatch: null,
         candidates: [],
+        rateLimited: Boolean(rbCtx.rateLimited),
+        cacheHit: false,
+        appliedFilters: null,
+        requestCount: rbCtx.requestCount,
         error: null,
       };
     }
 
-    const seriesKey = String(step1.legoSeries || '')
-      .trim()
-      .toLowerCase();
-    const knownThemeId = KNOWN_REBRICKABLE_THEME_IDS[seriesKey] || null;
-
-    const runSearch = async (themeIdFilter) => {
+    const runSearch = async ({ includeTheme, includeSmartFilters }) => {
+      if (rbCtx.rateLimited) {
+        return {
+          res: { ok: false, status: 429, rateLimited: true, data: null },
+          built: primarySearch,
+        };
+      }
+      if (rbCtx.searchRequestCount >= rbCtx.maxSearchRequests) {
+        return {
+          res: { ok: true, status: 200, data: { results: [] }, skippedCap: true },
+          built: primarySearch,
+        };
+      }
       const remainingMs = deadlineMs - performance.now();
       if (remainingMs <= 150) {
         throw new Error('Rebrickable search timeout');
       }
-      const params = new URLSearchParams({
-        search: searchQuery,
-        ordering: '-year',
-        page_size: '5',
+      const built = buildRebrickableSetsSearchUrl(step1, {
+        includeTheme,
+        includeSmartFilters,
+        pageSize: 20,
       });
-      if (themeIdFilter) {
-        params.set('theme_id', String(themeIdFilter));
-      }
-      return fetchRebrickableJson(
-        `${REBRICKABLE_API_BASE}/sets/?${params.toString()}`,
-        cleanKey,
-        remainingMs
-      );
+      rbCtx.searchRequestCount += 1;
+      const res = await fetchRebrickableJson(built.url, cleanKey, remainingMs, rbCtx);
+      return { res, built };
     };
 
-    let searchRes = await runSearch(knownThemeId);
+    const primaryRun = await runSearch({
+      includeTheme: true,
+      includeSmartFilters: true,
+    });
+    let searchRes = primaryRun.res;
+    let appliedFilters = primaryRun.built.filters;
+
+    if (searchRes.rateLimited || searchRes.status === 429) {
+      return {
+        called: true,
+        status: 'rate_limited',
+        method: 'search',
+        query: searchQuery,
+        durationMs: Math.max(0, Math.round(performance.now() - t0)),
+        exactMatch: null,
+        candidates: [],
+        rateLimited: true,
+        cacheHit: false,
+        appliedFilters,
+        requestCount: rbCtx.requestCount,
+        error: formatRebrickableHttpError(searchRes, cleanKey),
+      };
+    }
+
     if (!searchRes.ok) {
       return {
         called: true,
@@ -468,6 +1161,10 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
         durationMs: Math.max(0, Math.round(performance.now() - t0)),
         exactMatch: null,
         candidates: [],
+        rateLimited: false,
+        cacheHit: false,
+        appliedFilters,
+        requestCount: rbCtx.requestCount,
         error: formatRebrickableHttpError(searchRes, cleanKey),
       };
     }
@@ -476,11 +1173,45 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
       ? searchRes.data.results
       : [];
 
-    // Retry broad search without theme_id if filtered search returned 0 sets
-    if (rawResults.length === 0 && knownThemeId && deadlineMs - performance.now() > 250) {
-      const broadRes = await runSearch(null);
-      if (broadRes.ok && Array.isArray(broadRes.data?.results)) {
-        rawResults = broadRes.data.results;
+    const hasStrictFilters = Boolean(
+      appliedFilters.theme_id ||
+        appliedFilters.min_year ||
+        appliedFilters.max_year ||
+        appliedFilters.min_parts ||
+        appliedFilters.max_parts
+    );
+
+    // Max 1 uvoľnený fallback dotaz, ak prísne filtre vrátili 0 setov, nedošlo k 429 a zostáva čas v rozpočte
+    if (
+      rawResults.length === 0 &&
+      hasStrictFilters &&
+      !rbCtx.rateLimited &&
+      rbCtx.searchRequestCount < rbCtx.maxSearchRequests &&
+      deadlineMs - performance.now() > rbCtx.minIntervalMs + 350
+    ) {
+      const broadRun = await runSearch({
+        includeTheme: false,
+        includeSmartFilters: false,
+      });
+      if (broadRun.res.rateLimited || broadRun.res.status === 429) {
+        return {
+          called: true,
+          status: 'rate_limited',
+          method: 'search',
+          query: searchQuery,
+          durationMs: Math.max(0, Math.round(performance.now() - t0)),
+          exactMatch: null,
+          candidates: [],
+          rateLimited: true,
+          cacheHit: false,
+          appliedFilters: broadRun.built.filters,
+          requestCount: rbCtx.requestCount,
+          error: formatRebrickableHttpError(broadRun.res, cleanKey),
+        };
+      }
+      if (broadRun.res.ok && Array.isArray(broadRun.res.data?.results)) {
+        rawResults = broadRun.res.data.results;
+        appliedFilters = broadRun.built.filters;
       }
     }
 
@@ -500,6 +1231,10 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
         durationMs: Math.max(0, Math.round(performance.now() - t0)),
         exactMatch: null,
         candidates: [],
+        rateLimited: Boolean(rbCtx.rateLimited),
+        cacheHit: false,
+        appliedFilters,
+        requestCount: rbCtx.requestCount,
         error: null,
       };
     }
@@ -512,16 +1247,24 @@ async function lookupRebrickableCatalog(step1, apiKey, timeoutMs = REBRICKABLE_T
       durationMs: Math.max(0, Math.round(performance.now() - t0)),
       exactMatch: null,
       candidates,
+      rateLimited: Boolean(rbCtx.rateLimited),
+      cacheHit: false,
+      appliedFilters,
+      requestCount: rbCtx.requestCount,
       error: null,
     };
   } catch (err) {
     return {
       called: true,
-      status: 'error',
+      status: rbCtx.rateLimited ? 'rate_limited' : 'error',
       method: step1.legoSetNumber ? 'direct_set' : 'search',
       durationMs: Math.max(0, Math.round(performance.now() - t0)),
       exactMatch: null,
       candidates: [],
+      rateLimited: Boolean(rbCtx.rateLimited),
+      cacheHit: false,
+      appliedFilters: null,
+      requestCount: rbCtx.requestCount,
       error: err?.message || 'sieťová chyba / timeout',
     };
   }
@@ -978,15 +1721,17 @@ export async function runLegoWebSearchFallback({
 
 /**
  * Dvojité overenie kandidátov z webového vyhľadávania oproti Rebrickable REST API v3
- * (`/api/v3/lego/sets/{set_num}/`), aby sa vrátili iba reálne existujúce a overené LEGO sety.
+ * (`/api/v3/lego/sets/{set_num}/`) s podporou Firestore cache, 1 req/s rozostupu a 429 ochrany.
  */
 export async function verifyLegoWebSearchWithRebrickable({
   webSearchResult,
   step1,
   apiKey,
   timeoutMs = REBRICKABLE_TIMEOUT_MS,
+  ctx = null,
 } = {}) {
   const cleanKey = sanitizeRebrickableApiKey(apiKey);
+  const rbCtx = ctx || createRebrickableContext();
   const candidateNums = Array.isArray(webSearchResult?.candidateSetNums)
     ? webSearchResult.candidateSetNums.slice(0, 4)
     : [];
@@ -997,6 +1742,8 @@ export async function verifyLegoWebSearchWithRebrickable({
       exactMatch: null,
       verifiedSets: [],
       durationMs: 0,
+      rateLimited: Boolean(rbCtx.rateLimited),
+      cacheHit: false,
       error: webSearchResult?.error || null,
     };
   }
@@ -1007,7 +1754,21 @@ export async function verifyLegoWebSearchWithRebrickable({
       exactMatch: null,
       verifiedSets: [],
       durationMs: 0,
+      rateLimited: false,
+      cacheHit: false,
       error: null,
+    };
+  }
+
+  if (rbCtx.rateLimited) {
+    return {
+      status: 'rate_limited',
+      exactMatch: null,
+      verifiedSets: [],
+      durationMs: 0,
+      rateLimited: true,
+      cacheHit: false,
+      error: rbCtx.rateLimitError || 'HTTP 429',
     };
   }
 
@@ -1015,22 +1776,42 @@ export async function verifyLegoWebSearchWithRebrickable({
   const deadlineMs = t0 + Math.max(1000, Number(timeoutMs) || REBRICKABLE_TIMEOUT_MS);
   const verifiedSets = [];
   const bestSetNum = webSearchResult?.bestSetNum || null;
+  let anyCacheHit = false;
 
-  // Prioritizuj bestSetNum na prvé miesto
+  // Prioritizuj bestSetNum na prvé miesto (max 2–3 overenia v rámci 55 s rozpočtu)
   const orderedNums = bestSetNum
     ? [bestSetNum, ...candidateNums.filter((n) => n !== bestSetNum)]
     : [...candidateNums];
 
   for (const setNum of orderedNums.slice(0, 3)) {
+    if (rbCtx.rateLimited) break;
     const remainingMs = deadlineMs - performance.now();
     if (remainingMs <= 200) break;
 
     try {
+      // 1. Najprv skontroluj Firestore cache (0 Rebrickable requestov pri hite)
+      if (rbCtx.firestoreAuth) {
+        const cached = await readRebrickableSetCache(rbCtx.firestoreAuth, setNum, 1500);
+        if (cached?.set_num) {
+          anyCacheHit = true;
+          rbCtx.cacheHit = true;
+          verifiedSets.push(cached);
+          if (bestSetNum && cached.set_num === bestSetNum && orderedNums.length === 1) {
+            break;
+          }
+          continue;
+        }
+      }
+
       const directRes = await fetchRebrickableJson(
         `${REBRICKABLE_API_BASE}/sets/${encodeURIComponent(setNum)}/`,
         cleanKey,
-        remainingMs
+        remainingMs,
+        rbCtx
       );
+      if (directRes.rateLimited || directRes.status === 429) {
+        break;
+      }
       if (!directRes.ok || !directRes.data?.set_num) {
         continue;
       }
@@ -1039,9 +1820,10 @@ export async function verifyLegoWebSearchWithRebrickable({
         rawSet.theme_id !== null && rawSet.theme_id !== undefined
           ? Number(rawSet.theme_id)
           : null;
-      const rootTheme = themeId
-        ? await resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs)
-        : null;
+      const rootTheme =
+        themeId && !rbCtx.rateLimited
+          ? await resolveRebrickableRootTheme(themeId, cleanKey, deadlineMs, rbCtx)
+          : null;
       const normalized = {
         set_num: String(rawSet.set_num).trim(),
         setNumber: stripRebrickableSetSuffix(rawSet.set_num),
@@ -1069,6 +1851,11 @@ export async function verifyLegoWebSearchWithRebrickable({
       };
       verifiedSets.push(normalized);
 
+      if (rbCtx.firestoreAuth) {
+        await writeRebrickableSetCache(rbCtx.firestoreAuth, normalized, 1500);
+        rbCtx.cacheSaved = true;
+      }
+
       // Ak sa overil priamo top kandidát bestSetNum a bol jediný alebo prvý prioritný, máme jednoznačnú zhodu
       if (bestSetNum && normalized.set_num === bestSetNum && orderedNums.length === 1) {
         break;
@@ -1081,11 +1868,13 @@ export async function verifyLegoWebSearchWithRebrickable({
   const durationMs = Math.max(0, Math.round(performance.now() - t0));
   if (verifiedSets.length === 0) {
     return {
-      status: 'unverified',
+      status: rbCtx.rateLimited ? 'rate_limited' : 'unverified',
       exactMatch: null,
       verifiedSets: [],
       durationMs,
-      error: null,
+      rateLimited: Boolean(rbCtx.rateLimited),
+      cacheHit: anyCacheHit,
+      error: rbCtx.rateLimited ? rbCtx.rateLimitError || 'HTTP 429' : null,
     };
   }
 
@@ -1099,6 +1888,8 @@ export async function verifyLegoWebSearchWithRebrickable({
     exactMatch,
     verifiedSets,
     durationMs,
+    rateLimited: Boolean(rbCtx.rateLimited),
+    cacheHit: anyCacheHit,
     error: null,
   };
 }
@@ -1220,8 +2011,12 @@ Fotky pochádzajú primárne zo Slovenska a strednej Európy — nezamieňaj eur
     - "legoSeries": názov série/sady bez slova „LEGO“ (napr. "City", "Technic", "Duplo", "Creator"),
     - "legoSetNumber": presné číslo setu (napr. "60420"), IBA ak je spoľahlivo rozpoznateľné; inak null (NEHÁDAJ!),
     - "legoReleaseYear": rok uvedenia sady na trh ako celé číslo (napr. 2026), IBA ak je spoľahlivo určiteľný; inak null (NEHÁDAJ!),
-    - "legoSearchQuery": krátke anglické kľúčové slová pre vyhľadávanie v LEGO katalógu Rebrickable (napr. "yellow construction excavator", "dump truck", "cement mixer", "bulldozer"), BEZ slova "LEGO" a bez názvu série.
-  * Ak stroj NIE JE hračka značky LEGO, nastav "legoSeries": null, "legoSetNumber": null, "legoReleaseYear": null, "legoSearchQuery": null.
+    - "legoSearchQuery": krátke anglické kľúčové slová pre vyhľadávanie v LEGO katalógu Rebrickable (napr. "yellow construction excavator", "dump truck", "cement mixer", "bulldozer"), BEZ slova "LEGO" a bez názvu série,
+    - "minPartsEstimate" a "maxPartsEstimate": orientačný rozsah počtu dielikov modelu (celé čísla, napr. 80 a 250 pre malý City traktor, 400 a 900 pre väčší bager),
+    - "minYearEstimate": orientačný minimálny rok vydania podľa modernosti dielikov/dizajnu (napr. 2020 pre moderný set, 2015 pre starší; inak null),
+    - "maxYearEstimate": voliteľný horný rok vydania (napr. 2026), inak null,
+    - "legoElementId" / "legoPartNum" / "legoPartColorId": IBA ak je na fotke čitateľné 6–8-miestne číslo elementu alebo spoľahlivo rozpoznané číslo špecifického LEGO dielu (napr. "3001", "4599b"); inak null.
+  * Ak stroj NIE JE hračka značky LEGO, nastav všetky lego*, minPartsEstimate, maxPartsEstimate, minYearEstimate, maxYearEstimate na null.
 
 Vráť ČISTÝ JSON podľa schémy.`;
 }
@@ -1383,6 +2178,48 @@ export const STEP1_VISION_SCHEMA = {
       nullable: true,
       description:
         'Iba pre hračky LEGO: krátke anglické kľúčové slová pre vyhľadávanie v LEGO katalógu Rebrickable (napr. "yellow construction excavator", "dump truck"), bez slova "LEGO". Pre ne-LEGO null.',
+    },
+    minPartsEstimate: {
+      type: 'INTEGER',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: orientačný minimálny počet dielikov setu (napr. 80, 150, 400); pre ne-LEGO null.',
+    },
+    maxPartsEstimate: {
+      type: 'INTEGER',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: orientačný maximálny počet dielikov setu (napr. 250, 400, 900); pre ne-LEGO null.',
+    },
+    minYearEstimate: {
+      type: 'INTEGER',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: orientačný minimálny rok vydania podľa modernosti dielikov (napr. 2020); pre ne-LEGO null.',
+    },
+    maxYearEstimate: {
+      type: 'INTEGER',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: voliteľný horný rok vydania (napr. 2026); inak null.',
+    },
+    legoElementId: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: čitateľné 6–8-miestne element_id na dieliku/nálepke; inak null.',
+    },
+    legoPartNum: {
+      type: 'STRING',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: spoľahlivo rozpoznané číslo LEGO dielu part_num (napr. "3001"); inak null.',
+    },
+    legoPartColorId: {
+      type: 'INTEGER',
+      nullable: true,
+      description:
+        'Iba pre hračky LEGO: voliteľné Rebrickable color_id rozpoznaného dielu; inak null.',
     },
   },
   required: [
@@ -2102,6 +2939,159 @@ async function writeDailyLimitCount(
   }
 }
 
+function sanitizeRebrickableCacheDocId(setNum) {
+  return String(setNum || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^0-9a-z_-]/g, '');
+}
+
+function buildRebrickableCacheDocUrl(projectId, setNum) {
+  const docId = sanitizeRebrickableCacheDocId(setNum);
+  if (!docId) return null;
+  return `${FIRESTORE_REST_BASE}/${encodeURIComponent(
+    projectId
+  )}/databases/(default)/documents/rebrickable_cache/${encodeURIComponent(docId)}`;
+}
+
+/**
+ * Číta overený LEGO set z Firestore cache (`rebrickable_cache/{set_num}`) cez čisté REST API + `jose`.
+ * Pri chýbajúcom dokumente, expirácii TTL (30 dní) alebo chybe bezpečne vráti `null`.
+ */
+export async function readRebrickableSetCache(firestoreAuth, setNum, timeoutMs = 1500) {
+  if (!firestoreAuth?.accessToken || !firestoreAuth?.projectId) return null;
+  const url = buildRebrickableCacheDocUrl(firestoreAuth.projectId, setNum);
+  if (!url) return null;
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => {
+        try {
+          controller.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }, Math.max(300, Math.round(timeoutMs)))
+    : null;
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${firestoreAuth.accessToken}`,
+      },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!res.ok) return null;
+    const doc = await res.json().catch(() => null);
+    const f = doc?.fields;
+    if (!f || typeof f !== 'object') return null;
+
+    const cachedAtIso = f.cachedAt?.timestampValue || f.cachedAt?.stringValue || '';
+    if (cachedAtIso) {
+      const cachedAtMs = Date.parse(cachedAtIso);
+      if (Number.isFinite(cachedAtMs) && Date.now() - cachedAtMs > REBRICKABLE_CACHE_TTL_MS) {
+        return null;
+      }
+    }
+
+    const cachedSetNum = String(f.set_num?.stringValue || '').trim();
+    if (!cachedSetNum) return null;
+
+    const parseIntField = (field) => {
+      if (!field) return null;
+      const n = Number(field.integerValue ?? field.doubleValue);
+      return Number.isFinite(n) ? Math.trunc(n) : null;
+    };
+
+    return {
+      set_num: cachedSetNum,
+      setNumber:
+        String(f.setNumber?.stringValue || '').trim() ||
+        stripRebrickableSetSuffix(cachedSetNum),
+      name: String(f.name?.stringValue || '').trim(),
+      year: parseIntField(f.year),
+      theme_id: parseIntField(f.theme_id),
+      theme_name: String(f.theme_name?.stringValue || '').trim() || null,
+      num_parts: parseIntField(f.num_parts),
+      set_img_url: String(f.set_img_url?.stringValue || '').trim() || null,
+      set_url: String(f.set_url?.stringValue || '').trim() || null,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Uloží overený LEGO set do Firestore cache (`rebrickable_cache/{set_num}`) cez čisté REST API + `jose`.
+ * Nikdy nevyhodí výnimku (best-effort cache).
+ */
+export async function writeRebrickableSetCache(firestoreAuth, setObj, timeoutMs = 1500) {
+  if (!firestoreAuth?.accessToken || !firestoreAuth?.projectId || !setObj?.set_num) {
+    return false;
+  }
+  const baseUrl = buildRebrickableCacheDocUrl(firestoreAuth.projectId, setObj.set_num);
+  if (!baseUrl) return false;
+
+  const fields = {
+    set_num: { stringValue: String(setObj.set_num).trim() },
+    setNumber: {
+      stringValue:
+        String(setObj.setNumber || '').trim() ||
+        stripRebrickableSetSuffix(setObj.set_num),
+    },
+    name: { stringValue: String(setObj.name || '').trim() },
+    ...(Number.isFinite(Number(setObj.year))
+      ? { year: { integerValue: String(Math.trunc(Number(setObj.year))) } }
+      : {}),
+    ...(Number.isFinite(Number(setObj.theme_id))
+      ? { theme_id: { integerValue: String(Math.trunc(Number(setObj.theme_id))) } }
+      : {}),
+    ...(setObj.theme_name ? { theme_name: { stringValue: String(setObj.theme_name).trim() } } : {}),
+    ...(Number.isFinite(Number(setObj.num_parts))
+      ? { num_parts: { integerValue: String(Math.trunc(Number(setObj.num_parts))) } }
+      : {}),
+    ...(setObj.set_img_url
+      ? { set_img_url: { stringValue: String(setObj.set_img_url).trim() } }
+      : {}),
+    ...(setObj.set_url ? { set_url: { stringValue: String(setObj.set_url).trim() } } : {}),
+    cachedAt: { timestampValue: new Date().toISOString() },
+  };
+  const maskQuery = Object.keys(fields)
+    .map((field) => `updateMask.fieldPaths=${field}`)
+    .join('&');
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => {
+        try {
+          controller.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }, Math.max(300, Math.round(timeoutMs)))
+    : null;
+
+  try {
+    const res = await fetch(`${baseUrl}?${maskQuery}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${firestoreAuth.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ fields }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    return Boolean(res.ok);
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function parseJsonSafely(rawText) {
   const trimmed = String(rawText || '')
     .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
@@ -2365,6 +3355,53 @@ export function normalizeStep1Output(s1Raw) {
       ? raw.bothPhotosValidMachine
       : null;
 
+  const isLegoStep1 = isStep1LegoToy({
+    isMachine,
+    isToyOrModel,
+    brand,
+    exactName,
+    visualNotes,
+  });
+
+  const currentYear = new Date().getUTCFullYear();
+  const parseOptionalInt = (val, minVal, maxVal) => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return null;
+    const t = Math.trunc(n);
+    if (t < minVal || t > maxVal) return null;
+    return t;
+  };
+  let minPartsEstimate = isLegoStep1 ? parseOptionalInt(raw.minPartsEstimate, 1, 20000) : null;
+  let maxPartsEstimate = isLegoStep1 ? parseOptionalInt(raw.maxPartsEstimate, 1, 25000) : null;
+  if (minPartsEstimate !== null && maxPartsEstimate !== null && minPartsEstimate > maxPartsEstimate) {
+    maxPartsEstimate = null;
+  }
+  let minYearEstimate = isLegoStep1
+    ? parseOptionalInt(raw.minYearEstimate, 1958, currentYear + 1)
+    : null;
+  let maxYearEstimate = isLegoStep1
+    ? parseOptionalInt(raw.maxYearEstimate, 1958, currentYear + 1)
+    : null;
+  if (minYearEstimate !== null && maxYearEstimate !== null && minYearEstimate > maxYearEstimate) {
+    maxYearEstimate = null;
+  }
+  const legoElementId =
+    isLegoStep1 &&
+    (typeof raw.legoElementId === 'string' || typeof raw.legoElementId === 'number') &&
+    /^[0-9]{5,9}$/.test(String(raw.legoElementId).trim())
+      ? String(raw.legoElementId).trim()
+      : null;
+  const legoPartNum =
+    isLegoStep1 &&
+    typeof raw.legoPartNum === 'string' &&
+    /^[0-9a-zA-Z._-]{2,20}$/.test(raw.legoPartNum.trim())
+      ? raw.legoPartNum.trim()
+      : null;
+  const legoPartColorId = isLegoStep1
+    ? parseOptionalInt(raw.legoPartColorId, 0, 9999)
+    : null;
+
   return {
     visibleText,
     visualCues,
@@ -2384,15 +3421,14 @@ export function normalizeStep1Output(s1Raw) {
     legoSeries: legoMeta.legoSeries,
     legoSetNumber: legoMeta.legoSetNumber,
     legoReleaseYear: legoMeta.legoReleaseYear,
-    legoSearchQuery: isStep1LegoToy({
-      isMachine,
-      isToyOrModel,
-      brand,
-      exactName,
-      visualNotes,
-    })
-      ? legoSearchQuery
-      : null,
+    legoSearchQuery: isLegoStep1 ? legoSearchQuery : null,
+    minPartsEstimate,
+    maxPartsEstimate,
+    minYearEstimate,
+    maxYearEstimate,
+    legoElementId,
+    legoPartNum,
+    legoPartColorId,
     _suppressedBrand: Boolean(isMachine && suppressBrand && rawBrand),
     _suppressedModel: Boolean(isMachine && suppressModel && rawModel),
   };
@@ -3209,6 +4245,7 @@ export default async function handler(req, res) {
   } else {
     // STEP 1b: Rebrickable REST API v3 catalog verification + Google Search grounding fallback (ONLY for LEGO toys!)
     let rebrickableResult = null;
+    let rebrickableCtx = null;
     if (isStep1LegoToy(step1Normalized)) {
       const rebrickableApiKey = sanitizeRebrickableApiKey(
         process.env.REBRICKABLE_API_KEY
@@ -3216,6 +4253,18 @@ export default async function handler(req, res) {
       const rawRebrickableTimeout = Number(
         process.env.REBRICKABLE_TIMEOUT_MS ?? REBRICKABLE_TIMEOUT_MS
       );
+      let cacheAuth = firestoreAuth;
+      if (!cacheAuth && (process.env.FIREBASE_SERVICE_ACCOUNT || '').trim()) {
+        try {
+          cacheAuth = await getFirestoreAccessToken();
+        } catch {
+          cacheAuth = null;
+        }
+      }
+      rebrickableCtx = createRebrickableContext({
+        firestoreAuth: cacheAuth,
+      });
+
       const budgetForRebrickable = getRemainingBudgetMs(STEP2_BUDGET_RESERVE_MS);
       const rebrickableTimeout = Math.max(
         500,
@@ -3224,13 +4273,18 @@ export default async function handler(req, res) {
       rebrickableResult = await lookupRebrickableCatalog(
         step1Normalized,
         rebrickableApiKey,
-        rebrickableTimeout
+        rebrickableTimeout,
+        rebrickableCtx
       );
       rebrickableMs = rebrickableResult.durationMs || 0;
 
       // Webové vyhľadávanie (Google Search grounding) zamerané na rebrickable.com/sets/
-      // sa spúšťa IBA pri LEGO sete s neistým modelom alebo bez priamej zhody v Rebrickable API.
-      if (shouldRunLegoWebSearchFallback(step1Normalized, rebrickableResult)) {
+      // sa spúšťa IBA pri LEGO sete s neistým modelom alebo bez priamej zhody v Rebrickable API
+      // a NIKDY neposiela ďalšie Rebrickable API requesty, ak už v tom istom requeste nastal HTTP 429.
+      if (
+        !rebrickableCtx.rateLimited &&
+        shouldRunLegoWebSearchFallback(step1Normalized, rebrickableResult)
+      ) {
         const rawWebSearchTimeout = Number(
           process.env.LEGO_WEB_SEARCH_TIMEOUT_MS ?? LEGO_WEB_SEARCH_TIMEOUT_MS
         );
@@ -3274,9 +4328,11 @@ export default async function handler(req, res) {
             exactMatch: null,
             verifiedSets: [],
             durationMs: 0,
+            rateLimited: Boolean(rebrickableCtx.rateLimited),
+            cacheHit: false,
             error: webSearchRes.error || null,
           };
-          if (webSearchRes.candidateSetNums.length > 0) {
+          if (webSearchRes.candidateSetNums.length > 0 && !rebrickableCtx.rateLimited) {
             const remainingForVerify = getRemainingBudgetMs(STEP2_BUDGET_RESERVE_MS);
             const verifyTimeout = Math.max(
               1000,
@@ -3287,6 +4343,7 @@ export default async function handler(req, res) {
               step1: step1Normalized,
               apiKey: rebrickableApiKey,
               timeoutMs: verifyTimeout,
+              ctx: rebrickableCtx,
             });
           }
 
@@ -3299,11 +4356,25 @@ export default async function handler(req, res) {
               ...rebrickableResult,
               called: true,
               status: 'exact_match',
-              method: 'web_search_rebrickable',
+              method: verifyRes.cacheHit ? 'firestore_cache' : 'web_search_rebrickable',
               durationMs: rebrickableMs,
               exactMatch: verifyRes.exactMatch,
               candidates: verifyRes.verifiedSets,
+              rateLimited: Boolean(rebrickableCtx.rateLimited),
+              cacheHit: Boolean(rebrickableCtx.cacheHit),
+              requestCount: rebrickableCtx.requestCount,
               error: null,
+            };
+          } else if (verifyRes.rateLimited || rebrickableCtx.rateLimited) {
+            rebrickableResult = {
+              ...rebrickableResult,
+              called: true,
+              status: 'rate_limited',
+              durationMs: rebrickableMs,
+              rateLimited: true,
+              cacheHit: Boolean(rebrickableCtx.cacheHit),
+              requestCount: rebrickableCtx.requestCount,
+              error: verifyRes.error || rebrickableCtx.rateLimitError || 'HTTP 429',
             };
           } else if (verifyRes.verifiedSets.length > 0) {
             const existingCandidates = Array.isArray(rebrickableResult?.candidates)
@@ -3323,6 +4394,9 @@ export default async function handler(req, res) {
               durationMs: rebrickableMs,
               exactMatch: null,
               candidates: Array.from(mergedMap.values()).slice(0, 5),
+              rateLimited: Boolean(rebrickableCtx.rateLimited),
+              cacheHit: Boolean(rebrickableCtx.cacheHit),
+              requestCount: rebrickableCtx.requestCount,
               error: null,
             };
           }
@@ -3351,6 +4425,7 @@ export default async function handler(req, res) {
             ...(webSearchRes.retryReason ? { retryReason: webSearchRes.retryReason } : {}),
             timeoutAppliedMs: webSearchTimeout,
             budgetRemainingMs: remainingBeforeWebMs,
+            ...(verifyRes.rateLimited ? { rebrickableRateLimited: true } : {}),
             ...(webSearchRes.error ? { error: webSearchRes.error } : {}),
           };
 
@@ -3358,9 +4433,15 @@ export default async function handler(req, res) {
             diagnosticNotes.push(
               `LEGO Web Search (Google Grounding)${retryTag}: nájdené [${webSearchRes.candidateSetNums.join(
                 ', '
-              )}] → overené v Rebrickable API: ${verifiedPrimary.set_num} – ${
-                verifiedPrimary.name
-              }${verifiedPrimary.year ? ` (${verifiedPrimary.year})` : ''} (${totalWebMs} ms)`
+              )}] → overené v Rebrickable${
+                verifyRes.cacheHit ? ' (Firestore cache)' : ' API'
+              }: ${verifiedPrimary.set_num} – ${verifiedPrimary.name}${
+                verifiedPrimary.year ? ` (${verifiedPrimary.year})` : ''
+              } (${totalWebMs} ms)`
+            );
+          } else if (verifyRes.rateLimited) {
+            diagnosticNotes.push(
+              `LEGO Web Search (Google Grounding)${retryTag}: Rebrickable HTTP 429 (rate limit) – ďalšie overovacie pokusy zastavené (${totalWebMs} ms)`
             );
           } else if (verifyRes.verifiedSets.length > 0) {
             diagnosticNotes.push(
@@ -3623,10 +4704,20 @@ export default async function handler(req, res) {
         );
 
     if (rebrickableResult) {
+      const isRbRateLimited = Boolean(
+        rebrickableResult.rateLimited ||
+          rebrickableCtx?.rateLimited ||
+          rebrickableResult.status === 'rate_limited'
+      );
+      const isRbCacheHit = Boolean(
+        rebrickableResult.cacheHit || rebrickableCtx?.cacheHit
+      );
       rebrickableSummary = {
         called: Boolean(rebrickableResult.called),
         status: verifiedCatalogMatch
           ? 'matched'
+          : isRbRateLimited
+          ? 'rate_limited'
           : rebrickableResult.status || 'no_match',
         method: rebrickableResult.method || null,
         query: rebrickableResult.query || null,
@@ -3634,6 +4725,14 @@ export default async function handler(req, res) {
         candidateCount: Array.isArray(rebrickableResult.candidates)
           ? rebrickableResult.candidates.length
           : 0,
+        rateLimited: isRbRateLimited,
+        cacheHit: isRbCacheHit,
+        requestCount: Number(
+          rebrickableResult.requestCount ?? rebrickableCtx?.requestCount ?? 0
+        ),
+        ...(rebrickableResult.appliedFilters
+          ? { appliedFilters: rebrickableResult.appliedFilters }
+          : {}),
         matchedSet: verifiedCatalogMatch
           ? {
               set_num: verifiedCatalogMatch.set_num,
@@ -3656,13 +4755,21 @@ export default async function handler(req, res) {
 
       if (verifiedCatalogMatch) {
         diagnosticNotes.push(
-          `Rebrickable katalóg: zhoda ${verifiedCatalogMatch.set_num}${
+          `Rebrickable katalóg${isRbCacheHit ? ' (Firestore cache)' : ''}: zhoda ${
+            verifiedCatalogMatch.set_num
+          }${
             verifiedCatalogMatch.theme_name
               ? ` (${verifiedCatalogMatch.theme_name}${
                   verifiedCatalogMatch.year ? ` ${verifiedCatalogMatch.year}` : ''
                 })`
               : ''
           } (${rebrickableMs} ms)`
+        );
+      } else if (isRbRateLimited) {
+        diagnosticNotes.push(
+          `Rebrickable katalóg: HTTP 429 rate limit (${
+            rebrickableResult.error || 'Too Many Requests'
+          }, ${rebrickableMs} ms) – ďalšie pokusy v tomto requeste zastavené`
         );
       } else if (rebrickableResult.status === 'skipped_no_key') {
         diagnosticNotes.push(

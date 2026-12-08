@@ -15,5 +15,10 @@ service cloud.firestore {
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
       allow write: if false;
     }
+
+    // Cache overených LEGO setov z Rebrickable spravuje výhradne server cez Firestore REST API + jose
+    match /rebrickable_cache/{setDocId} {
+      allow read, write: if false;
+    }
   }
 }
