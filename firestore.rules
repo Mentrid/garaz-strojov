@@ -8,6 +8,10 @@ service cloud.firestore {
       match /machines/{machineId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
+
+      match /progression/{docId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
     }
 
     // Denné limity zapisuje výhradne server cez Firestore REST API + jose (api/identify.js)

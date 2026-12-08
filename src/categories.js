@@ -2093,25 +2093,41 @@ export function isYellowParkedMachine(machine) {
 }
 
 /**
+ * Určí, či bol overený stroj presmerovaný na Parkovisko kvôli plnej kapacite garáže (`parkingReason: 'garage_full'`).
+ */
+export function isCapacityParkedMachine(machine) {
+  if (!machine || typeof machine !== 'object') return false;
+  return (
+    typeof machine.parkingReason === 'string' &&
+    machine.parkingReason.trim().toLowerCase() === 'garage_full'
+  );
+}
+
+/**
  * Rozdelí uložené stroje na:
- * - `garageMachines`: iba 100 % zelené (overené / vysoká istota) stroje pre hlavnú Garáž a hlavičku,
- * - `yellowMachines`: všetky žlté stroje, ktoré patria na Parkovisko.
+ * - `garageMachines`: iba 100 % zelené (overené / vysoká istota) stroje v aktívnej Garáži (mimo Parkoviska),
+ * - `yellowMachines`: všetky stroje na Parkovisku (žlté neoverené aj overené zaparkované pre plnú garáž `garage_full`),
+ * - `capacityParkedMachines`: overené stroje zaparkované výhradne kvôli plnej kapacite garáže (`parkingReason: 'garage_full'`).
  */
 export function partitionGarageMachines(machines = []) {
   const garageMachines = [];
   const yellowMachines = [];
+  const capacityParkedMachines = [];
   if (!Array.isArray(machines)) {
-    return { garageMachines, yellowMachines };
+    return { garageMachines, yellowMachines, capacityParkedMachines };
   }
   for (const machine of machines) {
     if (!machine || typeof machine !== 'object') continue;
-    if (isYellowParkedMachine(machine)) {
+    if (isCapacityParkedMachine(machine)) {
+      capacityParkedMachines.push(machine);
+      yellowMachines.push(machine);
+    } else if (isYellowParkedMachine(machine)) {
       yellowMachines.push(machine);
     } else {
       garageMachines.push(machine);
     }
   }
-  return { garageMachines, yellowMachines };
+  return { garageMachines, yellowMachines, capacityParkedMachines };
 }
 
 /**
@@ -3098,6 +3114,16 @@ export function normalizeMachineRecord(record) {
     } else {
       delete normalizedRecord.candidateModels;
     }
+  }
+
+  const cleanParkingReason =
+    typeof record.parkingReason === 'string' && record.parkingReason.trim()
+      ? record.parkingReason.trim()
+      : null;
+  if (cleanParkingReason) {
+    normalizedRecord.parkingReason = cleanParkingReason;
+  } else {
+    delete normalizedRecord.parkingReason;
   }
 
   return normalizedRecord;

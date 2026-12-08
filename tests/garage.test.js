@@ -8,6 +8,7 @@ import {
   CATEGORY_GROUPS,
   TOYS_GROUP,
   PARKING_GROUP,
+  ALL_SUBCATEGORIES,
   ALL_SUBCATEGORY_NAMES,
   ALL_SUBCATEGORY_IDS,
   getSubcategoryMeta,
@@ -35,6 +36,7 @@ import {
   normalizeLegoMetadata,
   getIdentificationMatchStatus,
   isYellowParkedMachine,
+  isCapacityParkedMachine,
   partitionGarageMachines,
   normalizeCandidateModels,
   extractModelFromCandidateName,
@@ -89,7 +91,38 @@ import {
   extractStoragePathsFromMachine,
   deleteStoragePathsBestEffort,
   isNeverIdentifiedMachine,
+  DEFAULT_GARAGE_CAPACITY,
+  normalizeGarageCapacity,
+  getEffectiveGarageCapacity,
+  countActiveGarageMachines,
+  isGarageFull,
+  applyGarageCapacityGuard,
+  createDefaultProgressionState,
+  normalizeProgressionState,
+  loadProgressionStateFromDB,
+  saveProgressionStateToDB,
 } from '../src/db.js';
+import {
+  CREW_CARDS,
+  TROPHY_CARDS,
+  isEligibleForCrew,
+  validateStrictCrews,
+  autoPairFreeMachines,
+  evaluateTrophyCards,
+  normalizeMachineBrand,
+} from '../src/cards.js';
+import {
+  BUILDINGS,
+  getBuildingById,
+  canAssignCrewToBuilding,
+  assignCrewToBuilding,
+  unassignCrewFromBuilding,
+  getBuildingProgress,
+  canCompleteBuilding,
+  completeBuilding,
+  assignMaintenanceCrewToBuilding,
+  unassignMaintenanceCrewFromBuilding,
+} from '../src/buildings.js';
 import {
   canAutoIdentifyOnWifi,
   classifyAutoIdentifyOutcome,
@@ -126,6 +159,10 @@ import {
   isTestFileUploadFeatureAvailable,
   readAllowFileUploadPreference,
   writeAllowFileUploadPreference,
+  GARAGE_CAPACITY_SIMULATION_OPTIONS,
+  readCapacitySimulationMode,
+  writeCapacitySimulationMode,
+  resolveSimulatedCapacityState,
 } from '../src/utils/featureFlags.js';
 import identifyHandler, {
   DAILY_LIMIT,
@@ -9633,6 +9670,520 @@ test('64. Step 1b fixes: dynamic 8-16s Web Search timeout from 55s budget, ban /
     resetRebrickableThemeCacheForTests();
   }
 });
+
+test('65. Phase 1 cards: 12 CREW_CARDS, 5 TROPHY_CARDS, strict 1:1 pairing, toy/LEGO & parking exclusion, dissolution on delete, and trophy evaluation', () => {
+  // 1. Validate exact card definitions against src/categories.js taxonomy
+  assert.equal(CREW_CARDS.length, 12);
+  assert.equal(TROPHY_CARDS.length, 5);
+  const validSubIds = new Set(ALL_SUBCATEGORIES.map((s) => s.icon));
+  for (const card of CREW_CARDS) {
+    assert.equal(card.repeatable, true);
+    assert.ok(card.slots.length >= 2);
+    for (const slot of card.slots) {
+      assert.ok(slot.subcategoryIds.length >= 1);
+      for (const subId of slot.subcategoryIds) {
+        assert.ok(
+          validSubIds.has(subId),
+          `CREW_CARDS[${card.id}] references unknown subcategoryId: ${subId}`
+        );
+      }
+    }
+  }
+  const crewCardNames = CREW_CARDS.map((c) => c.name);
+  for (const expectedName of [
+    'Výkopová dvojka',
+    'Nakladacia čata',
+    'Betonári',
+    'Doprava materiálu',
+    'Cestári',
+    'Výškové práce',
+    'Zimná hliadka',
+    'Čisté mesto',
+    'Poľná čata',
+    'Lesná čata',
+    'Záchranný výjazd',
+    'Ťažká stavbárska trojka',
+  ]) {
+    assert.ok(crewCardNames.includes(expectedName), `Missing crew card: ${expectedName}`);
+  }
+  const trophyNames = TROPHY_CARDS.map((t) => t.name);
+  assert.deepEqual(trophyNames, [
+    'Prvý úlovok',
+    'Flotila značky',
+    'Kráľ jednej značky',
+    'Prieskumník okolia',
+    'Veľký šéf garáže',
+  ]);
+  for (const t of TROPHY_CARDS) {
+    assert.equal(t.repeatable, false);
+  }
+
+  // 2. Eligibility checks: real active machine = true; toys/LEGO & parked (garage_full / yellow) = false
+  const mkMachine = (id, category, overrides = {}) =>
+    normalizeMachineRecord({
+      id,
+      category,
+      brand: overrides.brand ?? 'CAT',
+      exactName: overrides.exactName ?? `${overrides.brand ?? 'CAT'} ${id}`,
+      manuallyVerified: overrides.manuallyVerified ?? true,
+      createdAt: overrides.createdAt ?? 1000,
+      ...overrides,
+    });
+
+  const realExcavator = mkMachine('m-bager-1', 'Bagre', { brand: 'CAT' });
+  const realDumpTruck = mkMachine('m-sklapac-1', 'Sklápače', { brand: 'Caterpillar' });
+  const realMixer = mkMachine('m-miesacka-1', 'Miešačky a betón', { brand: 'MAN' });
+  const toyExcavator = mkMachine('m-toy-1', 'Bagre', {
+    isToyOrModel: true,
+    brand: 'Bruder',
+  });
+  const legoTractor = mkMachine('m-lego-1', 'Traktory', {
+    isToyOrModel: true,
+    brand: 'LEGO',
+    legoSeries: 'City',
+    legoSetNumber: '60498',
+  });
+  const parkedFullDump = mkMachine('m-full-1', 'Sklápače', {
+    brand: 'Tatra',
+    parkingReason: 'garage_full',
+  });
+  const parkedYellowExcavator = {
+    id: 'm-yellow-1',
+    group: 'stavba',
+    category: 'Bagre',
+    brand: 'Volvo',
+    manuallyVerified: false,
+    aiDiagnostics: { modelUsed: 'gemini-4-neon', confidence: 'low' },
+  };
+
+  assert.equal(isEligibleForCrew(realExcavator), true);
+  assert.equal(isEligibleForCrew(realDumpTruck), true);
+  assert.equal(isEligibleForCrew(toyExcavator), false);
+  assert.equal(isEligibleForCrew(legoTractor), false);
+  assert.equal(isEligibleForCrew(parkedFullDump), false);
+  assert.equal(isEligibleForCrew(parkedYellowExcavator), false);
+
+  // 3. Strict 1:1 pairing: one dump truck CANNOT be simultaneously in Výkopová dvojka AND Betonári
+  const singleDumpPool = [
+    realExcavator,
+    realDumpTruck,
+    realMixer,
+    toyExcavator,
+    legoTractor,
+    parkedFullDump,
+    parkedYellowExcavator,
+  ];
+  const pairedVykopFirst = autoPairFreeMachines(singleDumpPool, [], [
+    'vykopova-dvojka',
+    'betonari',
+  ]);
+  assert.equal(pairedVykopFirst.length, 1);
+  assert.equal(pairedVykopFirst[0].cardId, 'vykopova-dvojka');
+  assert.deepEqual(pairedVykopFirst[0].machineIds, ['m-bager-1', 'm-sklapac-1']);
+  // Brand bonus recognizes CAT == Caterpillar alias
+  assert.equal(pairedVykopFirst[0].brandBonus, true);
+  assert.equal(pairedVykopFirst[0].brandName, 'CAT');
+
+  // With priority on Betonári, the same single dump truck pairs into Betonári instead (different brands -> no brandBonus)
+  const pairedBetonFirst = autoPairFreeMachines(singleDumpPool, [], [
+    'betonari',
+    'vykopova-dvojka',
+  ]);
+  assert.equal(pairedBetonFirst.length, 1);
+  assert.equal(pairedBetonFirst[0].cardId, 'betonari');
+  assert.deepEqual(pairedBetonFirst[0].machineIds, ['m-miesacka-1', 'm-sklapac-1']);
+  assert.equal(pairedBetonFirst[0].brandBonus, false);
+  assert.equal(pairedBetonFirst[0].brandName, null);
+
+  // 4. validateStrictCrews rejects duplicate machine usage across crews
+  const duplicateCrewsInput = [
+    {
+      id: 'crew-vykop-1',
+      cardId: 'vykopova-dvojka',
+      machineIds: ['m-bager-1', 'm-sklapac-1'],
+      assignedBuildingId: 'detske-ihrisko',
+    },
+    {
+      id: 'crew-beton-dup',
+      cardId: 'betonari',
+      machineIds: ['m-miesacka-1', 'm-sklapac-1'], // duplicate m-sklapac-1!
+      assignedBuildingId: null,
+    },
+  ];
+  const validated = validateStrictCrews(duplicateCrewsInput, singleDumpPool);
+  assert.equal(validated.length, 1);
+  assert.equal(validated[0].id, 'crew-vykop-1');
+  assert.equal(validated[0].brandBonus, true);
+  assert.equal(validated[0].assignedBuildingId, 'detske-ihrisko');
+
+  // 5. Dissolution of crew when one machine is deleted OR moved to Parking (garage_full)
+  const afterDeletePool = [realExcavator, realMixer]; // m-sklapac-1 deleted
+  assert.deepEqual(validateStrictCrews(validated, afterDeletePool), []);
+
+  const movedToParkingPool = [
+    realExcavator,
+    { ...realDumpTruck, parkingReason: 'garage_full' },
+  ];
+  assert.deepEqual(validateStrictCrews(validated, movedToParkingPool), []);
+
+  // 6. Trophy evaluation for all 5 seals (excluding toys/LEGO & parked machines)
+  const emptyTrophies = evaluateTrophyCards([toyExcavator, legoTractor, parkedFullDump]);
+  assert.equal(emptyTrophies.length, 5);
+  assert.equal(emptyTrophies.every((t) => t.unlocked === false && t.current === 0), true);
+
+  // Build 25 real machines across 4 categories first (velky-sef-garaze must stay locked until 5th category!)
+  const fourCats = ['Bagre', 'Sklápače', 'Traktory', 'Žeriavy a plošiny'];
+  const trophyFleet = [];
+  for (let i = 0; i < 25; i += 1) {
+    const brand = i < 8 ? (i % 2 === 0 ? 'CAT' : 'Caterpillar') : 'Volvo';
+    const lat = i < 15 ? 48.1 + i * 0.01 : 48.1; // 15 unique GPS spots, rest duplicate
+    const lng = i < 15 ? 17.1 + i * 0.01 : 17.1;
+    trophyFleet.push(
+      mkMachine(`m-fleet-${i + 1}`, fourCats[i % fourCats.length], {
+        brand,
+        lat,
+        lng,
+        createdAt: 1000 + i,
+      })
+    );
+  }
+  const trophies4Cats = evaluateTrophyCards([...trophyFleet, toyExcavator, legoTractor]);
+  const byId4 = new Map(trophies4Cats.map((t) => [t.id, t]));
+  assert.equal(byId4.get('prvy-ulovok').unlocked, true);
+  assert.equal(byId4.get('prvy-ulovok').current, 25);
+  assert.equal(byId4.get('flotila-znacky').unlocked, true);
+  assert.equal(byId4.get('flotila-znacky').current, 17); // 17x Volvo > 8x CAT
+  assert.equal(byId4.get('kral-jednej-znacky').unlocked, true);
+  assert.equal(byId4.get('kral-jednej-znacky').current, 17);
+  assert.equal(byId4.get('prieskumnik-okolia').unlocked, true);
+  assert.equal(byId4.get('prieskumnik-okolia').current, 15);
+  assert.equal(byId4.get('velky-sef-garaze').unlocked, false);
+  assert.equal(byId4.get('velky-sef-garaze').categoriesCurrent, 4);
+
+  // Switch 25th machine to a 5th category -> velky-sef-garaze unlocks!
+  trophyFleet[24] = mkMachine('m-fleet-25', 'Smetiari', {
+    brand: 'MAN',
+    lat: 48.5,
+    lng: 17.5,
+  });
+  const trophies5Cats = evaluateTrophyCards(trophyFleet);
+  const bigBoss = trophies5Cats.find((t) => t.id === 'velky-sef-garaze');
+  assert.equal(bigBoss.unlocked, true);
+  assert.equal(bigBoss.current, 25);
+  assert.equal(bigBoss.categoriesCurrent, 5);
+  assert.equal(normalizeMachineBrand({ brand: 'Caterpillar' }).label, 'CAT');
+});
+
+test('66. Phase 1 buildings, Detské ihrisko +2 bonus, garage capacity (10/12/22/unlimited), garage_full parking safety net, and progression persistence', async () => {
+  // 1. Verify all 9 buildings and their references to CREW_CARDS & TROPHY_CARDS
+  assert.equal(BUILDINGS.length, 9);
+  const crewCardIdSet = new Set(CREW_CARDS.map((c) => c.id));
+  const trophyCardIdSet = new Set(TROPHY_CARDS.map((t) => t.id));
+  for (const b of BUILDINGS) {
+    assert.ok(b.requiredCrews.length >= 1);
+    for (const req of b.requiredCrews) {
+      assert.ok(crewCardIdSet.has(req.cardId), `Unknown crew card ${req.cardId} in ${b.id}`);
+      assert.ok(req.count >= 1);
+    }
+    for (const tId of b.requiredTrophies || []) {
+      assert.ok(trophyCardIdSet.has(tId), `Unknown trophy ${tId} in ${b.id}`);
+    }
+  }
+  assert.deepEqual(
+    BUILDINGS.map((b) => b.name),
+    [
+      'Detské ihrisko',
+      'Rodinný dom',
+      'Dedinská farma',
+      'Mestská ulica',
+      'Nová diaľnica',
+      'Horské stredisko',
+      'Mrakodrap',
+      'Horský tunel a priehrada',
+      'Veľká metropola',
+    ]
+  );
+  assert.equal(getBuildingById('detske-ihrisko')?.freeSlotsBonus, 2);
+
+  // 2. Crew assignment on Stavenisko, completion of Detské ihrisko (+2 one-time bonus), and crew release
+  const mkVerified = (id, category, brand = 'CAT') =>
+    normalizeMachineRecord({
+      id,
+      category,
+      brand,
+      exactName: `${brand} ${id}`,
+      manuallyVerified: true,
+      createdAt: 2000,
+    });
+
+  const fleet = [
+    mkVerified('b1', 'Bagre', 'CAT'),
+    mkVerified('s1', 'Sklápače', 'CAT'),
+    mkVerified('m1', 'Miešačky a betón', 'MAN'),
+    mkVerified('s2', 'Sklápače', 'MAN'),
+  ];
+  let crews = autoPairFreeMachines(fleet, [], ['vykopova-dvojka', 'betonari']);
+  assert.equal(crews.length, 2);
+  const vykopCrew = crews.find((c) => c.cardId === 'vykopova-dvojka');
+  const betonCrew = crews.find((c) => c.cardId === 'betonari');
+  const trophies = evaluateTrophyCards(fleet);
+
+  // Before assignment, Detské ihrisko cannot be completed
+  assert.equal(canCompleteBuilding('detske-ihrisko', crews, trophies), false);
+
+  // Assign Výkopová dvojka to Detské ihrisko
+  crews = assignCrewToBuilding(crews, vykopCrew.id, 'detske-ihrisko');
+  assert.equal(
+    crews.find((c) => c.id === vykopCrew.id)?.assignedBuildingId,
+    'detske-ihrisko'
+  );
+  // Busy crew cannot be assigned to Rodinný dom simultaneously
+  assert.equal(canAssignCrewToBuilding(crews, vykopCrew.id, 'rodinny-dom').ok, false);
+  const crewsAfterBlockedAssign = assignCrewToBuilding(crews, vykopCrew.id, 'rodinny-dom');
+  assert.equal(
+    crewsAfterBlockedAssign.find((c) => c.id === vykopCrew.id)?.assignedBuildingId,
+    'detske-ihrisko'
+  );
+  // Unassign & re-assign works cleanly
+  crews = unassignCrewFromBuilding(crews, vykopCrew.id);
+  assert.equal(crews.find((c) => c.id === vykopCrew.id)?.assignedBuildingId, null);
+  crews = assignCrewToBuilding(crews, vykopCrew.id, 'detske-ihrisko');
+
+  assert.equal(canCompleteBuilding('detske-ihrisko', crews, trophies), true);
+  assert.equal(getBuildingProgress('detske-ihrisko', crews, trophies).canComplete, true);
+
+  // Complete Detské ihrisko -> +2 earnedBonusSlots, crews released, maintenanceCrewId slot ready
+  const initialState = {
+    ...createDefaultProgressionState(),
+    crews,
+  };
+  assert.equal(getEffectiveGarageCapacity(initialState.capacity), 10);
+
+  const afterPlayground = completeBuilding(initialState, 'detske-ihrisko', {
+    trophies,
+    completedAt: 1700000100000,
+  });
+  assert.equal(afterPlayground.completed, true);
+  assert.equal(afterPlayground.bonusSlotsAwarded, 2);
+  assert.equal(afterPlayground.capacity.earnedBonusSlots, 2);
+  assert.equal(getEffectiveGarageCapacity(afterPlayground.capacity), 12);
+  assert.equal(
+    afterPlayground.completedBuildings['detske-ihrisko']?.maintenanceCrewId,
+    null
+  );
+  assert.equal(
+    afterPlayground.completedBuildings['detske-ihrisko']?.isGoldFrame,
+    false
+  );
+  // Released crew is now free (`assignedBuildingId === null`) and immediately usable for Rodinný dom!
+  assert.equal(
+    afterPlayground.crews.find((c) => c.id === vykopCrew.id)?.assignedBuildingId,
+    null
+  );
+
+  // Second completion of Detské ihrisko must NOT award +2 bonus again (one-time only!)
+  const reAssignedPlayground = assignCrewToBuilding(
+    afterPlayground.crews,
+    vykopCrew.id,
+    'detske-ihrisko'
+  );
+  const afterSecondPlayground = completeBuilding(
+    { ...afterPlayground, crews: reAssignedPlayground },
+    'detske-ihrisko',
+    { trophies, completedAt: 1700000200000 }
+  );
+  assert.equal(afterSecondPlayground.completed, true);
+  assert.equal(afterSecondPlayground.bonusSlotsAwarded, 0);
+  assert.equal(afterSecondPlayground.capacity.earnedBonusSlots, 2);
+  assert.equal(afterSecondPlayground.completedBuildings['detske-ihrisko']?.completionCount, 2);
+
+  // Reuse released Výkopová dvojka + Betonári to complete Rodinný dom
+  let houseCrews = assignCrewToBuilding(afterSecondPlayground.crews, vykopCrew.id, 'rodinny-dom');
+  houseCrews = assignCrewToBuilding(houseCrews, betonCrew.id, 'rodinny-dom');
+  assert.equal(canCompleteBuilding('rodinny-dom', houseCrews, trophies), true);
+  const afterHouse = completeBuilding(
+    { ...afterSecondPlayground, crews: houseCrews },
+    'rodinny-dom',
+    { trophies }
+  );
+  assert.equal(afterHouse.completed, true);
+  assert.equal(afterHouse.bonusSlotsAwarded, 0);
+  assert.equal(
+    afterHouse.crews.every((c) => c.assignedBuildingId === null),
+    true
+  );
+
+  // Maintenance crew slot (Gold Frame preparation)
+  const withGold = assignMaintenanceCrewToBuilding(afterHouse, 'detske-ihrisko', vykopCrew.id);
+  assert.equal(withGold.completedBuildings['detske-ihrisko']?.maintenanceCrewId, vykopCrew.id);
+  assert.equal(withGold.completedBuildings['detske-ihrisko']?.isGoldFrame, true);
+  assert.equal(
+    withGold.crews.find((c) => c.id === vykopCrew.id)?.assignedBuildingId,
+    'maintenance:detske-ihrisko'
+  );
+  const withoutGold = unassignMaintenanceCrewFromBuilding(withGold, 'detske-ihrisko');
+  assert.equal(withoutGold.completedBuildings['detske-ihrisko']?.maintenanceCrewId, null);
+  assert.equal(withoutGold.completedBuildings['detske-ihrisko']?.isGoldFrame, false);
+  assert.equal(
+    withoutGold.crews.find((c) => c.id === vykopCrew.id)?.assignedBuildingId,
+    null
+  );
+
+  // 3. Garage capacity calculation & Parking safety net at 10/10 and 12/12
+  assert.deepEqual(DEFAULT_GARAGE_CAPACITY, {
+    baseSlots: 10,
+    earnedBonusSlots: 0,
+    purchasedSlots: 0,
+    isUnlimited: false,
+  });
+  assert.equal(getEffectiveGarageCapacity(DEFAULT_GARAGE_CAPACITY), 10);
+  assert.equal(isGarageFull(9, DEFAULT_GARAGE_CAPACITY), false);
+  assert.equal(isGarageFull(10, DEFAULT_GARAGE_CAPACITY), true);
+  assert.equal(
+    getEffectiveGarageCapacity({ ...DEFAULT_GARAGE_CAPACITY, earnedBonusSlots: 2 }),
+    12
+  );
+  assert.equal(
+    isGarageFull(10, { ...DEFAULT_GARAGE_CAPACITY, earnedBonusSlots: 2 }),
+    false
+  );
+  assert.equal(
+    isGarageFull(12, { ...DEFAULT_GARAGE_CAPACITY, earnedBonusSlots: 2 }),
+    true
+  );
+  assert.equal(
+    getEffectiveGarageCapacity({ ...DEFAULT_GARAGE_CAPACITY, isUnlimited: true }),
+    Infinity
+  );
+  assert.equal(
+    isGarageFull(999, { ...DEFAULT_GARAGE_CAPACITY, isUnlimited: true }),
+    false
+  );
+
+  // 10 active verified machines -> 11th verified machine redirects to Parking with parkingReason='garage_full'
+  const tenActive = Array.from({ length: 10 }, (_, idx) =>
+    mkVerified(`active-${idx + 1}`, 'Bagre', 'CAT')
+  );
+  assert.equal(countActiveGarageMachines(tenActive), 10);
+  const eleventhMachine = mkVerified('active-11', 'Traktory', 'Zetor');
+  const guardedAt10 = applyGarageCapacityGuard(
+    eleventhMachine,
+    tenActive,
+    DEFAULT_GARAGE_CAPACITY
+  );
+  assert.equal(guardedAt10.parkingReason, 'garage_full');
+  assert.equal(isCapacityParkedMachine(guardedAt10), true);
+  assert.equal(isEligibleForCrew(guardedAt10), false);
+
+  // Partitioning keeps garage_full machine out of active garageMachines and puts it into Parking
+  const partitioned = partitionGarageMachines([...tenActive, guardedAt10]);
+  assert.equal(partitioned.garageMachines.length, 10);
+  assert.equal(partitioned.capacityParkedMachines.length, 1);
+  assert.equal(partitioned.capacityParkedMachines[0].id, 'active-11');
+  assert.equal(partitioned.yellowMachines.some((m) => m.id === 'active-11'), true);
+
+  // Editing an already-active machine inside a full 10/10 garage does NOT park it
+  const editedExisting = applyGarageCapacityGuard(
+    { ...tenActive[0], exactName: 'CAT 320 Next Gen' },
+    tenActive,
+    DEFAULT_GARAGE_CAPACITY
+  );
+  assert.equal(editedExisting.parkingReason, undefined);
+
+  // After Detské ihrisko (+2 -> 12 slots), 11th and 12th fit into Garage; 13th parks at 12/12
+  const cap12 = normalizeGarageCapacity({ ...DEFAULT_GARAGE_CAPACITY, earnedBonusSlots: 2 });
+  const saved11thAt12 = applyGarageCapacityGuard(eleventhMachine, tenActive, cap12);
+  assert.equal(saved11thAt12.parkingReason, undefined);
+  const twelveActive = [
+    ...tenActive,
+    saved11thAt12,
+    mkVerified('active-12', 'Sklápače', 'Tatra'),
+  ];
+  const thirteenthMachine = mkVerified('active-13', 'Nakladače', 'Volvo');
+  const guardedAt12 = applyGarageCapacityGuard(thirteenthMachine, twelveActive, cap12);
+  assert.equal(guardedAt12.parkingReason, 'garage_full');
+
+  // Firestore serializer preserves parkingReason='garage_full'
+  const fsPayload = prepareMachineForFirestore(guardedAt12, 'uid-cap-test');
+  assert.equal(fsPayload.parkingReason, 'garage_full');
+
+  // 4. Local test/admin capacity simulation toggle (10, 12, 22, unlimited)
+  const memMap = new Map();
+  const mockStorage = {
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, String(v)),
+    removeItem: (k) => memMap.delete(k),
+  };
+  assert.ok(
+    ['default', '10', '12', '22', 'unlimited'].every((id) =>
+      GARAGE_CAPACITY_SIMULATION_OPTIONS.some((o) => o.id === id)
+    )
+  );
+  assert.equal(readCapacitySimulationMode(mockStorage), 'default');
+  writeCapacitySimulationMode('22', mockStorage);
+  assert.equal(readCapacitySimulationMode(mockStorage), '22');
+  assert.equal(
+    getEffectiveGarageCapacity(DEFAULT_GARAGE_CAPACITY, { storage: mockStorage }),
+    22
+  );
+  writeCapacitySimulationMode('unlimited', mockStorage);
+  assert.equal(
+    getEffectiveGarageCapacity(DEFAULT_GARAGE_CAPACITY, { storage: mockStorage }),
+    Infinity
+  );
+  assert.equal(resolveSimulatedCapacityState(DEFAULT_GARAGE_CAPACITY, '12').earnedBonusSlots, 2);
+  writeCapacitySimulationMode('default', mockStorage);
+  assert.equal(readCapacitySimulationMode(mockStorage), 'default');
+
+  // 5. Progression state persistence (localStorage + mocked Firestore users/{uid}/progression/main)
+  setPendingStorageForTests(mockStorage);
+  try {
+    let cloudSavedPayload = null;
+    const saveRes = await saveProgressionStateToDB(afterHouse, 'uid-prog-1', {
+      storageOverride: mockStorage,
+      activeMachines: fleet,
+      setDocFn: async (uid, payload) => {
+        assert.equal(uid, 'uid-prog-1');
+        cloudSavedPayload = payload;
+      },
+    });
+    assert.equal(saveRes.status, 'synced');
+    assert.equal(cloudSavedPayload?.capacity?.earnedBonusSlots, 2);
+    assert.equal(cloudSavedPayload?.completedBuildings?.['detske-ihrisko']?.bonusAwarded, true);
+
+    const loadedCloud = await loadProgressionStateFromDB('uid-prog-1', {
+      storageOverride: mockStorage,
+      activeMachines: fleet,
+      getDocFn: async () => ({
+        exists: () => true,
+        data: () => ({
+          ...cloudSavedPayload,
+          capacity: { ...cloudSavedPayload.capacity, purchasedSlots: 10 },
+          updatedAt: Date.now() + 5000,
+        }),
+      }),
+    });
+    assert.equal(getEffectiveGarageCapacity(loadedCloud.capacity), 22);
+    assert.equal(loadedCloud.crews.length, 2);
+
+    // normalizeProgressionState strips invalid crews when activeMachines shrinks
+    const pruned = normalizeProgressionState(loadedCloud, [fleet[0]]);
+    assert.deepEqual(pruned.crews, []);
+  } finally {
+    setPendingStorageForTests(null);
+  }
+
+  // 6. Verify firestore.rules permits own user progression read/write and api/identify.js stays clean
+  const rulesSrc = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+  assert.match(
+    rulesSrc,
+    /match \/progression\/\{docId\}\s*\{\s*allow read, write: if request\.auth != null && request\.auth\.uid == userId;\s*\}/
+  );
+  const identifySrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
+  assert.ok(!identifySrc.includes('firebase-admin'));
+  assert.match(identifySrc, /thinkingLevel:\s*'low'/);
+});
+
 
 
 

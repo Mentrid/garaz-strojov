@@ -25,11 +25,23 @@ import {
   normalizeCaptureSource,
   resolveSubcategoryById,
   fixTraktorBagerSpelling,
+  isCapacityParkedMachine,
+  isYellowParkedMachine,
 } from './categories.js';
 import {
   recompressDataUrl,
   generateThumbnailDataUrl,
 } from './exif-gps.js';
+import {
+  CREW_CARD_BY_ID,
+  isToyOrLegoMachine,
+  validateStrictCrews,
+} from './cards.js';
+import { BUILDING_BY_ID } from './buildings.js';
+import {
+  readCapacitySimulationMode,
+  resolveSimulatedCapacityState,
+} from './utils/featureFlags.js';
 
 const DB_NAME = 'garaz_strojov_db';
 const DB_VERSION = 6;
@@ -38,10 +50,12 @@ const PARKING_STORE_NAME = 'parking_queue';
 const CLEAN_START_FLAG = 'garaz_clean_start_v5';
 const PENDING_SYNC_OPS_KEY = 'garaz_pending_sync_ops_v1';
 const LAST_SYNCED_UID_KEY = 'garaz_last_synced_uid_v1';
+const PROGRESSION_STORAGE_KEY = 'garaz_progression_state_v1';
 
 let pendingStorageOverride = null;
 let memoryPendingStore = {};
 let memoryLastSyncedUid = null;
+let memoryProgressionStore = {};
 
 function getPendingStorage(storageOverride = null) {
   if (storageOverride) return storageOverride;
@@ -60,6 +74,7 @@ export function setPendingStorageForTests(storageObj = null) {
   pendingStorageOverride = storageObj;
   memoryPendingStore = {};
   memoryLastSyncedUid = null;
+  memoryProgressionStore = {};
 }
 
 export function getLastSyncedUid(storageOverride = null) {
@@ -2051,7 +2066,12 @@ export async function upgradeMachineMediaInBackground(
   }
 }
 
-export async function saveMachineToDB(rawMachine, uid = null, media = null) {
+export async function saveMachineToDB(
+  rawMachine,
+  uid = null,
+  media = null,
+  options = null
+) {
   const effectiveUid = uid || getLastSyncedUid();
   let safeCreatedAt = Number(rawMachine?.createdAt) || Date.now();
   if (effectiveUid) {
@@ -2082,7 +2102,7 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
   const isTargetingCoverEntry =
     typeof media?.targetEntryIndex !== 'number' || media.targetEntryIndex === 0;
 
-  const fullQualityMachine = normalizeMachineRecord({
+  let fullQualityMachine = normalizeMachineRecord({
     ...rawMachine,
     createdAt: safeCreatedAt,
     ...(isTargetingCoverEntry && media?.imageDataUrl
@@ -2107,6 +2127,30 @@ export async function saveMachineToDB(rawMachine, uid = null, media = null) {
     ...(secondaryOriginalFileSize ? { secondaryOriginalFileSize } : {}),
     ...(isTargetingCoverEntry && captureSource ? { captureSource } : {}),
   });
+
+  if (options && (options.enforceCapacity || options.capacityState)) {
+    let existingList = Array.isArray(options.existingMachines)
+      ? options.existingMachines
+      : null;
+    if (!existingList) {
+      try {
+        const dbForCount = await openDB();
+        existingList = await readAllFromDB(dbForCount);
+      } catch {
+        existingList = [];
+      }
+    }
+    const capacityToUse =
+      options.capacityState ||
+      (await loadProgressionStateFromDB(effectiveUid))?.capacity ||
+      DEFAULT_GARAGE_CAPACITY;
+    fullQualityMachine = applyGarageCapacityGuard(
+      fullQualityMachine,
+      existingList,
+      capacityToUse,
+      { simulationMode: options.simulationMode }
+    );
+  }
 
   if (effectiveUid && fullQualityMachine?.id) {
     clearPendingMachineDelete(effectiveUid, fullQualityMachine.id);
@@ -2925,4 +2969,440 @@ export async function clearParkedPhotosFromDB() {
     tx.onerror = () => reject(tx.error);
   });
 }
+
+/* =========================================================
+   KAPACITA GARÁŽE A PROGRES (KARTY, STAVBY, PARKOVISKO)
+   ========================================================= */
+
+export const DEFAULT_GARAGE_CAPACITY = Object.freeze({
+  baseSlots: 10,
+  earnedBonusSlots: 0,
+  purchasedSlots: 0,
+  isUnlimited: false,
+});
+
+export function normalizeGarageCapacity(rawCapacity) {
+  const src = rawCapacity && typeof rawCapacity === 'object' ? rawCapacity : {};
+  const toNonNegInt = (val, fallback) => {
+    const num = Number(val);
+    return Number.isFinite(num) && num >= 0 ? Math.trunc(num) : fallback;
+  };
+  return {
+    baseSlots: toNonNegInt(src.baseSlots, DEFAULT_GARAGE_CAPACITY.baseSlots),
+    earnedBonusSlots: toNonNegInt(
+      src.earnedBonusSlots,
+      DEFAULT_GARAGE_CAPACITY.earnedBonusSlots
+    ),
+    purchasedSlots: toNonNegInt(
+      src.purchasedSlots,
+      DEFAULT_GARAGE_CAPACITY.purchasedSlots
+    ),
+    isUnlimited: Boolean(src.isUnlimited),
+  };
+}
+
+/**
+ * Vypočíta efektívnu kapacitu garáže (`baseSlots + earnedBonusSlots + purchasedSlots` alebo `Infinity`).
+ * Voliteľne podporuje lokálnu testovaciu/admin simuláciu balíkov kapacity (`10`, `12`, `22`, `unlimited`).
+ */
+export function getEffectiveGarageCapacity(
+  capacityState = DEFAULT_GARAGE_CAPACITY,
+  { simulationMode = null, storage = null } = {}
+) {
+  const effectiveSimMode =
+    simulationMode !== null && simulationMode !== undefined
+      ? simulationMode
+      : storage
+      ? readCapacitySimulationMode(storage)
+      : 'default';
+  const resolved = normalizeGarageCapacity(
+    resolveSimulatedCapacityState(capacityState, effectiveSimMode)
+  );
+  if (resolved.isUnlimited) {
+    return Infinity;
+  }
+  return resolved.baseSlots + resolved.earnedBonusSlots + resolved.purchasedSlots;
+}
+
+/**
+ * Spočíta aktívne overené reálne stroje v Garáži (vylúči Parkovisko, `garage_full` aj hračky/LEGO).
+ */
+export function countActiveGarageMachines(
+  machines = [],
+  { excludeMachineId = null, includeToys = false } = {}
+) {
+  if (!Array.isArray(machines)) return 0;
+  let count = 0;
+  for (const m of machines) {
+    if (!m || typeof m !== 'object') continue;
+    if (excludeMachineId && m.id === excludeMachineId) continue;
+    if (isCapacityParkedMachine(m)) continue;
+    if (typeof m.parkingReason === 'string' && m.parkingReason.trim() !== '') continue;
+    if (!includeToys && isToyOrLegoMachine(m)) continue;
+    const hasExplicitCheck =
+      Boolean(m.aiDiagnostics) ||
+      m.manuallyVerified === false ||
+      (Array.isArray(m.entries) &&
+        m.entries.some((e) => Boolean(e?.aiDiagnostics) || e?.manuallyVerified === false));
+    if (hasExplicitCheck && isYellowParkedMachine(m)) continue;
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * Overí, či je garáž plná (`activeMachinesCount >= getEffectiveGarageCapacity(capacityState)`).
+ * Prijíma buď číslo (`activeMachinesCount`) alebo pole strojov.
+ */
+export function isGarageFull(
+  activeMachinesCount,
+  capacityState = DEFAULT_GARAGE_CAPACITY,
+  options = {}
+) {
+  const effectiveCapacity = getEffectiveGarageCapacity(capacityState, options);
+  if (effectiveCapacity === Infinity) return false;
+  const count = Array.isArray(activeMachinesCount)
+    ? countActiveGarageMachines(activeMachinesCount, options)
+    : Math.max(0, Math.trunc(Number(activeMachinesCount) || 0));
+  return count >= effectiveCapacity;
+}
+
+/**
+ * Ochrana kapacity pri ukladaní stroja (Parkovisko ako záchranná sieť):
+ * ak sa ukladá nový overený skutočný stroj do plnej garáže (10/10, 12/12, ...),
+ * namiesto blokovania uloženia ho označí príznakom `parkingReason: 'garage_full'`.
+ * Existujúce aktívne stroje v garáži (editácia/zlúčenie fotky) ani hračky/LEGO neparkuje.
+ */
+export function applyGarageCapacityGuard(
+  machine,
+  existingMachines = [],
+  capacityState = DEFAULT_GARAGE_CAPACITY,
+  options = {}
+) {
+  if (!machine || typeof machine !== 'object') return machine;
+  if (isToyOrLegoMachine(machine)) return machine;
+  if (typeof machine.parkingReason === 'string' && machine.parkingReason.trim() !== '') {
+    return machine;
+  }
+
+  // Ak stroj už existuje ako aktívny stroj v garáži (úprava / pridanie fotky), nezaberá nové miesto
+  const existingList = Array.isArray(existingMachines) ? existingMachines : [];
+  const alreadyActiveInGarage = existingList.some(
+    (item) =>
+      item &&
+      item.id &&
+      machine.id &&
+      item.id === machine.id &&
+      !isCapacityParkedMachine(item) &&
+      !(typeof item.parkingReason === 'string' && item.parkingReason.trim() !== '')
+  );
+  if (alreadyActiveInGarage) {
+    return machine;
+  }
+
+  const activeCount = countActiveGarageMachines(existingList, {
+    excludeMachineId: machine.id || null,
+  });
+  if (!isGarageFull(activeCount, capacityState, options)) {
+    return machine;
+  }
+
+  return normalizeMachineRecord({
+    ...machine,
+    parkingReason: 'garage_full',
+  });
+}
+
+export function createDefaultProgressionState() {
+  return {
+    version: 1,
+    capacity: { ...DEFAULT_GARAGE_CAPACITY },
+    crews: [],
+    completedBuildings: {},
+    updatedAt: 0,
+  };
+}
+
+function normalizeCompletedBuildingsMap(rawMap, validCrewIds = null) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+    return out;
+  }
+  for (const [key, val] of Object.entries(rawMap)) {
+    if (!BUILDING_BY_ID.has(key) || !val || typeof val !== 'object') continue;
+    const rawMaintId =
+      typeof val.maintenanceCrewId === 'string' && val.maintenanceCrewId.trim()
+        ? val.maintenanceCrewId.trim()
+        : null;
+    const maintenanceCrewId =
+      rawMaintId && (!validCrewIds || validCrewIds.has(rawMaintId))
+        ? rawMaintId
+        : null;
+    out[key] = {
+      buildingId: key,
+      completedAt: Number(val.completedAt) || 0,
+      firstCompletedAt: Number(val.firstCompletedAt) || Number(val.completedAt) || 0,
+      completionCount: Math.max(1, Math.trunc(Number(val.completionCount) || 1)),
+      bonusAwarded: Boolean(val.bonusAwarded),
+      maintenanceCrewId,
+      isGoldFrame: Boolean(maintenanceCrewId),
+    };
+  }
+  return out;
+}
+
+function sanitizeStoredCrewsWithoutMachines(rawCrews) {
+  if (!Array.isArray(rawCrews)) return [];
+  const out = [];
+  const seenIds = new Set();
+  const claimedMachines = new Set();
+  for (let i = 0; i < rawCrews.length; i += 1) {
+    const c = rawCrews[i];
+    if (!c || typeof c !== 'object') continue;
+    const card = CREW_CARD_BY_ID.get(c.cardId);
+    if (!card) continue;
+    const machineIds = Array.isArray(c.machineIds)
+      ? c.machineIds.filter((id) => typeof id === 'string' && id.trim())
+      : [];
+    if (machineIds.length !== card.slots.length) continue;
+    if (new Set(machineIds).size !== card.slots.length) continue;
+    if (machineIds.some((id) => claimedMachines.has(id))) continue;
+    for (const id of machineIds) claimedMachines.add(id);
+
+    const crewId =
+      typeof c.id === 'string' && c.id.trim() ? c.id.trim() : `crew-${card.id}-${i + 1}`;
+    if (seenIds.has(crewId)) continue;
+    seenIds.add(crewId);
+
+    out.push({
+      id: crewId,
+      cardId: card.id,
+      machineIds,
+      brandBonus: Boolean(c.brandBonus),
+      brandName:
+        typeof c.brandName === 'string' && c.brandName.trim() ? c.brandName.trim() : null,
+      assignedBuildingId:
+        typeof c.assignedBuildingId === 'string' && c.assignedBuildingId.trim()
+          ? c.assignedBuildingId.trim()
+          : null,
+      createdAt: Number(c.createdAt) || 0,
+    });
+  }
+  return out;
+}
+
+/**
+ * Normalizuje stav kariet, stavieb a kapacity garáže.
+ * Ak sú odovzdané `activeMachines`, zároveň vykoná prísnu 1:1 validáciu čiat (`validateStrictCrews`).
+ */
+export function normalizeProgressionState(raw, activeMachines = null) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const capacity = normalizeGarageCapacity(src.capacity);
+  const crews = Array.isArray(activeMachines)
+    ? validateStrictCrews(src.crews || [], activeMachines)
+    : sanitizeStoredCrewsWithoutMachines(src.crews || []);
+  const validCrewIds = new Set(crews.map((c) => c.id));
+  const completedBuildings = normalizeCompletedBuildingsMap(
+    src.completedBuildings,
+    Array.isArray(activeMachines) ? validCrewIds : null
+  );
+
+  return {
+    version: 1,
+    capacity,
+    crews,
+    completedBuildings,
+    updatedAt: Number(src.updatedAt) || 0,
+  };
+}
+
+function getProgressionScopeKey(uid) {
+  return typeof uid === 'string' && uid.trim() ? uid.trim() : 'local';
+}
+
+function readAllProgressionLocalStore(storageOverride = null) {
+  const storage = getPendingStorage(storageOverride);
+  if (storage) {
+    try {
+      const raw = storage.getItem(PROGRESSION_STORAGE_KEY);
+      if (!raw) {
+        memoryProgressionStore = {};
+        return {};
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        memoryProgressionStore = parsed;
+        return parsed;
+      }
+    } catch {
+      // Fallback to in-memory mirror
+    }
+  }
+  return memoryProgressionStore && typeof memoryProgressionStore === 'object'
+    ? memoryProgressionStore
+    : {};
+}
+
+function writeAllProgressionLocalStore(allStore, storageOverride = null) {
+  memoryProgressionStore = allStore || {};
+  const storage = getPendingStorage(storageOverride);
+  if (storage) {
+    try {
+      storage.setItem(PROGRESSION_STORAGE_KEY, JSON.stringify(memoryProgressionStore));
+    } catch {
+      // Non-fatal in private browsing / quota limits
+    }
+  }
+}
+
+export function readLocalProgressionState(
+  uid = null,
+  { storageOverride = null, activeMachines = null } = {}
+) {
+  const scopeKey = getProgressionScopeKey(uid);
+  const all = readAllProgressionLocalStore(storageOverride);
+  return normalizeProgressionState(all[scopeKey] || createDefaultProgressionState(), activeMachines);
+}
+
+export function writeLocalProgressionState(
+  rawState,
+  uid = null,
+  { storageOverride = null, activeMachines = null } = {}
+) {
+  const scopeKey = getProgressionScopeKey(uid);
+  const normalized = normalizeProgressionState(
+    {
+      ...rawState,
+      updatedAt: Number(rawState?.updatedAt) || Date.now(),
+    },
+    activeMachines
+  );
+  const all = { ...readAllProgressionLocalStore(storageOverride) };
+  all[scopeKey] = normalized;
+  writeAllProgressionLocalStore(all, storageOverride);
+  return normalized;
+}
+
+/**
+ * Načíta stav kariet, stavieb a kapacity z lokálnej cache a pri prihlásenom `uid` aj z Firestore
+ * (`users/{uid}/progression/main`). Pri konflikte uprednostní novší `updatedAt`.
+ */
+export async function loadProgressionStateFromDB(
+  uid = null,
+  { storageOverride = null, activeMachines = null, getDocFn = null } = {}
+) {
+  const localState = readLocalProgressionState(uid, {
+    storageOverride,
+    activeMachines,
+  });
+  if (!uid) {
+    return localState;
+  }
+
+  try {
+    const reader =
+      typeof getDocFn === 'function'
+        ? () => getDocFn(uid)
+        : () => getDoc(doc(firestoreDb, 'users', uid, 'progression', 'main'));
+    const snap = await withTimeout(
+      reader(),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'firestore/timeout'
+    );
+    const exists = typeof snap?.exists === 'function' ? snap.exists() : Boolean(snap?.data);
+    if (!exists) {
+      return localState;
+    }
+    const cloudRaw = typeof snap?.data === 'function' ? snap.data() : snap?.data || snap;
+    const cloudState = normalizeProgressionState(cloudRaw, activeMachines);
+
+    const chosen =
+      (cloudState.updatedAt || 0) >= (localState.updatedAt || 0)
+        ? cloudState
+        : localState;
+    writeLocalProgressionState(chosen, uid, { storageOverride, activeMachines });
+    return chosen;
+  } catch (err) {
+    console.warn('[db] Nepodarilo sa načítať progres kariet/stavieb z Firestore:', err);
+    return localState;
+  }
+}
+
+/**
+ * Uloží stav kariet, stavieb a kapacity okamžite lokálne a pri prihlásenom `uid`
+ * ho zosynchronizuje do Firestore (`users/{uid}/progression/main`).
+ */
+export async function saveProgressionStateToDB(
+  rawState,
+  uid = null,
+  { storageOverride = null, activeMachines = null, setDocFn = null } = {}
+) {
+  const savedLocal = writeLocalProgressionState(
+    {
+      ...rawState,
+      updatedAt: Date.now(),
+    },
+    uid,
+    { storageOverride, activeMachines }
+  );
+
+  if (!uid) {
+    return {
+      state: savedLocal,
+      status: 'local',
+    };
+  }
+
+  const payload = sanitizeForFirestore({
+    ...savedLocal,
+    uid,
+  });
+
+  try {
+    const writer =
+      typeof setDocFn === 'function'
+        ? () => setDocFn(uid, payload)
+        : () =>
+            setDoc(doc(firestoreDb, 'users', uid, 'progression', 'main'), payload);
+    await withTimeout(writer(), FIRESTORE_WRITE_TIMEOUT_MS, 'firestore/timeout');
+    return {
+      state: savedLocal,
+      status: 'synced',
+    };
+  } catch (err) {
+    console.warn('[db] Progres uložený lokálne (Firestore zápis zlyhal alebo vypršal):', err);
+    return {
+      state: savedLocal,
+      status: err?.code === 'firestore/timeout' ? 'timeout' : 'local_fallback',
+      error: err,
+    };
+  }
+}
+
+/**
+ * Real-time odber zmien progresu kariet, stavieb a kapacity z Firestore (`users/{uid}/progression/main`).
+ */
+export function subscribeProgressionState(
+  uid,
+  onUpdate,
+  { storageOverride = null } = {}
+) {
+  if (!uid || typeof onUpdate !== 'function') {
+    return () => {};
+  }
+  const ref = doc(firestoreDb, 'users', uid, 'progression', 'main');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) return;
+      const normalized = normalizeProgressionState(snap.data());
+      writeLocalProgressionState(normalized, uid, { storageOverride });
+      onUpdate(normalized);
+    },
+    (err) => {
+      console.warn('[db] Chyba real-time odberu progresu z Firestore:', err);
+    }
+  );
+}
+
 
