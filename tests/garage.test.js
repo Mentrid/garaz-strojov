@@ -105,10 +105,14 @@ import {
 import {
   CREW_CARDS,
   TROPHY_CARDS,
+  CARD_FRAME_BY_RARITY,
+  MEDALLION_RING_PATH,
+  getCardFramePath,
   isEligibleForCrew,
   validateStrictCrews,
   autoPairFreeMachines,
   evaluateTrophyCards,
+  summarizeCrewCardsForGarage,
   normalizeMachineBrand,
 } from '../src/cards.js';
 import {
@@ -9671,9 +9675,9 @@ test('64. Step 1b fixes: dynamic 8-16s Web Search timeout from 55s budget, ban /
   }
 });
 
-test('65. Phase 1 cards: 12 CREW_CARDS, 5 TROPHY_CARDS, strict 1:1 pairing, toy/LEGO & parking exclusion, dissolution on delete, and trophy evaluation', () => {
+test('65. Phase 1 cards: 11 CREW_CARDS, 5 TROPHY_CARDS, strict 1:1 pairing, toy/LEGO & parking exclusion, dissolution on delete, and trophy evaluation', () => {
   // 1. Validate exact card definitions against src/categories.js taxonomy
-  assert.equal(CREW_CARDS.length, 12);
+  assert.equal(CREW_CARDS.length, 11);
   assert.equal(TROPHY_CARDS.length, 5);
   const validSubIds = new Set(ALL_SUBCATEGORIES.map((s) => s.icon));
   for (const card of CREW_CARDS) {
@@ -9690,7 +9694,7 @@ test('65. Phase 1 cards: 12 CREW_CARDS, 5 TROPHY_CARDS, strict 1:1 pairing, toy/
     }
   }
   const crewCardNames = CREW_CARDS.map((c) => c.name);
-  for (const expectedName of [
+  assert.deepEqual(crewCardNames, [
     'Výkopová dvojka',
     'Nakladacia čata',
     'Betonári',
@@ -9701,11 +9705,8 @@ test('65. Phase 1 cards: 12 CREW_CARDS, 5 TROPHY_CARDS, strict 1:1 pairing, toy/
     'Čisté mesto',
     'Poľná čata',
     'Lesná čata',
-    'Záchranný výjazd',
     'Ťažká stavbárska trojka',
-  ]) {
-    assert.ok(crewCardNames.includes(expectedName), `Missing crew card: ${expectedName}`);
-  }
+  ]);
   const trophyNames = TROPHY_CARDS.map((t) => t.name);
   assert.deepEqual(trophyNames, [
     'Prvý úlovok',
@@ -10183,6 +10184,151 @@ test('66. Phase 1 buildings, Detské ihrisko +2 bonus, garage capacity (10/12/22
   assert.ok(!identifySrc.includes('firebase-admin'));
   assert.match(identifySrc, /thinkingLevel:\s*'low'/);
 });
+
+test('67. Phase 2A cards UI: 11 crew cards mapped 1:1 to public/cards/, zero rescue references, optimized frame-silver.png (600x900), summarizeCrewCardsForGarage, CollectibleCard & CardsView wiring', () => {
+  // 1. Exact 1:1 mapping of 11 CREW_CARDS to public/cards/art/, frames/ and medallions/
+  assert.equal(CREW_CARDS.length, 11);
+  const artFilesOnDisk = fs
+    .readdirSync(path.join(rootDir, 'public/cards/art'))
+    .filter((f) => f.endsWith('.webp'))
+    .sort();
+  assert.equal(artFilesOnDisk.length, 11);
+
+  const mappedArtFiles = CREW_CARDS.map((c) => path.basename(c.art)).sort();
+  assert.deepEqual(mappedArtFiles, artFilesOnDisk);
+
+  for (const card of CREW_CARDS) {
+    assert.ok(card.art && card.art.startsWith('/cards/art/'));
+    assert.ok(
+      fs.existsSync(path.join(rootDir, 'public', card.art)),
+      `Missing art file on disk: ${card.art}`
+    );
+    const framePath = getCardFramePath(card.rarity);
+    assert.ok(CARD_FRAME_BY_RARITY[card.rarity]);
+    assert.ok(
+      fs.existsSync(path.join(rootDir, 'public', framePath)),
+      `Missing frame file on disk: ${framePath}`
+    );
+    for (const slot of card.slots) {
+      assert.ok(slot.medallion && slot.medallion.startsWith('/cards/medallions/'));
+      assert.ok(
+        fs.existsSync(path.join(rootDir, 'public', slot.medallion)),
+        `Missing medallion file on disk: ${slot.medallion}`
+      );
+      assert.ok(!/hasici|sanitka|policia/i.test(slot.medallion));
+    }
+  }
+  assert.ok(fs.existsSync(path.join(rootDir, 'public', MEDALLION_RING_PATH)));
+
+  // 2. Zero rescue/emergency card references across cards.js, buildings.js, CollectibleCard.jsx, CardsView.jsx
+  for (const relPath of [
+    'src/cards.js',
+    'src/buildings.js',
+    'src/components/CollectibleCard.jsx',
+    'src/components/CardsView.jsx',
+  ]) {
+    const src = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+    assert.ok(!/zachranny-vyjazd|Záchranný výjazd/i.test(src), `Unexpected rescue card in ${relPath}`);
+    assert.ok(!/hasici\.png|sanitka\.png|policia\.png/i.test(src), `Unexpected rescue medallion in ${relPath}`);
+  }
+
+  // 3. Verify frame-silver.png matches frame-bronze.png dimensions (600x900) and is optimized (< 600 KB)
+  const readPngDims = (filePath) => {
+    const buf = fs.readFileSync(filePath);
+    assert.equal(buf.toString('ascii', 1, 4), 'PNG');
+    return {
+      width: buf.readUInt32BE(16),
+      height: buf.readUInt32BE(20),
+      colorType: buf[25], // 6 = RGBA
+      sizeBytes: buf.length,
+    };
+  };
+  const bronzePng = readPngDims(path.join(rootDir, 'public/cards/frames/frame-bronze.png'));
+  const silverPng = readPngDims(path.join(rootDir, 'public/cards/frames/frame-silver.png'));
+  assert.equal(silverPng.width, bronzePng.width);
+  assert.equal(silverPng.height, bronzePng.height);
+  assert.equal(silverPng.colorType, 6, 'frame-silver.png must retain RGBA transparency');
+  assert.ok(
+    silverPng.sizeBytes < 600 * 1024,
+    `Expected optimized frame-silver.png < 600 KB, got ${Math.round(silverPng.sizeBytes / 1024)} KB`
+  );
+
+  // 4. summarizeCrewCardsForGarage reflects paired crews + partial slot availability
+  const bager = normalizeMachineRecord({
+    id: 'ui-bager-1',
+    category: 'Bagre',
+    brand: 'CAT',
+    exactName: 'CAT 320',
+    manuallyVerified: true,
+    thumbUrl: 'https://example.com/bager.jpg',
+  });
+  const sklapac = normalizeMachineRecord({
+    id: 'ui-sklapac-1',
+    category: 'Sklápače',
+    brand: 'Caterpillar',
+    exactName: 'CAT 745',
+    manuallyVerified: true,
+    thumbUrl: 'https://example.com/sklapac.jpg',
+  });
+  const traktor = normalizeMachineRecord({
+    id: 'ui-traktor-1',
+    category: 'Traktory',
+    brand: 'Zetor',
+    exactName: 'Zetor 7745',
+    manuallyVerified: true,
+  });
+  const summaries = summarizeCrewCardsForGarage([bager, sklapac, traktor]);
+  assert.equal(summaries.length, 11);
+
+  const vykop = summaries.find((s) => s.card.id === 'vykopova-dvojka');
+  assert.equal(vykop.count, 1);
+  assert.equal(vykop.unlocked, true);
+  assert.equal(vykop.hasBrandBonus, true);
+  assert.equal(vykop.brandName, 'CAT');
+  assert.equal(vykop.slotStates.every((st) => st.fulfilled), true);
+
+  const polna = summaries.find((s) => s.card.id === 'polna-cata');
+  assert.equal(polna.count, 0);
+  assert.equal(polna.unlocked, false);
+  // Traktor slot is fulfilled from free machines, kombajn slot is missing
+  assert.equal(polna.slotStates[0].fulfilled, true);
+  assert.equal(polna.slotStates[0].matchedMachine?.id, 'ui-traktor-1');
+  assert.equal(polna.slotStates[1].fulfilled, false);
+
+  // 5. Verify CollectibleCard.jsx, CardsView.jsx, HomeGrid.jsx, App.jsx, and index.css wiring
+  const cardCompSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CollectibleCard.jsx'),
+    'utf8'
+  );
+  assert.match(cardCompSrc, /#3A2E25/);
+  assert.match(cardCompSrc, /grayscale\(1\) opacity\(0\.45\)/);
+  assert.match(cardCompSrc, /MEDALLION_RING_PATH/);
+  assert.match(cardCompSrc, /data-card-brand-bonus="true"/);
+
+  const cardsViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsView.jsx'),
+    'utf8'
+  );
+  assert.match(cardsViewSrc, /Náhľad všetkých odomknutých/);
+  assert.match(cardsViewSrc, /Moja garáž/);
+  assert.match(cardsViewSrc, /data-card-detail-modal="true"/);
+
+  const homeGridSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/HomeGrid.jsx'),
+    'utf8'
+  );
+  assert.match(homeGridSrc, /id="group-tile-karty"/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /screen === 'cards'/);
+  assert.match(appSrc, /<CardsView/);
+
+  const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
+  assert.match(cssSrc, /aspect-ratio:\s*2\s*\/\s*3/);
+  assert.match(cssSrc, /container-type:\s*inline-size/);
+  assert.match(cssSrc, /cqw/);
+});
+
 
 
 

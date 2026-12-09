@@ -104,6 +104,11 @@ import HomeGrid from './components/HomeGrid.jsx';
 import SubcategoriesView from './components/SubcategoriesView.jsx';
 import MachineGrid from './components/MachineGrid.jsx';
 import ParkingView from './components/ParkingView.jsx';
+import CardsView from './components/CardsView.jsx';
+import {
+  CREW_CARDS,
+  summarizeCrewCardsForGarage,
+} from './cards.js';
 import MachineDetailModal, {
   PhotoLightboxModal,
 } from './components/MachineDetailModal.jsx';
@@ -3203,6 +3208,14 @@ export default function App() {
     setScreen('parking');
   }, []);
 
+  const handleOpenCards = useCallback(() => {
+    triggerHaptic(20);
+    setActiveGroup('');
+    setActiveSubcategory('');
+    setActiveMachineId(null);
+    setScreen('cards');
+  }, []);
+
   const handleOpenSubcategory = useCallback((subName) => {
     triggerHaptic(20);
     const subMeta = getSubcategoryMeta(subName);
@@ -3624,6 +3637,13 @@ export default function App() {
     [machines]
   );
 
+  const unlockedCrewCardsCount = useMemo(
+    () =>
+      summarizeCrewCardsForGarage(garageMachines).filter((item) => item.count > 0)
+        .length,
+    [garageMachines]
+  );
+
   const activeGroupObj = useMemo(
     () => getGroupById(activeGroup) || CATEGORY_GROUPS[0],
     [activeGroup]
@@ -3923,12 +3943,24 @@ export default function App() {
       );
     }
 
+    if (screen === 'cards') {
+      return (
+        <CardsView
+          machines={garageMachines}
+          onBack={handleGoHome}
+        />
+      );
+    }
+
     return (
       <HomeGrid
         machines={garageMachines}
         parkedCount={parkedPhotos.length + yellowMachines.length}
+        cardsCount={unlockedCrewCardsCount}
+        cardsTotal={CREW_CARDS.length}
         isOnline={isOnline}
         onOpenGroup={handleOpenGroup}
+        onOpenCards={handleOpenCards}
         onOpenToys={handleOpenToys}
         onOpenParking={handleOpenParking}
         onOpenCamera={() => {

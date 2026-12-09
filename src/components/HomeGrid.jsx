@@ -6,8 +6,11 @@ import SvgIcon from './SvgIcon.jsx';
 export default function HomeGrid({
   machines,
   parkedCount,
+  cardsCount = 0,
+  cardsTotal = 11,
   isOnline,
   onOpenGroup,
+  onOpenCards,
   onOpenToys,
   onOpenParking,
   onOpenCamera,
@@ -87,11 +90,57 @@ export default function HomeGrid({
           })}
         </section>
 
-        {/* Spodné široké 3D karty: Hračky a Parkovisko */}
+        {/* Spodné široké 3D karty: Karty čiat, Hračky a Parkovisko */}
         <section
-          aria-label="Hračky a Parkovisko"
+          aria-label="Karty, Hračky a Parkovisko"
           className="flex flex-col gap-3.5 mt-1"
         >
+          {/* Akvarelová pergamenová karta: Zberateľské karty čiat */}
+          {typeof onOpenCards === 'function' && (
+            <button
+              id="group-tile-karty"
+              type="button"
+              onClick={onOpenCards}
+              aria-label={`Otvoriť zberateľské karty čiat (${cardsCount} z ${cardsTotal})`}
+              className="relative w-full rounded-[24px] px-3.5 py-2.5 flex items-center gap-3.5 cursor-pointer text-left card-3d-glossy cards-entry-tile"
+            >
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 rounded-[22px] overflow-hidden pointer-events-none"
+              >
+                <span className="block w-full h-1/2 card-gloss-sheen" />
+              </span>
+
+              <span className="absolute -top-2.5 -right-1.5 min-w-[36px] h-[30px] px-2 rounded-full bg-[#3A2E25] border-[2px] border-[#f8ecd2] text-[#FFF6E0] text-[0.76rem] font-black shadow-md inline-flex items-center justify-center z-10">
+                {cardsCount}/{cardsTotal}
+              </span>
+
+              <span className="relative z-[1] w-[58px] h-[58px] shrink-0 flex items-center justify-center">
+                <img
+                  src="/cards/frames/medallion-ring.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-contain drop-shadow-sm"
+                />
+                <img
+                  src="/cards/medallions/bager.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="relative z-[1] w-[74%] h-[74%] object-contain"
+                />
+              </span>
+
+              <span className="relative z-[1] flex flex-col min-w-0">
+                <span className="text-[1.18rem] font-black tracking-[-0.015em] leading-[1.15] text-[#3A2E25]">
+                  Karty
+                </span>
+                <span className="text-[0.76rem] font-extrabold leading-[1.25] text-[#5c4732] truncate">
+                  Zberateľské karty čiat ({cardsTotal} čiat)
+                </span>
+              </span>
+            </button>
+          )}
+
           {/* Fialová široká karta: Hračky */}
           <button
             id={`group-tile-${TOYS_GROUP.id}`}

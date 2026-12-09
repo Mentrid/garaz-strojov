@@ -401,3 +401,46 @@
 [data-theme='light'] .stat-star-empty {
   color: rgba(100, 116, 139, 0.28);
 }
+
+/* =========================================================
+   ZBERATEĽSKÉ AKVARELOVÉ KARTY ČIAT (2:3 + container queries)
+   ========================================================= */
+.collectible-card-shell {
+  aspect-ratio: 2 / 3;
+  container-type: inline-size;
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.34),
+    0 2px 4px rgba(0, 0, 0, 0.22);
+}
+
+.collectible-card-title {
+  font-size: clamp(8.5px, 6.2cqw, 20px);
+  text-shadow: 0 1px 0 rgba(255, 250, 235, 0.72);
+}
+
+.collectible-card-title--long {
+  font-size: clamp(7.5px, 5.1cqw, 16px);
+}
+
+.collectible-card-badge {
+  font-size: clamp(8.5px, 5.8cqw, 15px);
+  padding: 1.6cqw 3.4cqw;
+  min-width: 13cqw;
+}
+
+.collectible-card-brand-badge {
+  font-size: clamp(9px, 6cqw, 16px);
+  width: 12.5cqw;
+  height: 12.5cqw;
+}
+
+.cards-entry-tile {
+  background: linear-gradient(180deg, #f8ecd2 0%, #ebd29d 58%, #d4af68 100%);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.75),
+    0 6px 0 #8d672b,
+    0 12px 20px rgba(0, 0, 0, 0.26);
+  border: 1.5px solid rgba(255, 248, 224, 0.85);
+  border-bottom: 4px solid rgba(90, 58, 16, 0.35);
+}
+

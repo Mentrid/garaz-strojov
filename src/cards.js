@@ -21,110 +21,224 @@ import {
 const SUB_META_BY_ID = new Map(ALL_SUBCATEGORIES.map((s) => [s.icon, s]));
 const REAL_GROUP_ID_SET = new Set(GROUP_IDS);
 
+export const CARD_FRAME_BY_RARITY = Object.freeze({
+  bronze: '/cards/frames/frame-bronze.png',
+  silver: '/cards/frames/frame-silver.png',
+  gold: '/cards/frames/frame-gold.png',
+  diamond: '/cards/frames/frame-diamond.png',
+});
+
+export const MEDALLION_RING_PATH = '/cards/frames/medallion-ring.png';
+
 /**
- * 12 opakovateľných kombinačných kariet čiat (CREW_CARDS) pre skutočné stroje,
- * presne namapovaných na existujúce podkategórie (`sub-*`) v `src/categories.js`.
+ * 11 opakovateľných kombinačných kariet čiat (CREW_CARDS) pre skutočné stroje,
+ * presne namapovaných 1:1 na ilustrácie v `public/cards/art/`, medailóny v `public/cards/medallions/`
+ * a existujúce podkategórie (`sub-*`) v `src/categories.js`.
  */
 export const CREW_CARDS = Object.freeze([
   Object.freeze({
     id: 'vykopova-dvojka',
     name: 'Výkopová dvojka',
     emoji: '⛏️',
+    rarity: 'bronze',
+    art: '/cards/art/excavation_duo.webp',
     description: 'Bager vykope jamu a sklápač odvezie zeminu.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'bager', label: 'Bager', subcategoryIds: Object.freeze(['sub-bagre']) }),
-      Object.freeze({ id: 'sklapac', label: 'Sklápač', subcategoryIds: Object.freeze(['sub-sklapace']) }),
+      Object.freeze({
+        id: 'bager',
+        label: 'Bager',
+        medallion: '/cards/medallions/bager.png',
+        subcategoryIds: Object.freeze(['sub-bagre']),
+      }),
+      Object.freeze({
+        id: 'sklapac',
+        label: 'Sklápač',
+        medallion: '/cards/medallions/sklapac.png',
+        subcategoryIds: Object.freeze(['sub-sklapace']),
+      }),
     ]),
   }),
   Object.freeze({
     id: 'nakladacia-cata',
     name: 'Nakladacia čata',
     emoji: '🪨',
+    rarity: 'bronze',
+    art: '/cards/art/loading_crew.webp',
     description: 'Nakladač naberie štrk a naloží ho na sklápač.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'nakladac', label: 'Nakladač', subcategoryIds: Object.freeze(['sub-nakladace']) }),
-      Object.freeze({ id: 'sklapac', label: 'Sklápač', subcategoryIds: Object.freeze(['sub-sklapace']) }),
+      Object.freeze({
+        id: 'nakladac',
+        label: 'Nakladač',
+        medallion: '/cards/medallions/nakladac.png',
+        subcategoryIds: Object.freeze(['sub-nakladace']),
+      }),
+      Object.freeze({
+        id: 'sklapac',
+        label: 'Sklápač',
+        medallion: '/cards/medallions/sklapac.png',
+        subcategoryIds: Object.freeze(['sub-sklapace']),
+      }),
     ]),
   }),
   Object.freeze({
     id: 'betonari',
     name: 'Betonári',
     emoji: '🧱',
+    rarity: 'silver',
+    art: '/cards/art/concrete_crew.webp',
     description: 'Domiešavač privezie betón a sklápač doplní štrk a piesok.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'miesacka', label: 'Miešačka / betón', subcategoryIds: Object.freeze(['sub-miesacky-beton']) }),
-      Object.freeze({ id: 'sklapac', label: 'Sklápač', subcategoryIds: Object.freeze(['sub-sklapace']) }),
+      Object.freeze({
+        id: 'miesacka',
+        label: 'Miešačka / betón',
+        medallion: '/cards/medallions/domiesavac.png',
+        subcategoryIds: Object.freeze(['sub-miesacky-beton']),
+      }),
+      Object.freeze({
+        id: 'sklapac',
+        label: 'Sklápač',
+        medallion: '/cards/medallions/sklapac.png',
+        subcategoryIds: Object.freeze(['sub-sklapace']),
+      }),
     ]),
   }),
   Object.freeze({
     id: 'doprava-materialu',
     name: 'Doprava materiálu',
     emoji: '📦',
+    rarity: 'bronze',
+    art: '/cards/art/material_transport.webp',
     description: 'Kamión dovezie palety a vysokozdvižný vozík ich vyloží.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'kamion', label: 'Kamión / valník', subcategoryIds: Object.freeze(['sub-kamiony-valniky']) }),
-      Object.freeze({ id: 'vozik', label: 'Vysokozdvižný vozík', subcategoryIds: Object.freeze(['sub-voziky']) }),
+      Object.freeze({
+        id: 'kamion',
+        label: 'Kamión / valník',
+        medallion: '/cards/medallions/kamion.png',
+        subcategoryIds: Object.freeze(['sub-kamiony-valniky']),
+      }),
+      Object.freeze({
+        id: 'vozik',
+        label: 'Vysokozdvižný vozík',
+        medallion: '/cards/medallions/vozik.png',
+        subcategoryIds: Object.freeze(['sub-voziky']),
+      }),
     ]),
   }),
   Object.freeze({
     id: 'cestari',
     name: 'Cestári',
     emoji: '🛣️',
-    description: 'Sklápač privezie asfalt a cestný valec ho uvalcuje dohladka.',
+    rarity: 'silver',
+    art: '/cards/art/road_crew.webp',
+    description: 'Finišer alebo sklápač rozprestrie asfalt a cestný valec ho uvalcuje dohladka.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'valec', label: 'Valec / cestár', subcategoryIds: Object.freeze(['sub-valce-cestari']) }),
-      Object.freeze({ id: 'sklapac', label: 'Sklápač', subcategoryIds: Object.freeze(['sub-sklapace']) }),
+      Object.freeze({
+        id: 'valec',
+        label: 'Cestný valec',
+        medallion: '/cards/medallions/valec.png',
+        subcategoryIds: Object.freeze(['sub-valce-cestari']),
+      }),
+      Object.freeze({
+        id: 'finiser',
+        label: 'Finišer / sklápač',
+        medallion: '/cards/medallions/finiser.png',
+        subcategoryIds: Object.freeze(['sub-valce-cestari', 'sub-sklapace']),
+      }),
     ]),
   }),
   Object.freeze({
     id: 'vyskove-prace',
     name: 'Výškové práce',
     emoji: '🏗️',
-    description: 'Žeriav alebo plošina dvíha nosníky privezené kamiónom.',
+    rarity: 'gold',
+    art: '/cards/art/height_work.webp',
+    description: 'Autožeriav dvíha nosníky a pracovná plošina uľahčuje montáž vo výške.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'zeriav', label: 'Žeriav / plošina', subcategoryIds: Object.freeze(['sub-zeriavy-plosiny']) }),
-      Object.freeze({ id: 'kamion', label: 'Kamión / valník', subcategoryIds: Object.freeze(['sub-kamiony-valniky']) }),
+      Object.freeze({
+        id: 'zeriav',
+        label: 'Žeriav',
+        medallion: '/cards/medallions/zeriav.png',
+        subcategoryIds: Object.freeze(['sub-zeriavy-plosiny']),
+      }),
+      Object.freeze({
+        id: 'plosina',
+        label: 'Plošina / kamión',
+        medallion: '/cards/medallions/plosina.png',
+        subcategoryIds: Object.freeze(['sub-zeriavy-plosiny', 'sub-kamiony-valniky']),
+      }),
     ]),
   }),
   Object.freeze({
     id: 'zimna-hliadka',
     name: 'Zimná hliadka',
     emoji: '❄️',
-    description: 'Snežný pluh vyčistí cestu a ratrak upraví svah.',
+    rarity: 'gold',
+    art: '/cards/art/winter_patrol.webp',
+    description: 'Snežný pluh vyčistí cestu a ratrak upraví zasnežený svah.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'pluh', label: 'Snežný pluh / sypač', subcategoryIds: Object.freeze(['sub-snezne-pluhy']) }),
-      Object.freeze({ id: 'ratrak', label: 'Ratrak / horský stroj', subcategoryIds: Object.freeze(['sub-ratraky']) }),
+      Object.freeze({
+        id: 'pluh',
+        label: 'Snežný pluh / sypač',
+        medallion: '/cards/medallions/pluh.png',
+        subcategoryIds: Object.freeze(['sub-snezne-pluhy']),
+      }),
+      Object.freeze({
+        id: 'ratrak',
+        label: 'Ratrak / horský stroj',
+        medallion: '/cards/medallions/ratrak.png',
+        subcategoryIds: Object.freeze(['sub-ratraky']),
+      }),
     ]),
   }),
   Object.freeze({
     id: 'ciste-mesto',
     name: 'Čisté mesto',
     emoji: '♻️',
+    rarity: 'bronze',
+    art: '/cards/art/clean_city.webp',
     description: 'Smetiarske a zametacie auto udržiavajú ulice čisté.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'smetiar', label: 'Smetiar', subcategoryIds: Object.freeze(['sub-smetiari']) }),
-      Object.freeze({ id: 'zametac', label: 'Zametacie / čistiace auto', subcategoryIds: Object.freeze(['sub-zametacie']) }),
+      Object.freeze({
+        id: 'smetiar',
+        label: 'Smetiar',
+        medallion: '/cards/medallions/smetiarske.png',
+        subcategoryIds: Object.freeze(['sub-smetiari']),
+      }),
+      Object.freeze({
+        id: 'zametac',
+        label: 'Zametacie / čistiace auto',
+        medallion: '/cards/medallions/zametacie.png',
+        subcategoryIds: Object.freeze(['sub-zametacie']),
+      }),
     ]),
   }),
   Object.freeze({
     id: 'polna-cata',
     name: 'Poľná čata',
     emoji: '🌾',
+    rarity: 'silver',
+    art: '/cards/art/field_crew.webp',
     description: 'Traktor spolupracuje s kombajnom alebo kosačkou na poli.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'traktor', label: 'Traktor', subcategoryIds: Object.freeze(['sub-traktory']) }),
+      Object.freeze({
+        id: 'traktor',
+        label: 'Traktor',
+        medallion: '/cards/medallions/traktor.png',
+        subcategoryIds: Object.freeze(['sub-traktory']),
+      }),
       Object.freeze({
         id: 'zberac',
         label: 'Kombajn / kosačka',
+        medallion: '/cards/medallions/kombajn.png',
         subcategoryIds: Object.freeze(['sub-kombajny', 'sub-kosacky']),
       }),
     ]),
@@ -133,29 +247,22 @@ export const CREW_CARDS = Object.freeze([
     id: 'lesna-cata',
     name: 'Lesná čata',
     emoji: '🌲',
-    description: 'Lesný stroj ťaží drevo a traktor či kamión ho vyváža z lesa.',
+    rarity: 'gold',
+    art: '/cards/art/forest_crew.webp',
+    description: 'Lesný traktor ťaží drevo a vyvážačka či kamión ho zváža z lesa.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'lesny', label: 'Lesný stroj', subcategoryIds: Object.freeze(['sub-lesne-stroje']) }),
+      Object.freeze({
+        id: 'lesny',
+        label: 'Lesný stroj',
+        medallion: '/cards/medallions/lesny-traktor.png',
+        subcategoryIds: Object.freeze(['sub-lesne-stroje']),
+      }),
       Object.freeze({
         id: 'odvoz',
-        label: 'Traktor / kamión',
+        label: 'Zvoz dreva / traktor',
+        medallion: '/cards/medallions/zvoz-dreva.png',
         subcategoryIds: Object.freeze(['sub-traktory', 'sub-kamiony-valniky']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'zachranny-vyjazd',
-    name: 'Záchranný výjazd',
-    emoji: '🚨',
-    description: 'Odťahovka s cisternou alebo špeciálom vyrazí na pomoc.',
-    repeatable: true,
-    slots: Object.freeze([
-      Object.freeze({ id: 'odtahovka', label: 'Odťahovka / prepravník', subcategoryIds: Object.freeze(['sub-odtahovky']) }),
-      Object.freeze({
-        id: 'podpora',
-        label: 'Cisterna / špeciál',
-        subcategoryIds: Object.freeze(['sub-cisterny', 'sub-specialne-stroje']),
       }),
     ]),
   }),
@@ -163,14 +270,27 @@ export const CREW_CARDS = Object.freeze([
     id: 'tazka-stavbarska-trojka',
     name: 'Ťažká stavbárska trojka',
     emoji: '🚧',
+    rarity: 'diamond',
+    art: '/cards/art/heavy_trio.webp',
     description: 'Bager, buldozér a žeriav alebo špeciál zvládnu aj najväčšiu stavbu.',
     repeatable: true,
     slots: Object.freeze([
-      Object.freeze({ id: 'bager', label: 'Bager', subcategoryIds: Object.freeze(['sub-bagre']) }),
-      Object.freeze({ id: 'buldozer', label: 'Buldozér', subcategoryIds: Object.freeze(['sub-buldozery']) }),
+      Object.freeze({
+        id: 'bager',
+        label: 'Bager',
+        medallion: '/cards/medallions/bager.png',
+        subcategoryIds: Object.freeze(['sub-bagre']),
+      }),
+      Object.freeze({
+        id: 'buldozer',
+        label: 'Buldozér',
+        medallion: '/cards/medallions/nakladac.png',
+        subcategoryIds: Object.freeze(['sub-buldozery']),
+      }),
       Object.freeze({
         id: 'tazka-technika',
         label: 'Žeriav / špeciál',
+        medallion: '/cards/medallions/zeriav.png',
         subcategoryIds: Object.freeze(['sub-zeriavy-plosiny', 'sub-specialne-stroje']),
       }),
     ]),
@@ -855,3 +975,80 @@ export function evaluateTrophyCards(activeMachines = []) {
     };
   });
 }
+
+export function getCardFramePath(rarity = 'bronze') {
+  return CARD_FRAME_BY_RARITY[rarity] || CARD_FRAME_BY_RARITY.bronze;
+}
+
+/**
+ * Zostaví kompletný prehľad všetkých 11 kariet čiat pre zobrazenie v UI (`CardsView.jsx`)
+ * z aktívnych strojov garáže a voliteľne existujúcich čiat.
+ * - Pri poskladanej čate označí všetky jej sloty ako splnené (`fulfilled: true`) a vráti spárované stroje.
+ * - Pri neposkladanej čate označí farebne sloty, pre ktoré už má používateľ voľný oprávnený stroj.
+ */
+export function summarizeCrewCardsForGarage(
+  activeMachines = [],
+  existingCrews = [],
+  priorityCardIds = []
+) {
+  const eligible = (Array.isArray(activeMachines) ? activeMachines : []).filter((m) =>
+    isEligibleForCrew(m)
+  );
+  const eligibleById = new Map(eligible.map((m) => [m.id, m]));
+  const allCrews = autoPairFreeMachines(eligible, existingCrews, priorityCardIds);
+
+  const usedInCrews = new Set();
+  const crewsByCardId = new Map();
+  for (const crew of allCrews) {
+    for (const mId of crew.machineIds) usedInCrews.add(mId);
+    const list = crewsByCardId.get(crew.cardId) || [];
+    list.push({
+      ...crew,
+      machines: crew.machineIds.map((id) => eligibleById.get(id)).filter(Boolean),
+    });
+    crewsByCardId.set(crew.cardId, list);
+  }
+
+  const freeMachines = eligible.filter((m) => !usedInCrews.has(m.id));
+
+  return CREW_CARDS.map((card) => {
+    const matchedCrews = crewsByCardId.get(card.id) || [];
+    const count = matchedCrews.length;
+    const bonusCrew = matchedCrews.find((c) => c.brandBonus) || null;
+
+    let slotStates;
+    if (count > 0) {
+      const leadCrew = bonusCrew || matchedCrews[0];
+      slotStates = card.slots.map((slot, idx) => ({
+        slot,
+        fulfilled: true,
+        matchedMachine: leadCrew.machines[idx] || null,
+      }));
+    } else {
+      const locallyUsed = new Set();
+      slotStates = card.slots.map((slot) => {
+        const match =
+          freeMachines.find(
+            (m) => !locallyUsed.has(m.id) && machineMatchesSlot(m, slot)
+          ) || null;
+        if (match) locallyUsed.add(match.id);
+        return {
+          slot,
+          fulfilled: Boolean(match),
+          matchedMachine: match,
+        };
+      });
+    }
+
+    return {
+      card,
+      crews: matchedCrews,
+      count,
+      unlocked: count > 0,
+      hasBrandBonus: Boolean(bonusCrew),
+      brandName: bonusCrew?.brandName || null,
+      slotStates,
+    };
+  });
+}
+
