@@ -106,7 +106,9 @@ import {
   CREW_CARDS,
   TROPHY_CARDS,
   CARD_FRAME_BY_RARITY,
+  CARD_RARITY_BY_TIER,
   MEDALLION_RING_PATH,
+  normalizeCardRarity,
   getCardFramePath,
   isEligibleForCrew,
   validateStrictCrews,
@@ -10329,22 +10331,90 @@ test('67. Phase 2A cards UI: 11 crew cards mapped 1:1 to public/cards/, zero res
   assert.match(cssSrc, /cqw/);
 });
 
+test('68. Phase 2A visual polish: rarity/tier frame mapping (bronze/silver/gold/diamond), distinct bronze PNG asset, centered ribbon title, high-contrast counter pill, clean card grid', () => {
+  // 1. All 4 rarity strings & numeric/string tiers map to exact frame PNGs
+  assert.equal(CARD_RARITY_BY_TIER[1], 'bronze');
+  assert.equal(CARD_RARITY_BY_TIER[2], 'silver');
+  assert.equal(CARD_RARITY_BY_TIER[3], 'gold');
+  assert.equal(CARD_RARITY_BY_TIER[4], 'diamond');
 
+  assert.equal(normalizeCardRarity('bronze'), 'bronze');
+  assert.equal(normalizeCardRarity('SILVER'), 'silver');
+  assert.equal(normalizeCardRarity(' gold '), 'gold');
+  assert.equal(normalizeCardRarity('Diamond'), 'diamond');
+  assert.equal(normalizeCardRarity(1), 'bronze');
+  assert.equal(normalizeCardRarity(2), 'silver');
+  assert.equal(normalizeCardRarity(3), 'gold');
+  assert.equal(normalizeCardRarity(4), 'diamond');
+  assert.equal(normalizeCardRarity('3'), 'gold');
+  assert.equal(normalizeCardRarity({ tier: 4 }), 'diamond');
+  assert.equal(normalizeCardRarity({ rarity: 'silver' }), 'silver');
 
+  assert.equal(getCardFramePath('bronze'), '/cards/frames/frame-bronze.png');
+  assert.equal(getCardFramePath('silver'), '/cards/frames/frame-silver.png');
+  assert.equal(getCardFramePath('gold'), '/cards/frames/frame-gold.png');
+  assert.equal(getCardFramePath('diamond'), '/cards/frames/frame-diamond.png');
+  assert.equal(getCardFramePath(1), '/cards/frames/frame-bronze.png');
+  assert.equal(getCardFramePath(2), '/cards/frames/frame-silver.png');
+  assert.equal(getCardFramePath(3), '/cards/frames/frame-gold.png');
+  assert.equal(getCardFramePath(4), '/cards/frames/frame-diamond.png');
 
+  // 2. Verify concrete crew card rarity -> frame file assignments
+  const byId = new Map(CREW_CARDS.map((c) => [c.id, c]));
+  for (const id of ['vykopova-dvojka', 'nakladacia-cata', 'doprava-materialu', 'ciste-mesto']) {
+    assert.equal(byId.get(id)?.rarity, 'bronze', `${id} must be bronze`);
+    assert.equal(getCardFramePath(byId.get(id)), '/cards/frames/frame-bronze.png');
+  }
+  for (const id of ['betonari', 'cestari', 'polna-cata']) {
+    assert.equal(byId.get(id)?.rarity, 'silver', `${id} must be silver`);
+    assert.equal(getCardFramePath(byId.get(id)), '/cards/frames/frame-silver.png');
+  }
+  for (const id of ['vyskove-prace', 'zimna-hliadka', 'lesna-cata', 'tazka-stavbarska-trojka']) {
+    assert.equal(byId.get(id)?.rarity, 'gold', `${id} must be gold`);
+    assert.equal(getCardFramePath(byId.get(id)), '/cards/frames/frame-gold.png');
+  }
 
+  // 3. All 4 frame PNG files exist, are 600x900 RGBA, < 600 KB, and bronze !== silver
+  const framePaths = Object.values(CARD_FRAME_BY_RARITY);
+  const frameBufs = new Map();
+  for (const rel of framePaths) {
+    const abs = path.join(rootDir, 'public', rel);
+    const buf = fs.readFileSync(abs);
+    assert.equal(buf.toString('ascii', 1, 4), 'PNG', `${rel} must be valid PNG`);
+    assert.equal(buf.readUInt32BE(16), 600, `${rel} width must be 600`);
+    assert.equal(buf.readUInt32BE(20), 900, `${rel} height must be 900`);
+    assert.equal(buf[25], 6, `${rel} must be RGBA`);
+    assert.ok(buf.length < 600 * 1024, `${rel} must be < 600 KB`);
+    frameBufs.set(rel, buf);
+  }
+  assert.ok(
+    !frameBufs
+      .get('/cards/frames/frame-bronze.png')
+      .equals(frameBufs.get('/cards/frames/frame-silver.png')),
+    'frame-bronze.png must not be identical to frame-silver.png'
+  );
 
+  // 4. CollectibleCard.jsx centers title lower inside parchment ribbon clear of stars & resolves rarity/tier
+  const cardCompSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CollectibleCard.jsx'),
+    'utf8'
+  );
+  assert.match(cardCompSrc, /normalizeCardRarity\(card\.rarity \?\? card\.tier\)/);
+  assert.match(cardCompSrc, /data-card-frame=\{frameSrc\}/);
+  assert.match(cardCompSrc, /top:\s*'13\.2%'/);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+  // 5. CardsView.jsx uses high-contrast pill for unlocked counter and has clean card grid without floating captions
+  const cardsViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsView.jsx'),
+    'utf8'
+  );
+  assert.match(cardsViewSrc, /data-cards-unlocked-counter="true"[\s\S]{0,160}bg-\[#3A2E25\]/);
+  assert.match(cardsViewSrc, /data-cards-unlocked-counter="true"[\s\S]{0,160}text-\[#FFF6E0\]/);
+  // Grid renders CollectibleCard directly without floating captions beneath each card
+  const gridSection = cardsViewSrc.split('data-cards-grid="true"')[1]?.split('data-card-detail-modal="true"')[0] || '';
+  assert.ok(!gridSection.includes('RARITY_LABELS['), 'Grid must not show floating rarity captions below cards');
+  assert.ok(!gridSection.includes('Sloty:'), 'Grid must not show floating slot captions below cards');
+  // Detail modal still retains rarity label
+  const modalSection = cardsViewSrc.split('data-card-detail-modal="true"')[1] || '';
+  assert.ok(modalSection.includes('RARITY_LABELS['), 'Detail modal should display rarity label');
+});

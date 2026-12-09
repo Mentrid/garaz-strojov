@@ -414,12 +414,13 @@
 }
 
 .collectible-card-title {
-  font-size: clamp(8.5px, 6.2cqw, 20px);
+  font-size: clamp(8.5px, 6.1cqw, 20px);
+  padding-top: 0.35cqw;
   text-shadow: 0 1px 0 rgba(255, 250, 235, 0.72);
 }
 
 .collectible-card-title--long {
-  font-size: clamp(7.5px, 5.1cqw, 16px);
+  font-size: clamp(7.5px, 5cqw, 16px);
 }
 
 .collectible-card-badge {

@@ -2,6 +2,7 @@ import React from 'react';
 import {
   MEDALLION_RING_PATH,
   getCardFramePath,
+  normalizeCardRarity,
 } from '../cards.js';
 
 /**
@@ -30,7 +31,8 @@ export default function CollectibleCard({
   const isUnlocked = previewUnlocked || count > 0;
   const displayCount = count > 0 ? count : previewUnlocked ? 1 : 0;
   const showBrandBonus = Boolean(brandBonus);
-  const frameSrc = getCardFramePath(card.rarity);
+  const rarity = normalizeCardRarity(card.rarity ?? card.tier);
+  const frameSrc = getCardFramePath(rarity);
   const slotsCount = Array.isArray(card.slots) ? card.slots.length : 0;
   const isLongTitle = String(card.name || '').length >= 17;
 
@@ -60,7 +62,8 @@ export default function CollectibleCard({
     <WrapperTag
       {...wrapperProps}
       data-collectible-card={card.id}
-      data-card-rarity={card.rarity || 'bronze'}
+      data-card-rarity={rarity}
+      data-card-frame={frameSrc}
       data-card-unlocked={isUnlocked ? 'true' : 'false'}
       className={`collectible-card-shell relative block w-full text-left rounded-[14px] overflow-hidden select-none bg-[#f5ecd9] ${
         interactive && typeof onClick === 'function'
@@ -94,18 +97,18 @@ export default function CollectibleCard({
         className="absolute inset-0 w-full h-full object-fill pointer-events-none z-10"
       />
 
-      {/* 3. Horný názov vycentrovaný presne v hornej pergamenovej stuhe */}
+      {/* 3. Horný názov opticky vycentrovaný v strede pergamenovej stuhy pod hviezdičkami */}
       <div
         className="absolute z-20 flex items-center justify-center text-center pointer-events-none px-[1.5cqw]"
         style={{
-          top: '11.4%',
-          height: '7.1%',
+          top: '13.2%',
+          height: '5.8%',
           left: '18.5%',
           right: '18.5%',
         }}
       >
         <span
-          className={`collectible-card-title font-black tracking-[-0.02em] leading-[1.04] break-words ${
+          className={`collectible-card-title font-black tracking-[-0.02em] leading-[1.02] break-words ${
             isLongTitle ? 'collectible-card-title--long' : ''
           }`}
           style={{ color: '#3A2E25' }}

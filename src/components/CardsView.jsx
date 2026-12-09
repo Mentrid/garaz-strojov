@@ -77,7 +77,7 @@ export default function CardsView({
             </h2>
             <span
               data-cards-unlocked-counter="true"
-              className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/45 text-[0.74rem] font-black text-amber-300 shrink-0"
+              className="px-2.5 py-0.5 rounded-full bg-[#3A2E25] border border-[#E5C170]/85 text-[0.75rem] font-black text-[#FFF6E0] shadow-sm shrink-0"
             >
               {previewAllUnlocked ? cardSummaries.length : unlockedCardsCount} /{' '}
               {cardSummaries.length}
@@ -126,45 +126,25 @@ export default function CardsView({
           className="grid grid-cols-2 gap-3"
         >
           {cardSummaries.map((item) => {
-            const fulfilledCount = item.slotStates.filter((s) => s.fulfilled).length;
-            const totalSlots = item.card.slots.length;
             const isPreviewBonus =
-              previewAllUnlocked && !item.hasBrandBonus && item.card.rarity === 'diamond';
+              previewAllUnlocked &&
+              !item.hasBrandBonus &&
+              (item.card.id === 'tazka-stavbarska-trojka' ||
+                item.card.rarity === 'diamond');
 
             return (
-              <div key={item.card.id} className="flex flex-col gap-1.5">
-                <CollectibleCard
-                  card={item.card}
-                  count={item.count}
-                  brandBonus={item.hasBrandBonus || isPreviewBonus}
-                  brandName={
-                    item.brandName || (isPreviewBonus ? 'Rovnaká značka' : null)
-                  }
-                  slotStates={item.slotStates}
-                  previewUnlocked={previewAllUnlocked}
-                  onClick={() => setSelectedCardId(item.card.id)}
-                />
-                <div className="px-1 flex items-center justify-between gap-1 text-[0.68rem] font-extrabold">
-                  {previewAllUnlocked ? (
-                    <span className="text-amber-300/95 truncate">
-                      {RARITY_LABELS[item.card.rarity] || 'Karta čaty'}
-                    </span>
-                  ) : item.count > 0 ? (
-                    <span className="text-emerald-400 truncate">
-                      Poskladaná • ×{item.count}
-                    </span>
-                  ) : (
-                    <span className="text-muted truncate">
-                      Sloty: {fulfilledCount}/{totalSlots}
-                    </span>
-                  )}
-                  {!previewAllUnlocked && item.hasBrandBonus && (
-                    <span className="text-amber-400 shrink-0" title="Bonus rovnakej značky">
-                      ★ Bonus
-                    </span>
-                  )}
-                </div>
-              </div>
+              <CollectibleCard
+                key={item.card.id}
+                card={item.card}
+                count={item.count}
+                brandBonus={item.hasBrandBonus || isPreviewBonus}
+                brandName={
+                  item.brandName || (isPreviewBonus ? 'Rovnaká značka' : null)
+                }
+                slotStates={item.slotStates}
+                previewUnlocked={previewAllUnlocked}
+                onClick={() => setSelectedCardId(item.card.id)}
+              />
             );
           })}
         </div>
@@ -211,7 +191,9 @@ export default function CardsView({
                 count={selectedItem.count}
                 brandBonus={
                   selectedItem.hasBrandBonus ||
-                  (previewAllUnlocked && selectedItem.card.rarity === 'diamond')
+                  (previewAllUnlocked &&
+                    (selectedItem.card.id === 'tazka-stavbarska-trojka' ||
+                      selectedItem.card.rarity === 'diamond'))
                 }
                 brandName={selectedItem.brandName}
                 slotStates={selectedItem.slotStates}

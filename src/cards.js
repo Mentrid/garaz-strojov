@@ -270,7 +270,7 @@ export const CREW_CARDS = Object.freeze([
     id: 'tazka-stavbarska-trojka',
     name: 'Ťažká stavbárska trojka',
     emoji: '🚧',
-    rarity: 'diamond',
+    rarity: 'gold',
     art: '/cards/art/heavy_trio.webp',
     description: 'Bager, buldozér a žeriav alebo špeciál zvládnu aj najväčšiu stavbu.',
     repeatable: true,
@@ -976,7 +976,34 @@ export function evaluateTrophyCards(activeMachines = []) {
   });
 }
 
-export function getCardFramePath(rarity = 'bronze') {
+export const CARD_RARITY_BY_TIER = Object.freeze({
+  1: 'bronze',
+  2: 'silver',
+  3: 'gold',
+  4: 'diamond',
+});
+
+export function normalizeCardRarity(rarityOrTier = 'bronze') {
+  if (rarityOrTier && typeof rarityOrTier === 'object') {
+    return normalizeCardRarity(rarityOrTier.rarity ?? rarityOrTier.tier ?? 'bronze');
+  }
+  if (typeof rarityOrTier === 'number' && CARD_RARITY_BY_TIER[rarityOrTier]) {
+    return CARD_RARITY_BY_TIER[rarityOrTier];
+  }
+  const normalized = String(rarityOrTier ?? '')
+    .trim()
+    .toLowerCase();
+  if (CARD_FRAME_BY_RARITY[normalized]) {
+    return normalized;
+  }
+  if (CARD_RARITY_BY_TIER[Number(normalized)]) {
+    return CARD_RARITY_BY_TIER[Number(normalized)];
+  }
+  return 'bronze';
+}
+
+export function getCardFramePath(rarityOrTier = 'bronze') {
+  const rarity = normalizeCardRarity(rarityOrTier);
   return CARD_FRAME_BY_RARITY[rarity] || CARD_FRAME_BY_RARITY.bronze;
 }
 
