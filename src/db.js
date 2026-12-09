@@ -3118,6 +3118,7 @@ export function createDefaultProgressionState() {
     version: 1,
     capacity: { ...DEFAULT_GARAGE_CAPACITY },
     crews: [],
+    heldFreeMachineIds: [],
     completedBuildings: {},
     updatedAt: 0,
   };
@@ -3185,6 +3186,7 @@ function sanitizeStoredCrewsWithoutMachines(rawCrews) {
         typeof c.assignedBuildingId === 'string' && c.assignedBuildingId.trim()
           ? c.assignedBuildingId.trim()
           : null,
+      manual: Boolean(c.manual),
       createdAt: Number(c.createdAt) || 0,
     });
   }
@@ -3202,6 +3204,27 @@ export function normalizeProgressionState(raw, activeMachines = null) {
     ? validateStrictCrews(src.crews || [], activeMachines)
     : sanitizeStoredCrewsWithoutMachines(src.crews || []);
   const validCrewIds = new Set(crews.map((c) => c.id));
+  const usedMachineIds = new Set();
+  for (const c of crews) {
+    for (const mId of c.machineIds || []) usedMachineIds.add(mId);
+  }
+  const activeMachineIdSet = Array.isArray(activeMachines)
+    ? new Set(activeMachines.map((m) => m?.id).filter(Boolean))
+    : null;
+  const heldFreeMachineIds = Array.isArray(src.heldFreeMachineIds)
+    ? [
+        ...new Set(
+          src.heldFreeMachineIds
+            .filter((id) => typeof id === 'string' && id.trim())
+            .map((id) => id.trim())
+            .filter(
+              (id) =>
+                !usedMachineIds.has(id) &&
+                (!activeMachineIdSet || activeMachineIdSet.has(id))
+            )
+        ),
+      ]
+    : [];
   const completedBuildings = normalizeCompletedBuildingsMap(
     src.completedBuildings,
     Array.isArray(activeMachines) ? validCrewIds : null
@@ -3211,6 +3234,7 @@ export function normalizeProgressionState(raw, activeMachines = null) {
     version: 1,
     capacity,
     crews,
+    heldFreeMachineIds,
     completedBuildings,
     updatedAt: Number(src.updatedAt) || 0,
   };

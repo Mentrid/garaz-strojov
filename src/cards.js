@@ -616,6 +616,14 @@ export function computeCrewBrandBonus(machines = []) {
   };
 }
 
+export function isCrewLockedOnBuilding(crew) {
+  return Boolean(
+    crew &&
+      typeof crew.assignedBuildingId === 'string' &&
+      crew.assignedBuildingId.trim()
+  );
+}
+
 /**
  * Zvaliduje existujúce inštancie čiat s prísnym pravidlom 1:1:
  * - odstráni čaty s neznámym `cardId`, chýbajúcim/zmazaným/neoprávneným strojom (hračka, LEGO, Parkovisko),
@@ -686,6 +694,7 @@ export function validateStrictCrews(crews = [], activeMachines = []) {
       brandBonus,
       brandName,
       assignedBuildingId,
+      manual: Boolean(rawCrew.manual),
       createdAt: Number(rawCrew.createdAt) || Date.now(),
     });
   }
@@ -767,28 +776,47 @@ function pickFreeMachinesForCard(card, freeMachines) {
 }
 
 /**
- * Dopáruje voľné oprávnené stroje do čiat s prísnym 1:1 obmedzením a prioritou pre `priorityCardIds`.
- * Najprv vyčistí existujúce čaty cez `validateStrictCrews`, potom opakovane skladá nové čaty
- * najprv pre prioritné karty a následne pre zvyšné karty z `CREW_CARDS`.
+ * Dopáruje voľné oprávnené stroje do čiat s prísnym 1:1 obmedzením v kolách (Round-Robin):
+ * 1. Existujúce platné čaty (ručne vytvorené alebo priradené na stavbu) ostávajú vždy nedotknuté.
+ * 2. V 1. kole sa pokúsi vytvoriť 1. kópiu pre každú kartu v poradí (`priorityCardIds` + zvyšok `CREW_CARDS`),
+ *    ktorá ešte nemá žiadnu čatu — hráč tak odomkne čo najviac rôznych kariet.
+ * 3. V ďalších kolách postupne skladá ďalšie kópie (`×2`, `×3`...) zo zvyšných voľných strojov (max. 1 za kolo na kartu).
+ * Voliteľný `options.excludedMachineIds` vynechá stroje, ktoré hráč zámerne uvoľnil rozpustením čaty.
  */
 export function autoPairFreeMachines(
   activeMachines = [],
   existingCrews = [],
-  priorityCardIds = []
+  priorityCardIds = [],
+  options = {}
 ) {
   const validExisting = validateStrictCrews(existingCrews, activeMachines);
   const usedMachineIds = new Set();
   const existingCrewIds = new Set();
+  const cardCounts = new Map();
 
   for (const crew of validExisting) {
     existingCrewIds.add(crew.id);
+    cardCounts.set(crew.cardId, (cardCounts.get(crew.cardId) || 0) + 1);
     for (const mId of crew.machineIds) {
       usedMachineIds.add(mId);
     }
   }
 
+  const excludedSet = new Set(
+    Array.isArray(options?.excludedMachineIds)
+      ? options.excludedMachineIds.filter((id) => typeof id === 'string' && id.trim())
+      : options?.excludedMachineIds instanceof Set
+      ? [...options.excludedMachineIds]
+      : []
+  );
+
   const eligibleFree = (Array.isArray(activeMachines) ? activeMachines : [])
-    .filter((m) => isEligibleForCrew(m) && !usedMachineIds.has(m.id))
+    .filter(
+      (m) =>
+        isEligibleForCrew(m) &&
+        !usedMachineIds.has(m.id) &&
+        !excludedSet.has(m.id)
+    )
     .sort((a, b) => {
       const timeDiff = (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
       if (timeDiff !== 0) return timeDiff;
@@ -814,36 +842,348 @@ export function autoPairFreeMachines(
   const createdCrews = [];
   const remainingFree = [...eligibleFree];
 
-  for (const cardId of orderedCardIds) {
+  const tryCreateSingleCopy = (cardId) => {
     const card = CREW_CARD_BY_ID.get(cardId);
-    if (!card) continue;
+    if (!card || remainingFree.length < card.slots.length) return false;
+    const picked = pickFreeMachinesForCard(card, remainingFree);
+    if (!picked) return false;
 
-    // Opakovateľná karta: skladaj inštancie, kým existujú voľné stroje pre všetky sloty karty
-    while (remainingFree.length >= card.slots.length) {
-      const picked = pickFreeMachinesForCard(card, remainingFree);
-      if (!picked) break;
-
-      const pickedIdSet = new Set(picked.map((m) => m.id));
-      for (let i = remainingFree.length - 1; i >= 0; i -= 1) {
-        if (pickedIdSet.has(remainingFree[i].id)) {
-          remainingFree.splice(i, 1);
-        }
+    const pickedIdSet = new Set(picked.map((m) => m.id));
+    for (let i = remainingFree.length - 1; i >= 0; i -= 1) {
+      if (pickedIdSet.has(remainingFree[i].id)) {
+        remainingFree.splice(i, 1);
       }
+    }
 
-      const { brandBonus, brandName } = computeCrewBrandBonus(picked);
-      createdCrews.push({
-        id: buildNextCrewId(card.id, existingCrewIds),
-        cardId: card.id,
-        machineIds: picked.map((m) => m.id),
-        brandBonus,
-        brandName,
-        assignedBuildingId: null,
-        createdAt: Date.now(),
-      });
+    const { brandBonus, brandName } = computeCrewBrandBonus(picked);
+    createdCrews.push({
+      id: buildNextCrewId(card.id, existingCrewIds),
+      cardId: card.id,
+      machineIds: picked.map((m) => m.id),
+      brandBonus,
+      brandName,
+      assignedBuildingId: null,
+      manual: false,
+      createdAt: Date.now(),
+    });
+    cardCounts.set(card.id, (cardCounts.get(card.id) || 0) + 1);
+    return true;
+  };
+
+  // Kolo 1: odomkni 1. kópiu pre každú kartu, ktorá ešte nemá žiadnu čatu
+  for (const cardId of orderedCardIds) {
+    if ((cardCounts.get(cardId) || 0) > 0) continue;
+    tryCreateSingleCopy(cardId);
+  }
+
+  // Ďalšie kolá (Round-Robin): postupne skladaj ďalšie kópie (×2, ×3...) max. 1 na kartu v jednom kole
+  let madeProgress = true;
+  while (madeProgress && remainingFree.length >= 2) {
+    madeProgress = false;
+    for (const cardId of orderedCardIds) {
+      if (tryCreateSingleCopy(cardId)) {
+        madeProgress = true;
+      }
     }
   }
 
   return [...validExisting, ...createdCrews];
+}
+
+/**
+ * Rozpustí existujúcu čatu a uvoľní jej stroje späť medzi voľné.
+ * Čatu priradenú na stavbe (`assignedBuildingId !== null`) nemožno rozpustiť, kým sa neuvoľní zo stavby.
+ */
+export function dissolveCrew(crews = [], crewId) {
+  const list = Array.isArray(crews) ? crews : [];
+  const target = list.find((c) => c && c.id === crewId) || null;
+  if (!target) {
+    return {
+      ok: false,
+      reason: 'not_found',
+      buildingId: null,
+      dissolvedCrew: null,
+      freedMachineIds: [],
+      crews: list,
+    };
+  }
+  if (isCrewLockedOnBuilding(target)) {
+    return {
+      ok: false,
+      reason: 'locked_on_building',
+      buildingId: target.assignedBuildingId,
+      dissolvedCrew: null,
+      freedMachineIds: [],
+      crews: list,
+    };
+  }
+  return {
+    ok: true,
+    reason: null,
+    buildingId: null,
+    dissolvedCrew: target,
+    freedMachineIds: Array.isArray(target.machineIds) ? [...target.machineIds] : [],
+    crews: list.filter((c) => c.id !== crewId),
+  };
+}
+
+/**
+ * Vráti zoznam vhodných strojov v garáži pre konkrétny slot karty rozdelený na:
+ * - `freeMachines`: voľné stroje pripravené na „Priradiť“,
+ * - `movableFromFreeCrews`: stroje v inej voľnej čate pripravené na 1-klikové „Presunúť sem“,
+ * - `lockedOnBuilding`: stroje v čate zamknutej na stavbe (len na zobrazenie dôvodu zamknutia).
+ */
+export function getSlotCandidatesForCard(
+  cardId,
+  slotIndex,
+  activeMachines = [],
+  crews = [],
+  draftSlotMachineIds = []
+) {
+  const card = CREW_CARD_BY_ID.get(cardId);
+  const slot = card?.slots?.[slotIndex] || null;
+  if (!card || !slot) {
+    return {
+      freeMachines: [],
+      movableFromFreeCrews: [],
+      lockedOnBuilding: [],
+    };
+  }
+
+  const eligible = (Array.isArray(activeMachines) ? activeMachines : []).filter((m) =>
+    isEligibleForCrew(m)
+  );
+  const validCrews = validateStrictCrews(crews, eligible);
+
+  const crewByMachineId = new Map();
+  for (const crew of validCrews) {
+    for (const mId of crew.machineIds) {
+      crewByMachineId.set(mId, crew);
+    }
+  }
+
+  const draftOtherIds = new Set(
+    (Array.isArray(draftSlotMachineIds) ? draftSlotMachineIds : []).filter(
+      (id, idx) => idx !== slotIndex && typeof id === 'string' && id.trim()
+    )
+  );
+
+  const freeMachines = [];
+  const movableFromFreeCrews = [];
+  const lockedOnBuilding = [];
+
+  for (const machine of eligible) {
+    if (!machineMatchesSlot(machine, slot)) continue;
+    if (draftOtherIds.has(machine.id)) continue;
+
+    const ownerCrew = crewByMachineId.get(machine.id) || null;
+    if (!ownerCrew) {
+      freeMachines.push(machine);
+      continue;
+    }
+    const sourceCard = CREW_CARD_BY_ID.get(ownerCrew.cardId) || null;
+    if (isCrewLockedOnBuilding(ownerCrew)) {
+      lockedOnBuilding.push({
+        machine,
+        sourceCrew: ownerCrew,
+        sourceCard,
+        assignedBuildingId: ownerCrew.assignedBuildingId,
+      });
+      continue;
+    }
+    if (ownerCrew.cardId !== card.id) {
+      movableFromFreeCrews.push({
+        machine,
+        sourceCrew: ownerCrew,
+        sourceCard,
+      });
+    }
+  }
+
+  return {
+    freeMachines,
+    movableFromFreeCrews,
+    lockedOnBuilding,
+  };
+}
+
+/**
+ * Priradí voľný stroj alebo jedným kliknutím presunie stroj z inej voľnej čaty do zvoleného slotu karty.
+ * - Ak stroj patrí čate zamknutej na stavbe, operáciu odmietne (`reason: 'locked_on_building'`).
+ * - Ak stroj patrí inej voľnej čate, automaticky ju rozpustí a jej zvyšné stroje uvoľní.
+ * - Ak sú ostatné sloty cieľovej karty doplniteľné z `draftSlotMachineIds` alebo voľných strojov v garáži,
+ *   okamžite vytvorí novú platnú 1:1 čatu (`manual: true`); inak vráti priebežný výber `draftSlotMachineIds`.
+ */
+export function assignOrMoveMachineToCard(
+  crews = [],
+  activeMachines = [],
+  { cardId, slotIndex, machineId, draftSlotMachineIds = [] } = {}
+) {
+  const eligible = (Array.isArray(activeMachines) ? activeMachines : []).filter((m) =>
+    isEligibleForCrew(m)
+  );
+  const eligibleById = new Map(eligible.map((m) => [m.id, m]));
+  const validCrews = validateStrictCrews(crews, eligible);
+
+  const card = CREW_CARD_BY_ID.get(cardId);
+  const slot = card?.slots?.[slotIndex] || null;
+  const targetMachine = eligibleById.get(machineId) || null;
+  if (!card || !slot || !targetMachine || !machineMatchesSlot(targetMachine, slot)) {
+    return {
+      ok: false,
+      reason: 'invalid_target',
+      completed: false,
+      buildingId: null,
+      movedFromCrew: null,
+      createdCrew: null,
+      freedMachineIds: [],
+      draftSlotMachineIds: Array.isArray(draftSlotMachineIds) ? [...draftSlotMachineIds] : [],
+      crews: validCrews,
+    };
+  }
+
+  const sourceCrew =
+    validCrews.find((c) => Array.isArray(c.machineIds) && c.machineIds.includes(machineId)) ||
+    null;
+
+  if (sourceCrew && isCrewLockedOnBuilding(sourceCrew)) {
+    return {
+      ok: false,
+      reason: 'locked_on_building',
+      completed: false,
+      buildingId: sourceCrew.assignedBuildingId,
+      movedFromCrew: null,
+      createdCrew: null,
+      freedMachineIds: [],
+      draftSlotMachineIds: Array.isArray(draftSlotMachineIds) ? [...draftSlotMachineIds] : [],
+      crews: validCrews,
+    };
+  }
+
+  if (sourceCrew && sourceCrew.cardId === card.id) {
+    return {
+      ok: false,
+      reason: 'already_in_card',
+      completed: false,
+      buildingId: null,
+      movedFromCrew: null,
+      createdCrew: null,
+      freedMachineIds: [],
+      draftSlotMachineIds: Array.isArray(draftSlotMachineIds) ? [...draftSlotMachineIds] : [],
+      crews: validCrews,
+    };
+  }
+
+  // Ak bol stroj v inej voľnej čate, najprv ju rozpusť
+  let workingCrews = validCrews;
+  let movedFromCrew = null;
+  let sourceOtherMachineIds = [];
+  if (sourceCrew) {
+    movedFromCrew = sourceCrew;
+    sourceOtherMachineIds = sourceCrew.machineIds.filter((id) => id !== machineId);
+    workingCrews = validCrews.filter((c) => c.id !== sourceCrew.id);
+  }
+
+  const busyIds = new Set();
+  const existingCrewIds = new Set();
+  for (const c of workingCrews) {
+    existingCrewIds.add(c.id);
+    for (const id of c.machineIds) busyIds.add(id);
+  }
+
+  // Zostav sloty cieľovej karty: vybraný slot + platné voľné draft sloty + dopárovanie zvyšných voľných strojov
+  const resolvedIds = new Array(card.slots.length).fill(null);
+  const pickedIds = new Set([machineId]);
+  resolvedIds[slotIndex] = machineId;
+
+  const rawDraft = Array.isArray(draftSlotMachineIds) ? draftSlotMachineIds : [];
+  for (let i = 0; i < card.slots.length; i += 1) {
+    if (i === slotIndex) continue;
+    const candidateId = rawDraft[i];
+    if (
+      typeof candidateId === 'string' &&
+      candidateId &&
+      !pickedIds.has(candidateId) &&
+      !busyIds.has(candidateId)
+    ) {
+      const candidateMachine = eligibleById.get(candidateId);
+      if (candidateMachine && machineMatchesSlot(candidateMachine, card.slots[i])) {
+        resolvedIds[i] = candidateId;
+        pickedIds.add(candidateId);
+      }
+    }
+  }
+
+  const freePool = eligible
+    .filter((m) => !busyIds.has(m.id) && !pickedIds.has(m.id))
+    .sort((a, b) => {
+      const timeDiff = (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+      if (timeDiff !== 0) return timeDiff;
+      return String(a.id).localeCompare(String(b.id));
+    });
+
+  const targetBrandKey = normalizeMachineBrand(targetMachine).key;
+  for (let i = 0; i < card.slots.length; i += 1) {
+    if (resolvedIds[i]) continue;
+    const slotDef = card.slots[i];
+    const candidates = freePool.filter(
+      (m) => !pickedIds.has(m.id) && machineMatchesSlot(m, slotDef)
+    );
+    if (candidates.length === 0) continue;
+    const sameBrand = targetBrandKey
+      ? candidates.find((m) => normalizeMachineBrand(m).key === targetBrandKey)
+      : null;
+    const chosen = sameBrand || candidates[0];
+    resolvedIds[i] = chosen.id;
+    pickedIds.add(chosen.id);
+  }
+
+  // Ak sú všetky sloty karty obsadené, vytvor kompletnú novú čatu (manual: true)
+  if (resolvedIds.every(Boolean)) {
+    const machinesForCrew = resolvedIds.map((id) => eligibleById.get(id)).filter(Boolean);
+    const orderedMachines = matchMachinesToCardSlots(card, machinesForCrew);
+    if (orderedMachines) {
+      const { brandBonus, brandName } = computeCrewBrandBonus(orderedMachines);
+      const createdCrew = {
+        id: buildNextCrewId(card.id, existingCrewIds),
+        cardId: card.id,
+        machineIds: orderedMachines.map((m) => m.id),
+        brandBonus,
+        brandName,
+        assignedBuildingId: null,
+        manual: true,
+        createdAt: Date.now(),
+      };
+      const nextCrews = validateStrictCrews([...workingCrews, createdCrew], eligible);
+      const createdSet = new Set(createdCrew.machineIds);
+      const freedMachineIds = sourceOtherMachineIds.filter((id) => !createdSet.has(id));
+      return {
+        ok: true,
+        reason: null,
+        completed: true,
+        buildingId: null,
+        movedFromCrew,
+        createdCrew,
+        freedMachineIds,
+        draftSlotMachineIds: [],
+        crews: nextCrews,
+      };
+    }
+  }
+
+  // Karta ešte nemá voľné stroje do všetkých slotov — vráť priebežný výber a uvoľnené stroje
+  const nextCrews = validateStrictCrews(workingCrews, eligible);
+  return {
+    ok: true,
+    reason: null,
+    completed: false,
+    buildingId: null,
+    movedFromCrew,
+    createdCrew: null,
+    freedMachineIds: [...new Set([machineId, ...sourceOtherMachineIds])],
+    draftSlotMachineIds: resolvedIds,
+    crews: nextCrews,
+  };
 }
 
 function collectUniqueGpsLocations(machines = []) {
@@ -1016,13 +1356,19 @@ export function getCardFramePath(rarityOrTier = 'bronze') {
 export function summarizeCrewCardsForGarage(
   activeMachines = [],
   existingCrews = [],
-  priorityCardIds = []
+  priorityCardIds = [],
+  options = {}
 ) {
   const eligible = (Array.isArray(activeMachines) ? activeMachines : []).filter((m) =>
     isEligibleForCrew(m)
   );
   const eligibleById = new Map(eligible.map((m) => [m.id, m]));
-  const allCrews = autoPairFreeMachines(eligible, existingCrews, priorityCardIds);
+  const shouldAutoPair = options?.autoPair !== false;
+  const allCrews = shouldAutoPair
+    ? autoPairFreeMachines(eligible, existingCrews, priorityCardIds, {
+        excludedMachineIds: options?.excludedMachineIds,
+      })
+    : validateStrictCrews(existingCrews, eligible);
 
   const usedInCrews = new Set();
   const crewsByCardId = new Map();

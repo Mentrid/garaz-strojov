@@ -46,6 +46,12 @@ import {
   saveParkedPhotoToDB,
   deleteParkedPhotoFromDB,
   isNeverIdentifiedMachine,
+  createDefaultProgressionState,
+  normalizeProgressionState,
+  readLocalProgressionState,
+  loadProgressionStateFromDB,
+  saveProgressionStateToDB,
+  subscribeProgressionState,
 } from './db.js';
 import {
   useAutoIdentifyParking,
@@ -107,6 +113,9 @@ import ParkingView from './components/ParkingView.jsx';
 import CardsView from './components/CardsView.jsx';
 import {
   CREW_CARDS,
+  autoPairFreeMachines,
+  dissolveCrew,
+  assignOrMoveMachineToCard,
   summarizeCrewCardsForGarage,
 } from './cards.js';
 import MachineDetailModal, {
@@ -160,6 +169,9 @@ export default function App() {
 
   const [machines, setMachines] = useState([]);
   const [parkedPhotos, setParkedPhotos] = useState([]);
+  const [progressionState, setProgressionState] = useState(() =>
+    readLocalProgressionState(null)
+  );
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
@@ -3631,17 +3643,147 @@ export default function App() {
   // DERIVED VIEW DATA
   // =========================================================
   const activeUser = auth.currentUser || currentUser;
+  const activeUid = activeUser?.uid || null;
 
   const { garageMachines, yellowMachines } = useMemo(
     () => partitionGarageMachines(machines),
     [machines]
   );
 
+  const progressionStateRef = useRef(progressionState);
+  useEffect(() => {
+    progressionStateRef.current = progressionState;
+  }, [progressionState]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const localInitial = readLocalProgressionState(activeUid);
+    setProgressionState(localInitial);
+    progressionStateRef.current = localInitial;
+
+    loadProgressionStateFromDB(activeUid).then((loaded) => {
+      if (cancelled || !loaded) return;
+      setProgressionState(loaded);
+      progressionStateRef.current = loaded;
+    });
+
+    const unsubscribe = activeUid
+      ? subscribeProgressionState(activeUid, (cloudState) => {
+          if (cancelled || !cloudState) return;
+          setProgressionState(cloudState);
+          progressionStateRef.current = cloudState;
+        })
+      : () => {};
+
+    return () => {
+      cancelled = true;
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, [activeUid]);
+
+  const effectiveCrews = useMemo(
+    () =>
+      autoPairFreeMachines(garageMachines, progressionState.crews, [], {
+        excludedMachineIds: progressionState.heldFreeMachineIds,
+      }),
+    [garageMachines, progressionState.crews, progressionState.heldFreeMachineIds]
+  );
+
+  const persistProgressionUpdate = useCallback(
+    (nextCrews, nextHeldFreeIds) => {
+      const prev = progressionStateRef.current || createDefaultProgressionState();
+      const nextState = normalizeProgressionState(
+        {
+          ...prev,
+          crews: nextCrews,
+          heldFreeMachineIds: nextHeldFreeIds,
+          updatedAt: Date.now(),
+        },
+        garageMachines
+      );
+      progressionStateRef.current = nextState;
+      setProgressionState(nextState);
+      const uid = (auth.currentUser || currentUserRef.current)?.uid || null;
+      saveProgressionStateToDB(nextState, uid, {
+        activeMachines: garageMachines,
+      }).catch(() => {});
+      return nextState;
+    },
+    [garageMachines]
+  );
+
+  const handleDissolveCrew = useCallback(
+    (crewId) => {
+      const res = dissolveCrew(effectiveCrews, crewId);
+      if (!res.ok) {
+        if (res.reason === 'locked_on_building') {
+          showToast('Čata je nasadená na stavbe a nedá sa rozpustiť.');
+        }
+        return res;
+      }
+      const prevHeld = progressionStateRef.current?.heldFreeMachineIds || [];
+      const nextHeld = [...new Set([...prevHeld, ...res.freedMachineIds])];
+      persistProgressionUpdate(res.crews, nextHeld);
+      triggerHaptic(18);
+      showToast('Čata bola rozpustená, stroje sú teraz voľné.');
+      return res;
+    },
+    [effectiveCrews, persistProgressionUpdate, showToast]
+  );
+
+  const handleAssignOrMoveMachine = useCallback(
+    ({ cardId, slotIndex, machineId, draftSlotMachineIds = [] }) => {
+      const res = assignOrMoveMachineToCard(effectiveCrews, garageMachines, {
+        cardId,
+        slotIndex,
+        machineId,
+        draftSlotMachineIds,
+      });
+      if (!res.ok) {
+        if (res.reason === 'locked_on_building') {
+          showToast('Stroj je zamknutý v čate na stavbe.');
+        }
+        return res;
+      }
+
+      const prevHeld = progressionStateRef.current?.heldFreeMachineIds || [];
+      const usedInNewCrew = new Set(res.createdCrew?.machineIds || []);
+      const nextHeld = [
+        ...new Set([
+          ...prevHeld.filter((id) => !usedInNewCrew.has(id)),
+          ...(res.freedMachineIds || []).filter((id) => !usedInNewCrew.has(id)),
+        ]),
+      ];
+
+      persistProgressionUpdate(res.crews, nextHeld);
+      triggerHaptic(22);
+      if (res.completed) {
+        showToast(
+          res.movedFromCrew
+            ? 'Stroj bol presunutý a nová čata je poskladaná! ✓'
+            : 'Nová čata bola poskladaná! ✓'
+        );
+      } else if (res.movedFromCrew) {
+        showToast('Stroj bol uvoľnený z pôvodnej čaty do slotu.');
+      }
+      return res;
+    },
+    [effectiveCrews, garageMachines, persistProgressionUpdate, showToast]
+  );
+
+  const handleAutoPairFreeCrews = useCallback(() => {
+    const repaired = autoPairFreeMachines(garageMachines, effectiveCrews, []);
+    persistProgressionUpdate(repaired, []);
+    triggerHaptic(18);
+    showToast('Voľné stroje boli automaticky dopárované ✓');
+  }, [effectiveCrews, garageMachines, persistProgressionUpdate, showToast]);
+
   const unlockedCrewCardsCount = useMemo(
     () =>
-      summarizeCrewCardsForGarage(garageMachines).filter((item) => item.count > 0)
-        .length,
-    [garageMachines]
+      summarizeCrewCardsForGarage(garageMachines, effectiveCrews, [], {
+        autoPair: false,
+      }).filter((item) => item.count > 0).length,
+    [garageMachines, effectiveCrews]
   );
 
   const activeGroupObj = useMemo(
@@ -3947,6 +4089,11 @@ export default function App() {
       return (
         <CardsView
           machines={garageMachines}
+          crews={effectiveCrews}
+          heldFreeMachineIds={progressionState.heldFreeMachineIds}
+          onDissolveCrew={handleDissolveCrew}
+          onAssignOrMoveMachine={handleAssignOrMoveMachine}
+          onAutoPairFree={handleAutoPairFreeCrews}
           onBack={handleGoHome}
         />
       );

@@ -111,8 +111,12 @@ import {
   normalizeCardRarity,
   getCardFramePath,
   isEligibleForCrew,
+  isCrewLockedOnBuilding,
   validateStrictCrews,
   autoPairFreeMachines,
+  dissolveCrew,
+  getSlotCandidatesForCard,
+  assignOrMoveMachineToCard,
   evaluateTrophyCards,
   summarizeCrewCardsForGarage,
   normalizeMachineBrand,
@@ -10418,3 +10422,206 @@ test('68. Phase 2A visual polish: rarity/tier frame mapping (bronze/silver/gold/
   const modalSection = cardsViewSrc.split('data-card-detail-modal="true"')[1] || '';
   assert.ok(modalSection.includes('RARITY_LABELS['), 'Detail modal should display rarity label');
 });
+
+test('69. Round-Robin auto-pairing, crew dissolution, 1-click machine transfer, building lock protection & progression persistence', () => {
+  const mkReal = (id, category, brand = 'CAT', createdAt = 1000) =>
+    normalizeMachineRecord({
+      id,
+      category,
+      brand,
+      exactName: `${brand} ${id}`,
+      manuallyVerified: true,
+      createdAt,
+    });
+
+  // 1. Round-Robin: 3 excavators + 3 dump trucks + 1 loader unlocks BOTH Výkopová dvojka AND Nakladacia čata
+  const fleet = [
+    mkReal('b1', 'Bagre', 'CAT', 1001),
+    mkReal('b2', 'Bagre', 'JCB', 1002),
+    mkReal('b3', 'Bagre', 'Volvo', 1003),
+    mkReal('s1', 'Sklápače', 'CAT', 1004),
+    mkReal('s2', 'Sklápače', 'Tatra', 1005),
+    mkReal('s3', 'Sklápače', 'MAN', 1006),
+    mkReal('n1', 'Nakladače', 'Tatra', 1007),
+  ];
+
+  const rrCrews = autoPairFreeMachines(fleet, []);
+  const vykopCrews = rrCrews.filter((c) => c.cardId === 'vykopova-dvojka');
+  const nakladCrews = rrCrews.filter((c) => c.cardId === 'nakladacia-cata');
+  assert.equal(vykopCrews.length, 2, 'Round-Robin should form 2 copies of Výkopová dvojka');
+  assert.equal(nakladCrews.length, 1, 'Round-Robin must unlock Nakladacia čata in Round 1');
+
+  // Strict 1:1 invariant: no machine ID appears more than once across all crews
+  const allUsedIds = rrCrews.flatMap((c) => c.machineIds);
+  assert.equal(new Set(allUsedIds).size, allUsedIds.length);
+  assert.equal(allUsedIds.length, 6);
+
+  // 2. Existing manual & building-assigned crews stay untouched during Round-Robin auto-pairing
+  const lockedManualCrew = {
+    id: 'crew-manual-locked',
+    cardId: 'vykopova-dvojka',
+    machineIds: ['b3', 's3'],
+    assignedBuildingId: 'detske-ihrisko',
+    manual: true,
+    createdAt: 500,
+  };
+  const preservedCrews = autoPairFreeMachines(fleet, [lockedManualCrew]);
+  const keptLocked = preservedCrews.find((c) => c.id === 'crew-manual-locked');
+  assert.ok(keptLocked);
+  assert.deepEqual(keptLocked.machineIds, ['b3', 's3']);
+  assert.equal(keptLocked.assignedBuildingId, 'detske-ihrisko');
+  assert.equal(keptLocked.manual, true);
+  // Since Výkopová dvojka already has 1 copy, Round 1 unlocks Nakladacia čata first
+  assert.equal(
+    preservedCrews.filter((c) => c.cardId === 'nakladacia-cata').length,
+    1
+  );
+
+  // 3. Dissolving a free crew releases its machines; dissolving a building-locked crew is refused
+  assert.equal(isCrewLockedOnBuilding(keptLocked), true);
+  const blockedDissolve = dissolveCrew(preservedCrews, 'crew-manual-locked');
+  assert.equal(blockedDissolve.ok, false);
+  assert.equal(blockedDissolve.reason, 'locked_on_building');
+  assert.equal(blockedDissolve.buildingId, 'detske-ihrisko');
+  assert.equal(blockedDissolve.crews.length, preservedCrews.length);
+
+  const freeNakladCrew = preservedCrews.find((c) => c.cardId === 'nakladacia-cata');
+  assert.equal(isCrewLockedOnBuilding(freeNakladCrew), false);
+  const okDissolve = dissolveCrew(preservedCrews, freeNakladCrew.id);
+  assert.equal(okDissolve.ok, true);
+  assert.equal(okDissolve.freedMachineIds.length, 2);
+  assert.equal(
+    okDissolve.crews.some((c) => c.id === freeNakladCrew.id),
+    false
+  );
+
+  // excludedMachineIds keeps dissolved machines free until user reassigns them
+  const afterHeldAutoPair = autoPairFreeMachines(fleet, okDissolve.crews, [], {
+    excludedMachineIds: okDissolve.freedMachineIds,
+  });
+  assert.equal(
+    afterHeldAutoPair.some((c) => c.cardId === 'nakladacia-cata'),
+    false
+  );
+
+  // 4. 1-click move from another free crew & strict 1:1 transfer
+  const tightPool = [
+    mkReal('tb1', 'Bagre', 'CAT', 2001),
+    mkReal('ts1', 'Sklápače', 'CAT', 2002),
+    mkReal('tn1', 'Nakladače', 'Volvo', 2003),
+  ];
+  const initialTightCrews = autoPairFreeMachines(tightPool, []);
+  assert.equal(initialTightCrews.length, 1);
+  assert.equal(initialTightCrews[0].cardId, 'vykopova-dvojka');
+
+  // Slot 1 of Nakladacia čata (Sklápač) shows ts1 as movable from Výkopová dvojka
+  const candidatesBeforeMove = getSlotCandidatesForCard(
+    'nakladacia-cata',
+    1,
+    tightPool,
+    initialTightCrews
+  );
+  assert.equal(candidatesBeforeMove.freeMachines.length, 0);
+  assert.equal(candidatesBeforeMove.movableFromFreeCrews.length, 1);
+  assert.equal(candidatesBeforeMove.movableFromFreeCrews[0].machine.id, 'ts1');
+  assert.equal(
+    candidatesBeforeMove.movableFromFreeCrews[0].sourceCard.id,
+    'vykopova-dvojka'
+  );
+  assert.equal(candidatesBeforeMove.lockedOnBuilding.length, 0);
+
+  // 1-click move of ts1 into Nakladacia čata dissolves Výkopová dvojka and completes Nakladacia čata!
+  const moveRes = assignOrMoveMachineToCard(initialTightCrews, tightPool, {
+    cardId: 'nakladacia-cata',
+    slotIndex: 1,
+    machineId: 'ts1',
+  });
+  assert.equal(moveRes.ok, true);
+  assert.equal(moveRes.completed, true);
+  assert.equal(moveRes.movedFromCrew?.cardId, 'vykopova-dvojka');
+  assert.equal(moveRes.createdCrew?.cardId, 'nakladacia-cata');
+  assert.equal(moveRes.createdCrew?.manual, true);
+  assert.deepEqual(moveRes.createdCrew?.machineIds, ['tn1', 'ts1']);
+  assert.deepEqual(moveRes.freedMachineIds, ['tb1']);
+  assert.equal(moveRes.crews.length, 1);
+  assert.equal(moveRes.crews[0].cardId, 'nakladacia-cata');
+
+  // 5. Machine inside a building-locked crew CANNOT be moved and appears in lockedOnBuilding
+  const lockedCrews = assignCrewToBuilding(
+    moveRes.crews,
+    moveRes.crews[0].id,
+    'nova-dialnica'
+  );
+  const candidatesWhenLocked = getSlotCandidatesForCard(
+    'vykopova-dvojka',
+    1,
+    tightPool,
+    lockedCrews
+  );
+  assert.equal(candidatesWhenLocked.movableFromFreeCrews.length, 0);
+  assert.equal(candidatesWhenLocked.lockedOnBuilding.length, 1);
+  assert.equal(candidatesWhenLocked.lockedOnBuilding[0].machine.id, 'ts1');
+  assert.equal(
+    candidatesWhenLocked.lockedOnBuilding[0].assignedBuildingId,
+    'nova-dialnica'
+  );
+
+  const blockedMove = assignOrMoveMachineToCard(lockedCrews, tightPool, {
+    cardId: 'vykopova-dvojka',
+    slotIndex: 1,
+    machineId: 'ts1',
+  });
+  assert.equal(blockedMove.ok, false);
+  assert.equal(blockedMove.reason, 'locked_on_building');
+  assert.equal(blockedMove.buildingId, 'nova-dialnica');
+
+  // 6. Assigning a free machine (Priradiť) creates a valid 1:1 crew
+  const assignFreePool = [
+    mkReal('fb1', 'Bagre', 'CAT', 3001),
+    mkReal('fs1', 'Sklápače', 'CAT', 3002),
+  ];
+  const freeAssignRes = assignOrMoveMachineToCard([], assignFreePool, {
+    cardId: 'vykopova-dvojka',
+    slotIndex: 1,
+    machineId: 'fs1',
+  });
+  assert.equal(freeAssignRes.ok, true);
+  assert.equal(freeAssignRes.completed, true);
+  assert.equal(freeAssignRes.movedFromCrew, null);
+  assert.equal(freeAssignRes.createdCrew?.brandBonus, true);
+  assert.deepEqual(freeAssignRes.createdCrew?.machineIds, ['fb1', 'fs1']);
+
+  // 7. normalizeProgressionState preserves manual flag & heldFreeMachineIds (pruning used IDs)
+  const normProg = normalizeProgressionState(
+    {
+      crews: moveRes.crews,
+      heldFreeMachineIds: ['tb1', 'ts1', 'tb1'], // ts1 is used in crew -> must be pruned
+    },
+    tightPool
+  );
+  assert.equal(normProg.crews[0].manual, true);
+  assert.deepEqual(normProg.heldFreeMachineIds, ['tb1']);
+
+  // 8. UI wiring checks in CardsView.jsx & App.jsx + api/identify.js untouched
+  const cardsViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsView.jsx'),
+    'utf8'
+  );
+  assert.match(cardsViewSrc, /Rozpustiť čatu/);
+  assert.match(cardsViewSrc, /Voľné stroje/);
+  assert.match(cardsViewSrc, /Priradiť/);
+  assert.match(cardsViewSrc, /Stroje v inej voľnej čate/);
+  assert.match(cardsViewSrc, /Presunúť sem/);
+  assert.match(cardsViewSrc, /Použité v:/);
+  assert.match(cardsViewSrc, /Zamknuté na stavbe/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /onDissolveCrew=\{handleDissolveCrew\}/);
+  assert.match(appSrc, /onAssignOrMoveMachine=\{handleAssignOrMoveMachine\}/);
+  assert.match(appSrc, /onAutoPairFree=\{handleAutoPairFreeCrews\}/);
+
+  const identifySrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
+  assert.ok(!identifySrc.includes('firebase-admin'));
+  assert.match(identifySrc, /thinkingLevel:\s*'low'/);
+});
+
