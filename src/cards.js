@@ -31,7 +31,7 @@ export const CARD_FRAME_BY_RARITY = Object.freeze({
 export const MEDALLION_RING_PATH = '/cards/frames/medallion-ring.png';
 
 /**
- * 11 opakovateľných kombinačných kariet čiat (CREW_CARDS) pre skutočné stroje,
+ * 11 unikátnych kariet čiat (CREW_CARDS) pre skutočné stroje (každá maximálne 1×, bez duplikátov),
  * presne namapovaných 1:1 na ilustrácie v `public/cards/art/`, medailóny v `public/cards/medallions/`
  * a existujúce podkategórie (`sub-*`) v `src/categories.js`.
  */
@@ -43,7 +43,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'bronze',
     art: '/cards/art/excavation_duo.webp',
     description: 'Bager vykope jamu a sklápač odvezie zeminu.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'bager',
@@ -66,7 +67,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'bronze',
     art: '/cards/art/loading_crew.webp',
     description: 'Nakladač naberie štrk a naloží ho na sklápač.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'nakladac',
@@ -89,7 +91,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'silver',
     art: '/cards/art/concrete_crew.webp',
     description: 'Domiešavač privezie betón a sklápač doplní štrk a piesok.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'miesacka',
@@ -112,7 +115,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'bronze',
     art: '/cards/art/material_transport.webp',
     description: 'Kamión dovezie palety a vysokozdvižný vozík ich vyloží.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'kamion',
@@ -135,7 +139,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'silver',
     art: '/cards/art/road_crew.webp',
     description: 'Finišer alebo sklápač rozprestrie asfalt a cestný valec ho uvalcuje dohladka.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'valec',
@@ -158,7 +163,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'gold',
     art: '/cards/art/height_work.webp',
     description: 'Autožeriav dvíha nosníky a pracovná plošina uľahčuje montáž vo výške.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'zeriav',
@@ -181,7 +187,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'gold',
     art: '/cards/art/winter_patrol.webp',
     description: 'Snežný pluh vyčistí cestu a ratrak upraví zasnežený svah.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'pluh',
@@ -204,7 +211,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'bronze',
     art: '/cards/art/clean_city.webp',
     description: 'Smetiarske a zametacie auto udržiavajú ulice čisté.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'smetiar',
@@ -227,7 +235,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'silver',
     art: '/cards/art/field_crew.webp',
     description: 'Traktor spolupracuje s kombajnom alebo kosačkou na poli.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'traktor',
@@ -250,7 +259,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'gold',
     art: '/cards/art/forest_crew.webp',
     description: 'Lesný traktor ťaží drevo a vyvážačka či kamión ho zváža z lesa.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'lesny',
@@ -273,7 +283,8 @@ export const CREW_CARDS = Object.freeze([
     rarity: 'gold',
     art: '/cards/art/heavy_trio.webp',
     description: 'Bager, buldozér a žeriav alebo špeciál zvládnu aj najväčšiu stavbu.',
-    repeatable: true,
+    repeatable: false,
+    maxCount: 1,
     slots: Object.freeze([
       Object.freeze({
         id: 'bager',
@@ -625,10 +636,11 @@ export function isCrewLockedOnBuilding(crew) {
 }
 
 /**
- * Zvaliduje existujúce inštancie čiat s prísnym pravidlom 1:1:
- * - odstráni čaty s neznámym `cardId`, chýbajúcim/zmazaným/neoprávneným strojom (hračka, LEGO, Parkovisko),
- * - odstráni duplicitné priradenia (každý stroj smie byť max. v 1 čate naraz),
- * - overí, že stroje spĺňajú požadované podkategórie slotov karty,
+ * Zvaliduje existujúce aktívne karty čiat s prísnym pravidlom 1:1 bez duplikátov:
+ * - každá karta (`cardId`) smie byť aktívna maximálne 1-krát (duplicitné kópie sú odstránené),
+ * - odstráni karty s neznámym `cardId`, chýbajúcim/zmazaným/neoprávneným strojom (hračka, LEGO, Parkovisko),
+ * - odstráni duplicitné priradenia strojov (každý zamknutý stroj smie byť max. v 1 karte naraz),
+ * - overí, že stroje stále spĺňajú požadované podkategórie slotov karty (pri zmene kategórie sa karta zruší a zvyšný stroj uvoľní),
  * - prepočíta `brandBonus` a `brandName`.
  */
 export function validateStrictCrews(crews = [], activeMachines = []) {
@@ -643,6 +655,7 @@ export function validateStrictCrews(crews = [], activeMachines = []) {
 
   const claimedMachineIds = new Set();
   const seenCrewIds = new Set();
+  const seenCardIds = new Set();
   const validCrews = [];
 
   for (let idx = 0; idx < crews.length; idx += 1) {
@@ -650,13 +663,15 @@ export function validateStrictCrews(crews = [], activeMachines = []) {
     if (!rawCrew || typeof rawCrew !== 'object') continue;
     const card = CREW_CARD_BY_ID.get(rawCrew.cardId);
     if (!card) continue;
+    // Maximálne 1 unikátna aktívna karta na jedno cardId (žiadne duplikáty ×2, ×3)
+    if (seenCardIds.has(card.id)) continue;
 
     const rawIds = Array.isArray(rawCrew.machineIds)
       ? rawCrew.machineIds.filter((id) => typeof id === 'string' && id.trim())
       : [];
     if (rawIds.length !== card.slots.length) continue;
 
-    // Žiadne duplicitné stroje v rámci jednej čaty ani naprieč rôznymi čatami
+    // Žiadne duplicitné stroje v rámci jednej karty ani naprieč rôznymi kartami
     const uniqueIds = new Set(rawIds);
     if (uniqueIds.size !== card.slots.length) continue;
     if (rawIds.some((id) => !eligibleById.has(id) || claimedMachineIds.has(id))) continue;
@@ -665,6 +680,7 @@ export function validateStrictCrews(crews = [], activeMachines = []) {
     const orderedMachines = matchMachinesToCardSlots(card, crewMachines);
     if (!orderedMachines) continue;
 
+    seenCardIds.add(card.id);
     for (const id of rawIds) {
       claimedMachineIds.add(id);
     }
@@ -673,7 +689,7 @@ export function validateStrictCrews(crews = [], activeMachines = []) {
     const baseId =
       typeof rawCrew.id === 'string' && rawCrew.id.trim()
         ? rawCrew.id.trim()
-        : `crew-${card.id}-${idx + 1}`;
+        : `crew-${card.id}-1`;
     let uniqueCrewId = baseId;
     let suffix = 2;
     while (seenCrewIds.has(uniqueCrewId)) {
@@ -776,12 +792,11 @@ function pickFreeMachinesForCard(card, freeMachines) {
 }
 
 /**
- * Dopáruje voľné oprávnené stroje do čiat s prísnym 1:1 obmedzením v kolách (Round-Robin):
- * 1. Existujúce platné čaty (ručne vytvorené alebo priradené na stavbu) ostávajú vždy nedotknuté.
- * 2. V 1. kole sa pokúsi vytvoriť 1. kópiu pre každú kartu v poradí (`priorityCardIds` + zvyšok `CREW_CARDS`),
- *    ktorá ešte nemá žiadnu čatu — hráč tak odomkne čo najviac rôznych kariet.
- * 3. V ďalších kolách postupne skladá ďalšie kópie (`×2`, `×3`...) zo zvyšných voľných strojov (max. 1 za kolo na kartu).
- * Voliteľný `options.excludedMachineIds` vynechá stroje, ktoré hráč zámerne uvoľnil rozpustením čaty.
+ * Automatické párovanie voľných strojov podľa modelu „1 unikátna karta na čatu bez duplikátov“:
+ * 1. Existujúce platné karty (ručne vytvorené alebo priradené na stavbu) ostávajú nedotknuté (max. 1 na `cardId`).
+ * 2. Prechádza karty v poradí (`priorityCardIds` + zvyšok `CREW_CARDS`); pre každú zatiaľ neaktívnu kartu
+ *    priradí najviac **1×** inštanciu z voľných (nezamknutých) strojov a použité stroje v nej zamkne (1:1).
+ * 3. Zvyšné voľné stroje toho istého typu (napr. 2. sklápač) ostávajú automaticky k dispozícii pre ďalšie karty.
  */
 export function autoPairFreeMachines(
   activeMachines = [],
@@ -792,11 +807,11 @@ export function autoPairFreeMachines(
   const validExisting = validateStrictCrews(existingCrews, activeMachines);
   const usedMachineIds = new Set();
   const existingCrewIds = new Set();
-  const cardCounts = new Map();
+  const activeCardIds = new Set();
 
   for (const crew of validExisting) {
     existingCrewIds.add(crew.id);
-    cardCounts.set(crew.cardId, (cardCounts.get(crew.cardId) || 0) + 1);
+    activeCardIds.add(crew.cardId);
     for (const mId of crew.machineIds) {
       usedMachineIds.add(mId);
     }
@@ -842,11 +857,14 @@ export function autoPairFreeMachines(
   const createdCrews = [];
   const remainingFree = [...eligibleFree];
 
-  const tryCreateSingleCopy = (cardId) => {
+  // Jediný prechod: pre každú neaktívnu kartu priraď najviac 1× unikátnu zhodu a zamkni jej stroje
+  for (const cardId of orderedCardIds) {
+    if (activeCardIds.has(cardId)) continue;
     const card = CREW_CARD_BY_ID.get(cardId);
-    if (!card || remainingFree.length < card.slots.length) return false;
+    if (!card || remainingFree.length < card.slots.length) continue;
+
     const picked = pickFreeMachinesForCard(card, remainingFree);
-    if (!picked) return false;
+    if (!picked) continue;
 
     const pickedIdSet = new Set(picked.map((m) => m.id));
     for (let i = remainingFree.length - 1; i >= 0; i -= 1) {
@@ -866,32 +884,14 @@ export function autoPairFreeMachines(
       manual: false,
       createdAt: Date.now(),
     });
-    cardCounts.set(card.id, (cardCounts.get(card.id) || 0) + 1);
-    return true;
-  };
-
-  // Kolo 1: odomkni 1. kópiu pre každú kartu, ktorá ešte nemá žiadnu čatu
-  for (const cardId of orderedCardIds) {
-    if ((cardCounts.get(cardId) || 0) > 0) continue;
-    tryCreateSingleCopy(cardId);
-  }
-
-  // Ďalšie kolá (Round-Robin): postupne skladaj ďalšie kópie (×2, ×3...) max. 1 na kartu v jednom kole
-  let madeProgress = true;
-  while (madeProgress && remainingFree.length >= 2) {
-    madeProgress = false;
-    for (const cardId of orderedCardIds) {
-      if (tryCreateSingleCopy(cardId)) {
-        madeProgress = true;
-      }
-    }
+    activeCardIds.add(card.id);
   }
 
   return [...validExisting, ...createdCrews];
 }
 
 /**
- * Rozpustí existujúcu čatu a uvoľní jej stroje späť medzi voľné.
+ * Rozpustí existujúcu čatu a uvoľní jej zamknuté stroje späť medzi voľné.
  * Čatu priradenú na stavbe (`assignedBuildingId !== null`) nemožno rozpustiť, kým sa neuvoľní zo stavby.
  */
 export function dissolveCrew(crews = [], crewId) {
@@ -930,7 +930,7 @@ export function dissolveCrew(crews = [], crewId) {
 /**
  * Vráti zoznam vhodných strojov v garáži pre konkrétny slot karty rozdelený na:
  * - `freeMachines`: voľné stroje pripravené na „Priradiť“,
- * - `movableFromFreeCrews`: stroje v inej voľnej čate pripravené na 1-klikové „Presunúť sem“,
+ * - `movableFromFreeCrews`: stroje v inej voľnej karte pripravené na 1-klikové „Presunúť sem“,
  * - `lockedOnBuilding`: stroje v čate zamknutej na stavbe (len na zobrazenie dôvodu zamknutia).
  */
 export function getSlotCandidatesForCard(
@@ -1008,11 +1008,10 @@ export function getSlotCandidatesForCard(
 }
 
 /**
- * Priradí voľný stroj alebo jedným kliknutím presunie stroj z inej voľnej čaty do zvoleného slotu karty.
+ * Priradí voľný stroj alebo jedným kliknutím presunie stroj z inej voľnej karty do zvoleného slotu karty.
+ * - Každá karta môže byť aktívna maximálne 1-krát (`reason: 'card_already_active'`).
  * - Ak stroj patrí čate zamknutej na stavbe, operáciu odmietne (`reason: 'locked_on_building'`).
- * - Ak stroj patrí inej voľnej čate, automaticky ju rozpustí a jej zvyšné stroje uvoľní.
- * - Ak sú ostatné sloty cieľovej karty doplniteľné z `draftSlotMachineIds` alebo voľných strojov v garáži,
- *   okamžite vytvorí novú platnú 1:1 čatu (`manual: true`); inak vráti priebežný výber `draftSlotMachineIds`.
+ * - Ak stroj patrí inej voľnej karte, automaticky ju rozpustí a jej zvyšné stroje uvoľní.
  */
 export function assignOrMoveMachineToCard(
   crews = [],
@@ -1038,6 +1037,20 @@ export function assignOrMoveMachineToCard(
       createdCrew: null,
       freedMachineIds: [],
       draftSlotMachineIds: Array.isArray(draftSlotMachineIds) ? [...draftSlotMachineIds] : [],
+      crews: validCrews,
+    };
+  }
+
+  if (validCrews.some((c) => c.cardId === card.id)) {
+    return {
+      ok: false,
+      reason: 'card_already_active',
+      completed: false,
+      buildingId: null,
+      movedFromCrew: null,
+      createdCrew: null,
+      freedMachineIds: [],
+      draftSlotMachineIds: [],
       crews: validCrews,
     };
   }
@@ -1385,17 +1398,16 @@ export function summarizeCrewCardsForGarage(
   const freeMachines = eligible.filter((m) => !usedInCrews.has(m.id));
 
   return CREW_CARDS.map((card) => {
-    const matchedCrews = crewsByCardId.get(card.id) || [];
-    const count = matchedCrews.length;
-    const bonusCrew = matchedCrews.find((c) => c.brandBonus) || null;
+    const matchedCrews = (crewsByCardId.get(card.id) || []).slice(0, 1);
+    const activeCrew = matchedCrews[0] || null;
+    const count = activeCrew ? 1 : 0;
 
     let slotStates;
-    if (count > 0) {
-      const leadCrew = bonusCrew || matchedCrews[0];
+    if (activeCrew) {
       slotStates = card.slots.map((slot, idx) => ({
         slot,
         fulfilled: true,
-        matchedMachine: leadCrew.machines[idx] || null,
+        matchedMachine: activeCrew.machines[idx] || null,
       }));
     } else {
       const locallyUsed = new Set();
@@ -1415,11 +1427,13 @@ export function summarizeCrewCardsForGarage(
 
     return {
       card,
+      crew: activeCrew,
       crews: matchedCrews,
+      lockedMachines: activeCrew ? activeCrew.machines : [],
       count,
-      unlocked: count > 0,
-      hasBrandBonus: Boolean(bonusCrew),
-      brandName: bonusCrew?.brandName || null,
+      unlocked: Boolean(activeCrew),
+      hasBrandBonus: Boolean(activeCrew?.brandBonus),
+      brandName: activeCrew?.brandName || null,
       slotStates,
     };
   });

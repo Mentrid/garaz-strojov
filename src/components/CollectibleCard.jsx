@@ -6,14 +6,14 @@ import {
 } from '../cards.js';
 
 /**
- * Zberateľská akvarelová karta čaty s pomerom strán 2:3.
+ * Zberateľská akvarelová unikátna karta čaty s pomerom strán 2:3 (bez duplikátov).
  *
  * Vrstvy (zdola nahor):
  * 1. Ilustrácia z `public/cards/art/*.webp`
  * 2. Priehľadný rámik podľa vzácnosti (`frame-bronze/silver/gold/diamond.png`)
  * 3. Horný slovenský názov centrovaný v hornej stuhe rámika (`#3A2E25`, responzívne `cqw`)
- * 4. Odznaky počtu čiat (`×1`, `×2`...) a zlatý odznak `brandBonus`
- * 5. Spodný riadok medailónov (`medallion-ring.png` + `public/cards/medallions/*.png`)
+ * 4. Zlatý odznak `brandBonus` (ak majú zamknuté stroje rovnakú značku)
+ * 5. Spodný riadok farebných medailónov (`medallion-ring.png` + `public/cards/medallions/*.png`)
  */
 export default function CollectibleCard({
   card,
@@ -29,7 +29,6 @@ export default function CollectibleCard({
   if (!card) return null;
 
   const isUnlocked = previewUnlocked || count > 0;
-  const displayCount = count > 0 ? count : previewUnlocked ? 1 : 0;
   const showBrandBonus = Boolean(brandBonus);
   const rarity = normalizeCardRarity(card.rarity ?? card.tier);
   const frameSrc = getCardFramePath(rarity);
@@ -52,9 +51,7 @@ export default function CollectibleCard({
       ? {
           type: 'button',
           onClick: () => onClick(card),
-          'aria-label': `Otvoriť detail karty ${card.name}${
-            displayCount > 0 ? ` (×${displayCount})` : ''
-          }`,
+          'aria-label': `Otvoriť detail karty ${card.name}`,
         }
       : {};
 
@@ -117,25 +114,7 @@ export default function CollectibleCard({
         </span>
       </div>
 
-      {/* 4a. Odznak počtu poskladaných čiat (×1, ×2...) */}
-      {displayCount > 0 && (
-        <span
-          data-card-count={String(displayCount)}
-          className="collectible-card-badge absolute z-30 inline-flex items-center justify-center rounded-full font-black leading-none pointer-events-none"
-          style={{
-            top: '3.6%',
-            right: '4.6%',
-            background: 'linear-gradient(180deg, #4b3a2c 0%, #2f231a 100%)',
-            color: '#FFF6E0',
-            border: '1.5px solid #E5C170',
-            boxShadow: '0 2px 6px rgba(0,0,0,0.35)',
-          }}
-        >
-          ×{displayCount}
-        </span>
-      )}
-
-      {/* 4b. Nenápadný zlatý odznak pri rovnakých značkách v čate (brandBonus) */}
+      {/* 4. Nenápadný zlatý odznak pri rovnakých značkách zamknutých strojov (brandBonus) */}
       {showBrandBonus && (
         <span
           data-card-brand-bonus="true"

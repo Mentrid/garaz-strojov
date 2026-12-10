@@ -3156,24 +3156,28 @@ function sanitizeStoredCrewsWithoutMachines(rawCrews) {
   if (!Array.isArray(rawCrews)) return [];
   const out = [];
   const seenIds = new Set();
+  const seenCardIds = new Set();
   const claimedMachines = new Set();
   for (let i = 0; i < rawCrews.length; i += 1) {
     const c = rawCrews[i];
     if (!c || typeof c !== 'object') continue;
     const card = CREW_CARD_BY_ID.get(c.cardId);
     if (!card) continue;
+    if (seenCardIds.has(card.id)) continue;
     const machineIds = Array.isArray(c.machineIds)
       ? c.machineIds.filter((id) => typeof id === 'string' && id.trim())
       : [];
     if (machineIds.length !== card.slots.length) continue;
     if (new Set(machineIds).size !== card.slots.length) continue;
     if (machineIds.some((id) => claimedMachines.has(id))) continue;
-    for (const id of machineIds) claimedMachines.add(id);
 
     const crewId =
-      typeof c.id === 'string' && c.id.trim() ? c.id.trim() : `crew-${card.id}-${i + 1}`;
+      typeof c.id === 'string' && c.id.trim() ? c.id.trim() : `crew-${card.id}-1`;
     if (seenIds.has(crewId)) continue;
+
+    seenCardIds.add(card.id);
     seenIds.add(crewId);
+    for (const id of machineIds) claimedMachines.add(id);
 
     out.push({
       id: crewId,

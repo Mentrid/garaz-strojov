@@ -9687,7 +9687,8 @@ test('65. Phase 1 cards: 11 CREW_CARDS, 5 TROPHY_CARDS, strict 1:1 pairing, toy/
   assert.equal(TROPHY_CARDS.length, 5);
   const validSubIds = new Set(ALL_SUBCATEGORIES.map((s) => s.icon));
   for (const card of CREW_CARDS) {
-    assert.equal(card.repeatable, true);
+    assert.equal(card.repeatable, false);
+    assert.equal(card.maxCount, 1);
     assert.ok(card.slots.length >= 2);
     for (const slot of card.slots) {
       assert.ok(slot.subcategoryIds.length >= 1);
@@ -10423,7 +10424,7 @@ test('68. Phase 2A visual polish: rarity/tier frame mapping (bronze/silver/gold/
   assert.ok(modalSection.includes('RARITY_LABELS['), 'Detail modal should display rarity label');
 });
 
-test('69. Round-Robin auto-pairing, crew dissolution, 1-click machine transfer, building lock protection & progression persistence', () => {
+test('69. Unique 1x crew cards without duplicates: auto-assignment, strict 1:1 locking, auto-release on delete or category change, DB dedupe, no ×N badge, and active-only CardsView gallery', () => {
   const mkReal = (id, category, brand = 'CAT', createdAt = 1000) =>
     normalizeMachineRecord({
       id,
@@ -10434,7 +10435,7 @@ test('69. Round-Robin auto-pairing, crew dissolution, 1-click machine transfer, 
       createdAt,
     });
 
-  // 1. Round-Robin: 3 excavators + 3 dump trucks + 1 loader unlocks BOTH Výkopová dvojka AND Nakladacia čata
+  // 1. No duplicates (max 1x per cardId): 3 excavators + 3 dump trucks + 1 loader -> 1x Výkopová dvojka + 1x Nakladacia čata (never ×2/×3!)
   const fleet = [
     mkReal('b1', 'Bagre', 'CAT', 1001),
     mkReal('b2', 'Bagre', 'JCB', 1002),
@@ -10445,183 +10446,141 @@ test('69. Round-Robin auto-pairing, crew dissolution, 1-click machine transfer, 
     mkReal('n1', 'Nakladače', 'Tatra', 1007),
   ];
 
-  const rrCrews = autoPairFreeMachines(fleet, []);
-  const vykopCrews = rrCrews.filter((c) => c.cardId === 'vykopova-dvojka');
-  const nakladCrews = rrCrews.filter((c) => c.cardId === 'nakladacia-cata');
-  assert.equal(vykopCrews.length, 2, 'Round-Robin should form 2 copies of Výkopová dvojka');
-  assert.equal(nakladCrews.length, 1, 'Round-Robin must unlock Nakladacia čata in Round 1');
+  const assignedCrews = autoPairFreeMachines(fleet, []);
+  const vykopCrews = assignedCrews.filter((c) => c.cardId === 'vykopova-dvojka');
+  const nakladCrews = assignedCrews.filter((c) => c.cardId === 'nakladacia-cata');
+  assert.equal(vykopCrews.length, 1, 'Výkopová dvojka must be assigned at most 1x (no duplicates)');
+  assert.equal(nakladCrews.length, 1, 'Extra dump truck stays free and unlocks Nakladacia čata 1x');
+  assert.equal(assignedCrews.length, 2);
 
-  // Strict 1:1 invariant: no machine ID appears more than once across all crews
-  const allUsedIds = rrCrews.flatMap((c) => c.machineIds);
+  // Strict 1:1 invariant: locked machine IDs are unique (only 4 locked, remaining 2 excavators + 1 dump truck stay free)
+  const allUsedIds = assignedCrews.flatMap((c) => c.machineIds);
   assert.equal(new Set(allUsedIds).size, allUsedIds.length);
-  assert.equal(allUsedIds.length, 6);
+  assert.equal(allUsedIds.length, 4);
 
-  // 2. Existing manual & building-assigned crews stay untouched during Round-Robin auto-pairing
-  const lockedManualCrew = {
-    id: 'crew-manual-locked',
+  // 2. Legacy/stored duplicate cards for the same cardId are deduplicated in both validateStrictCrews and normalizeProgressionState
+  const legacyDuplicateCrews = [
+    {
+      id: 'crew-vykopova-dvojka-1',
+      cardId: 'vykopova-dvojka',
+      machineIds: ['b1', 's1'],
+      assignedBuildingId: null,
+    },
+    {
+      id: 'crew-vykopova-dvojka-2',
+      cardId: 'vykopova-dvojka',
+      machineIds: ['b2', 's2'], // duplicate cardId -> must be dropped!
+      assignedBuildingId: null,
+    },
+  ];
+  const dedupedWithMachines = validateStrictCrews(legacyDuplicateCrews, fleet);
+  assert.equal(dedupedWithMachines.length, 1);
+  assert.equal(dedupedWithMachines[0].id, 'crew-vykopova-dvojka-1');
+
+  const dedupedDbNoMachines = normalizeProgressionState({ crews: legacyDuplicateCrews });
+  assert.equal(dedupedDbNoMachines.crews.length, 1);
+  assert.equal(dedupedDbNoMachines.crews[0].cardId, 'vykopova-dvojka');
+
+  const dedupedDbWithMachines = normalizeProgressionState(
+    { crews: legacyDuplicateCrews },
+    fleet
+  );
+  assert.equal(dedupedDbWithMachines.crews.length, 1);
+
+  // Cannot manually assign a 2nd copy of an already-active card
+  const dupAssignRes = assignOrMoveMachineToCard(assignedCrews, fleet, {
     cardId: 'vykopova-dvojka',
-    machineIds: ['b3', 's3'],
-    assignedBuildingId: 'detske-ihrisko',
-    manual: true,
-    createdAt: 500,
-  };
-  const preservedCrews = autoPairFreeMachines(fleet, [lockedManualCrew]);
-  const keptLocked = preservedCrews.find((c) => c.id === 'crew-manual-locked');
-  assert.ok(keptLocked);
-  assert.deepEqual(keptLocked.machineIds, ['b3', 's3']);
-  assert.equal(keptLocked.assignedBuildingId, 'detske-ihrisko');
-  assert.equal(keptLocked.manual, true);
-  // Since Výkopová dvojka already has 1 copy, Round 1 unlocks Nakladacia čata first
-  assert.equal(
-    preservedCrews.filter((c) => c.cardId === 'nakladacia-cata').length,
-    1
-  );
-
-  // 3. Dissolving a free crew releases its machines; dissolving a building-locked crew is refused
-  assert.equal(isCrewLockedOnBuilding(keptLocked), true);
-  const blockedDissolve = dissolveCrew(preservedCrews, 'crew-manual-locked');
-  assert.equal(blockedDissolve.ok, false);
-  assert.equal(blockedDissolve.reason, 'locked_on_building');
-  assert.equal(blockedDissolve.buildingId, 'detske-ihrisko');
-  assert.equal(blockedDissolve.crews.length, preservedCrews.length);
-
-  const freeNakladCrew = preservedCrews.find((c) => c.cardId === 'nakladacia-cata');
-  assert.equal(isCrewLockedOnBuilding(freeNakladCrew), false);
-  const okDissolve = dissolveCrew(preservedCrews, freeNakladCrew.id);
-  assert.equal(okDissolve.ok, true);
-  assert.equal(okDissolve.freedMachineIds.length, 2);
-  assert.equal(
-    okDissolve.crews.some((c) => c.id === freeNakladCrew.id),
-    false
-  );
-
-  // excludedMachineIds keeps dissolved machines free until user reassigns them
-  const afterHeldAutoPair = autoPairFreeMachines(fleet, okDissolve.crews, [], {
-    excludedMachineIds: okDissolve.freedMachineIds,
+    slotIndex: 0,
+    machineId: 'b3',
   });
-  assert.equal(
-    afterHeldAutoPair.some((c) => c.cardId === 'nakladacia-cata'),
-    false
-  );
+  assert.equal(dupAssignRes.ok, false);
+  assert.equal(dupAssignRes.reason, 'card_already_active');
 
-  // 4. 1-click move from another free crew & strict 1:1 transfer
+  // 3. Strict 1:1 locking + automatic release of remaining paired machine on delete OR category change
   const tightPool = [
     mkReal('tb1', 'Bagre', 'CAT', 2001),
     mkReal('ts1', 'Sklápače', 'CAT', 2002),
     mkReal('tn1', 'Nakladače', 'Volvo', 2003),
   ];
-  const initialTightCrews = autoPairFreeMachines(tightPool, []);
-  assert.equal(initialTightCrews.length, 1);
-  assert.equal(initialTightCrews[0].cardId, 'vykopova-dvojka');
+  const lockedInitial = autoPairFreeMachines(tightPool, []);
+  assert.equal(lockedInitial.length, 1);
+  assert.equal(lockedInitial[0].cardId, 'vykopova-dvojka');
+  assert.deepEqual(lockedInitial[0].machineIds, ['tb1', 'ts1']);
 
-  // Slot 1 of Nakladacia čata (Sklápač) shows ts1 as movable from Výkopová dvojka
-  const candidatesBeforeMove = getSlotCandidatesForCard(
-    'nakladacia-cata',
-    1,
-    tightPool,
-    initialTightCrews
-  );
-  assert.equal(candidatesBeforeMove.freeMachines.length, 0);
-  assert.equal(candidatesBeforeMove.movableFromFreeCrews.length, 1);
-  assert.equal(candidatesBeforeMove.movableFromFreeCrews[0].machine.id, 'ts1');
-  assert.equal(
-    candidatesBeforeMove.movableFromFreeCrews[0].sourceCard.id,
-    'vykopova-dvojka'
-  );
-  assert.equal(candidatesBeforeMove.lockedOnBuilding.length, 0);
+  // 3a. Deleting locked excavator tb1 drops Výkopová dvojka and frees ts1 -> automatically unlocks Nakladacia čata!
+  const afterDelete = [tightPool[1], tightPool[2]]; // ts1 + tn1
+  assert.deepEqual(validateStrictCrews(lockedInitial, afterDelete), []);
+  const rePairedAfterDelete = autoPairFreeMachines(afterDelete, lockedInitial);
+  assert.equal(rePairedAfterDelete.length, 1);
+  assert.equal(rePairedAfterDelete[0].cardId, 'nakladacia-cata');
+  assert.deepEqual(rePairedAfterDelete[0].machineIds, ['tn1', 'ts1']);
 
-  // 1-click move of ts1 into Nakladacia čata dissolves Výkopová dvojka and completes Nakladacia čata!
-  const moveRes = assignOrMoveMachineToCard(initialTightCrews, tightPool, {
-    cardId: 'nakladacia-cata',
-    slotIndex: 1,
-    machineId: 'ts1',
-  });
-  assert.equal(moveRes.ok, true);
-  assert.equal(moveRes.completed, true);
-  assert.equal(moveRes.movedFromCrew?.cardId, 'vykopova-dvojka');
-  assert.equal(moveRes.createdCrew?.cardId, 'nakladacia-cata');
-  assert.equal(moveRes.createdCrew?.manual, true);
-  assert.deepEqual(moveRes.createdCrew?.machineIds, ['tn1', 'ts1']);
-  assert.deepEqual(moveRes.freedMachineIds, ['tb1']);
-  assert.equal(moveRes.crews.length, 1);
-  assert.equal(moveRes.crews[0].cardId, 'nakladacia-cata');
-
-  // 5. Machine inside a building-locked crew CANNOT be moved and appears in lockedOnBuilding
-  const lockedCrews = assignCrewToBuilding(
-    moveRes.crews,
-    moveRes.crews[0].id,
-    'nova-dialnica'
-  );
-  const candidatesWhenLocked = getSlotCandidatesForCard(
-    'vykopova-dvojka',
-    1,
-    tightPool,
-    lockedCrews
-  );
-  assert.equal(candidatesWhenLocked.movableFromFreeCrews.length, 0);
-  assert.equal(candidatesWhenLocked.lockedOnBuilding.length, 1);
-  assert.equal(candidatesWhenLocked.lockedOnBuilding[0].machine.id, 'ts1');
-  assert.equal(
-    candidatesWhenLocked.lockedOnBuilding[0].assignedBuildingId,
-    'nova-dialnica'
-  );
-
-  const blockedMove = assignOrMoveMachineToCard(lockedCrews, tightPool, {
-    cardId: 'vykopova-dvojka',
-    slotIndex: 1,
-    machineId: 'ts1',
-  });
-  assert.equal(blockedMove.ok, false);
-  assert.equal(blockedMove.reason, 'locked_on_building');
-  assert.equal(blockedMove.buildingId, 'nova-dialnica');
-
-  // 6. Assigning a free machine (Priradiť) creates a valid 1:1 crew
-  const assignFreePool = [
-    mkReal('fb1', 'Bagre', 'CAT', 3001),
-    mkReal('fs1', 'Sklápače', 'CAT', 3002),
+  // 3b. Changing category of locked excavator tb1 to Traktory breaks Výkopová dvojka and frees ts1 -> unlocks Nakladacia čata!
+  const afterCategoryChange = [
+    mkReal('tb1', 'Traktory', 'CAT', 2001),
+    tightPool[1], // ts1
+    tightPool[2], // tn1
   ];
-  const freeAssignRes = assignOrMoveMachineToCard([], assignFreePool, {
-    cardId: 'vykopova-dvojka',
-    slotIndex: 1,
-    machineId: 'fs1',
-  });
-  assert.equal(freeAssignRes.ok, true);
-  assert.equal(freeAssignRes.completed, true);
-  assert.equal(freeAssignRes.movedFromCrew, null);
-  assert.equal(freeAssignRes.createdCrew?.brandBonus, true);
-  assert.deepEqual(freeAssignRes.createdCrew?.machineIds, ['fb1', 'fs1']);
-
-  // 7. normalizeProgressionState preserves manual flag & heldFreeMachineIds (pruning used IDs)
-  const normProg = normalizeProgressionState(
-    {
-      crews: moveRes.crews,
-      heldFreeMachineIds: ['tb1', 'ts1', 'tb1'], // ts1 is used in crew -> must be pruned
-    },
-    tightPool
+  assert.deepEqual(validateStrictCrews(lockedInitial, afterCategoryChange), []);
+  const rePairedAfterCategoryChange = autoPairFreeMachines(
+    afterCategoryChange,
+    lockedInitial
   );
-  assert.equal(normProg.crews[0].manual, true);
-  assert.deepEqual(normProg.heldFreeMachineIds, ['tb1']);
+  assert.equal(rePairedAfterCategoryChange.length, 1);
+  assert.equal(rePairedAfterCategoryChange[0].cardId, 'nakladacia-cata');
+  assert.deepEqual(rePairedAfterCategoryChange[0].machineIds, ['tn1', 'ts1']);
 
-  // 8. UI wiring checks in CardsView.jsx & App.jsx + api/identify.js untouched
+  // 4. Dissolving a building-locked crew stays blocked; dissolving a free crew frees its machines
+  const buildingLocked = assignCrewToBuilding(
+    lockedInitial,
+    lockedInitial[0].id,
+    'detske-ihrisko'
+  );
+  assert.equal(isCrewLockedOnBuilding(buildingLocked[0]), true);
+  const blockedDissolve = dissolveCrew(buildingLocked, buildingLocked[0].id);
+  assert.equal(blockedDissolve.ok, false);
+  assert.equal(blockedDissolve.reason, 'locked_on_building');
+
+  const okDissolve = dissolveCrew(lockedInitial, lockedInitial[0].id);
+  assert.equal(okDissolve.ok, true);
+  assert.deepEqual(okDissolve.freedMachineIds, ['tb1', 'ts1']);
+
+  // 5. summarizeCrewCardsForGarage exposes single active crew & lockedMachines (count 0 or 1)
+  const summaries = summarizeCrewCardsForGarage(fleet, assignedCrews, [], { autoPair: false });
+  const unlockedItems = summaries.filter((s) => s.unlocked);
+  assert.equal(unlockedItems.length, 2);
+  for (const item of summaries) {
+    assert.ok(item.count === 0 || item.count === 1);
+    assert.ok(item.crews.length <= 1);
+  }
+  const vykopSummary = summaries.find((s) => s.card.id === 'vykopova-dvojka');
+  assert.equal(vykopSummary.lockedMachines.length, 2);
+  assert.equal(vykopSummary.crew?.cardId, 'vykopova-dvojka');
+
+  // 6. UI checks: CollectibleCard removes ×N count badge; CardsView hides unacquired cards, shows empty state & locked machines detail
+  const cardCompSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CollectibleCard.jsx'),
+    'utf8'
+  );
+  assert.ok(!cardCompSrc.includes('data-card-count'), 'CollectibleCard must not render copy count badge');
+  assert.ok(!cardCompSrc.includes('×{displayCount}'), 'CollectibleCard must not show ×N badge');
+  assert.match(cardCompSrc, /data-card-brand-bonus="true"/);
+
   const cardsViewSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CardsView.jsx'),
     'utf8'
   );
-  assert.match(cardsViewSrc, /Rozpustiť čatu/);
-  assert.match(cardsViewSrc, /Voľné stroje/);
-  assert.match(cardsViewSrc, /Priradiť/);
-  assert.match(cardsViewSrc, /Stroje v inej voľnej čate/);
-  assert.match(cardsViewSrc, /Presunúť sem/);
-  assert.match(cardsViewSrc, /Použité v:/);
-  assert.match(cardsViewSrc, /Zamknuté na stavbe/);
+  assert.match(cardsViewSrc, /cardSummaries\.filter\(\(item\) => item\.unlocked\)/);
+  assert.match(cardsViewSrc, /data-cards-empty-state="true"/);
+  assert.match(cardsViewSrc, /data-locked-machines-section="true"/);
+  assert.match(cardsViewSrc, /Zamknuté v karte/);
+  assert.match(cardsViewSrc, /Moja garáž \(\{unlockedCardsCount\}\)/);
+  assert.match(cardsViewSrc, /Náhľad všetkých odomknutých/);
 
-  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
-  assert.match(appSrc, /onDissolveCrew=\{handleDissolveCrew\}/);
-  assert.match(appSrc, /onAssignOrMoveMachine=\{handleAssignOrMoveMachine\}/);
-  assert.match(appSrc, /onAutoPairFree=\{handleAutoPairFreeCrews\}/);
-
+  // 7. api/identify.js remains untouched and compliant with mandatory project rules
   const identifySrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
   assert.ok(!identifySrc.includes('firebase-admin'));
   assert.match(identifySrc, /thinkingLevel:\s*'low'/);
 });
+
 
