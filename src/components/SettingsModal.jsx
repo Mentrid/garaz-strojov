@@ -29,6 +29,8 @@ export default function SettingsModal({
   testFileUploadFeatureEnabled = false,
   allowFileUpload = false,
   onToggleAllowFileUpload,
+  cardsStudioAvailable = false,
+  onOpenCardsStudio = null,
   onClose,
   onSetTheme,
   onGoogleLogin,
@@ -487,6 +489,35 @@ export default function SettingsModal({
                 />
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Skrytý admin/dev vstup do Štúdia kariet a promptov */}
+        {cardsStudioAvailable && typeof onOpenCardsStudio === 'function' && (
+          <div
+            data-admin-cards-studio-box="true"
+            className="bg-app border-2 border-[#d6b779]/60 rounded-[18px] p-3.5 flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <div className="text-[0.72rem] font-black text-brand-yellow uppercase tracking-[0.04em]">
+                Admin / Dev nástroj
+              </div>
+              <div className="text-[0.86rem] font-extrabold text-ink leading-[1.28] mt-0.5">
+                Štúdio kariet a promptov
+              </div>
+              <p className="m-0 mt-0.5 text-[0.72rem] font-bold text-muted leading-[1.3]">
+                Kontrola grafiky v public/cards/, editácia promptov a generátor pre Antigravity.
+              </p>
+            </div>
+            <button
+              id="btn-open-cards-studio"
+              type="button"
+              data-btn-open-cards-studio="settings"
+              onClick={onOpenCardsStudio}
+              className="px-3 py-2 rounded-[14px] bg-[#3A2E25] border border-[#E5C170] text-[#FFF6E0] text-[0.78rem] font-black shrink-0 cursor-pointer active:translate-y-[1px]"
+            >
+              🎨 Otvoriť
+            </button>
           </div>
         )}
 

@@ -103,6 +103,7 @@ import {
   isTestFileUploadFeatureAvailable,
   readAllowFileUploadPreference,
   writeAllowFileUploadPreference,
+  isCardsStudioAvailable,
 } from './utils/featureFlags.js';
 
 import Header from './components/Header.jsx';
@@ -129,6 +130,7 @@ import SplashScreen from './components/SplashScreen.jsx';
 import SvgIcon from './components/SvgIcon.jsx';
 
 const MapModal = lazy(() => import('./components/MapModal.jsx'));
+const CardsStudioView = lazy(() => import('./components/CardsStudioView.jsx'));
 
 function formatCameraAccessError(err) {
   const name = err?.name || '';
@@ -3644,6 +3646,16 @@ export default function App() {
   // =========================================================
   const activeUser = auth.currentUser || currentUser;
   const activeUid = activeUser?.uid || null;
+  const cardsStudioAvailable = isCardsStudioAvailable({ user: activeUser });
+
+  const handleOpenCardsStudio = useCallback(() => {
+    if (!cardsStudioAvailable) return;
+    triggerHaptic(18);
+    setSettingsModalOpen(false);
+    setDraft(null);
+    draftRef.current = null;
+    setScreen('cards-studio');
+  }, [cardsStudioAvailable]);
 
   const { garageMachines, yellowMachines } = useMemo(
     () => partitionGarageMachines(machines),
@@ -3904,6 +3916,7 @@ export default function App() {
           machine={activeMachine}
           isOnline={isOnline}
           reidentifying={reidentifyingMachineId === activeMachine.id}
+          onOpenCardsStudio={cardsStudioAvailable ? handleOpenCardsStudio : null}
           onBack={handleBackFromDetail}
           onOpenLightbox={(m, idx = 0) => {
             setLightboxInitialIndex(idx);
@@ -4085,6 +4098,20 @@ export default function App() {
       );
     }
 
+    if (screen === 'cards-studio' && cardsStudioAvailable) {
+      return (
+        <Suspense
+          fallback={
+            <main className="flex-1 flex items-center justify-center text-sm font-extrabold text-muted">
+              Načítavam Štúdio kariet...
+            </main>
+          }
+        >
+          <CardsStudioView onBack={handleGoHome} onToast={showToast} />
+        </Suspense>
+      );
+    }
+
     if (screen === 'cards') {
       return (
         <CardsView
@@ -4199,6 +4226,8 @@ export default function App() {
           testFileUploadFeatureEnabled={testFileUploadFeatureEnabled}
           allowFileUpload={allowFileUpload}
           onToggleAllowFileUpload={handleToggleAllowFileUpload}
+          cardsStudioAvailable={cardsStudioAvailable}
+          onOpenCardsStudio={cardsStudioAvailable ? handleOpenCardsStudio : null}
           onClose={handleSettingsClose}
           onSetTheme={(nextTheme) => setTheme(nextTheme)}
           onGoogleLogin={handleGoogleSignIn}

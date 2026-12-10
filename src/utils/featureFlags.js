@@ -165,3 +165,33 @@ export function resolveSimulatedCapacityState(baseCapacityState, mode = 'default
   };
 }
 
+/**
+ * Skrytý admin/dev prístup do „Štúdia kariet a promptov“ (`CardsStudioView`).
+ * Bežný používateľ ani dieťa ho nikde neuvidia — zobrazí sa iba:
+ * - v lokálnom vývojovom režime (`import.meta.env.DEV === true`),
+ * - pre admin účet (`ipistej@gmail.com`),
+ * - alebo pri explicitnej env premennej `VITE_ENABLE_CARDS_STUDIO=true`.
+ */
+export const CARDS_STUDIO_ADMIN_EMAILS = Object.freeze(['ipistej@gmail.com']);
+
+export function isCardsStudioAvailable({
+  user = null,
+  env = import.meta?.env,
+} = {}) {
+  const rawFlag = env?.VITE_ENABLE_CARDS_STUDIO;
+  if (typeof rawFlag === 'string') {
+    const clean = rawFlag.trim().toLowerCase();
+    if (clean === 'false' || clean === '0' || clean === 'off') {
+      return false;
+    }
+    if (clean === 'true' || clean === '1' || clean === 'on') {
+      return true;
+    }
+  }
+  if (env?.DEV === true) {
+    return true;
+  }
+  const email =
+    typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+  return Boolean(email && CARDS_STUDIO_ADMIN_EMAILS.includes(email));
+}

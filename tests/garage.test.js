@@ -173,7 +173,19 @@ import {
   readCapacitySimulationMode,
   writeCapacitySimulationMode,
   resolveSimulatedCapacityState,
+  isCardsStudioAvailable,
 } from '../src/utils/featureFlags.js';
+import {
+  CARDS_STUDIO_STORAGE_KEY,
+  DEFAULT_STUDIO_PROMPTS,
+  buildStudioItems,
+  generateAntigravityPrompt,
+  readCardsStudioStorage,
+  writeCardsStudioStorage,
+  exportStudioDataJson,
+  parseStudioImportJson,
+  exportStudioItemsMarkdown,
+} from '../src/utils/cardsStudio.js';
 import identifyHandler, {
   DAILY_LIMIT,
   ESCALATION_CONFIDENCE_THRESHOLD,
@@ -10582,5 +10594,245 @@ test('69. Unique 1x crew cards without duplicates: auto-assignment, strict 1:1 l
   assert.ok(!identifySrc.includes('firebase-admin'));
   assert.match(identifySrc, /thinkingLevel:\s*'low'/);
 });
+
+test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, buildStudioItems live disk sync, missing art/medallions & orphan detection, Antigravity prompt generator, JSON/MD export-import, and admin-only access', () => {
+  // 1. Scan real public/cards/ directory to build live manifest matching vite.config.js plugin output
+  const cardsRoot = path.join(rootDir, 'public/cards');
+  const folders = ['art', 'trophies', 'buildings', 'frames', 'medallions'];
+  const liveFiles = [];
+  for (const folder of folders) {
+    const dir = path.join(cardsRoot, folder);
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || entry.name.startsWith('.')) continue;
+      const stat = fs.statSync(path.join(dir, entry.name));
+      liveFiles.push({
+        path: `/cards/${folder}/${entry.name}`,
+        name: entry.name,
+        folder,
+        sizeBytes: stat.size,
+      });
+    }
+  }
+
+  // 2. Verify all 25 known code items (11 crews + 5 trophies + 9 buildings) have default Flow & Nano Banana 3 prompts
+  for (const card of [...CREW_CARDS, ...TROPHY_CARDS, ...BUILDINGS]) {
+    assert.ok(
+      DEFAULT_STUDIO_PROMPTS[card.id]?.shortScene?.length > 15,
+      `Missing default shortScene for ${card.id}`
+    );
+    assert.ok(
+      DEFAULT_STUDIO_PROMPTS[card.id]?.fullPrompt?.length > 40,
+      `Missing default fullPrompt for ${card.id}`
+    );
+  }
+
+  // 3. buildStudioItems against live disk manifest + custom draft + prompt override
+  const customDrafts = [
+    {
+      id: 'draft-mostna-cata',
+      name: 'Mostná čata',
+      draftKind: 'crew',
+      rarity: 'gold',
+      description: 'Žeriav a domiešavač stavajú most.',
+      expectedArtPath: '/cards/art/bridge_crew.webp',
+      slots: [
+        {
+          id: 'zeriav',
+          label: 'Žeriav',
+          subcategoryIds: ['sub-zeriavy-plosiny'],
+          medallion: '/cards/medallions/zeriav.png',
+        },
+        {
+          id: 'mostny-special',
+          label: 'Mostný špeciál',
+          subcategoryIds: ['sub-specialne-stroje'],
+          medallion: '/cards/medallions/neexistujuci-medailon.png',
+        },
+      ],
+    },
+  ];
+  const promptOverrides = {
+    'vykopova-dvojka': {
+      shortScene: 'Vlastná upravená scéna pre Výkopovú dvojku.',
+    },
+  };
+
+  const liveStudio = buildStudioItems({
+    crewCards: CREW_CARDS,
+    trophyCards: TROPHY_CARDS,
+    buildings: BUILDINGS,
+    categories: ALL_SUBCATEGORIES,
+    fileManifest: { files: liveFiles },
+    customDrafts,
+    promptOverrides,
+  });
+
+  // 11 crews + 5 trophies + 9 buildings = 25 inCode items + 1 custom draft = 26 total
+  assert.equal(liveStudio.summary.totalInCode, 25);
+  assert.equal(liveStudio.summary.totalDrafts, 1);
+  assert.equal(liveStudio.items.length, 26);
+
+  // All 11 crew cards exist on disk and have zero missing medallions
+  const studioCrews = liveStudio.items.filter((i) => i.kind === 'crew');
+  assert.equal(studioCrews.length, 11);
+  assert.equal(
+    studioCrews.every((c) => c.inCode && c.artExists && c.missingMedallions.length === 0),
+    true
+  );
+
+  // Override applied cleanly
+  const vykopItem = liveStudio.items.find((i) => i.id === 'vykopova-dvojka');
+  assert.equal(vykopItem.shortScene, 'Vlastná upravená scéna pre Výkopovú dvojku.');
+  assert.equal(vykopItem.hasCustomPromptOverride, true);
+  assert.ok(vykopItem.artFileInfo.sizeBytes > 0);
+
+  // Custom draft reports inCode: false, artExists: false, and detects missing medallion
+  const draftItem = liveStudio.items.find((i) => i.id === 'draft-mostna-cata');
+  assert.ok(draftItem);
+  assert.equal(draftItem.inCode, false);
+  assert.equal(draftItem.kind, 'draft');
+  assert.equal(draftItem.artExists, false);
+  assert.deepEqual(draftItem.missingMedallions, [
+    '/cards/medallions/neexistujuci-medailon.png',
+  ]);
+
+  // Live disk orphan detection catches unused rescue medallions (hasici.png / sanitka.png)
+  const orphanPaths = liveStudio.orphanFiles.map((f) => f.path);
+  assert.ok(
+    orphanPaths.includes('/cards/medallions/hasici.png'),
+    'Unused hasici.png must be flagged in orphanFiles'
+  );
+  assert.ok(
+    orphanPaths.includes('/cards/medallions/sanitka.png'),
+    'Unused sanitka.png must be flagged in orphanFiles'
+  );
+
+  // 4. Synthetic manifest test: missing crew art + missing medallion + synthetic orphan
+  const syntheticManifest = liveFiles.filter(
+    (f) =>
+      f.path !== '/cards/art/excavation_duo.webp' &&
+      f.path !== '/cards/medallions/bager.png'
+  );
+  syntheticManifest.push({
+    path: '/cards/art/unused_test_card.webp',
+    name: 'unused_test_card.webp',
+    folder: 'art',
+    sizeBytes: 123456,
+  });
+
+  const synthStudio = buildStudioItems({
+    crewCards: CREW_CARDS,
+    trophyCards: TROPHY_CARDS,
+    buildings: BUILDINGS,
+    categories: ALL_SUBCATEGORIES,
+    fileManifest: { files: syntheticManifest },
+  });
+  const synthVykop = synthStudio.items.find((i) => i.id === 'vykopova-dvojka');
+  assert.equal(synthVykop.artExists, false);
+  assert.deepEqual(synthVykop.missingMedallions, ['/cards/medallions/bager.png']);
+  assert.ok(
+    synthStudio.orphanFiles.some((f) => f.path === '/cards/art/unused_test_card.webp')
+  );
+
+  // 5. generateAntigravityPrompt includes selected items, orphan files (for audit), and mandatory api/identify.js rules
+  const draftPrompt = generateAntigravityPrompt([draftItem], 'add_drafts_to_code');
+  assert.match(draftPrompt, /Mostná čata/);
+  assert.match(draftPrompt, /draft-mostna-cata/);
+  assert.match(draftPrompt, /api\/identify\.js/);
+  assert.match(draftPrompt, /firebase-admin/);
+  assert.match(draftPrompt, /thinkingLevel:\s*'low'/);
+
+  const auditPrompt = generateAntigravityPrompt(
+    [synthVykop],
+    'audit_missing_assets',
+    { orphanFiles: synthStudio.orphanFiles }
+  );
+  assert.match(auditPrompt, /unused_test_card\.webp/);
+  assert.match(auditPrompt, /bager\.png/);
+
+  // 6. Storage + JSON export/import + Markdown export round-trip
+  const memMap = new Map();
+  const mockStorage = {
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, String(v)),
+  };
+  writeCardsStudioStorage({ customDrafts, promptOverrides }, mockStorage);
+  assert.ok(memMap.has(CARDS_STUDIO_STORAGE_KEY));
+  const readBack = readCardsStudioStorage(mockStorage);
+  assert.equal(readBack.customDrafts.length, 1);
+  assert.equal(
+    readBack.promptOverrides['vykopova-dvojka'].shortScene,
+    'Vlastná upravená scéna pre Výkopovú dvojku.'
+  );
+
+  const exportedJson = exportStudioDataJson({ customDrafts, promptOverrides });
+  const imported = parseStudioImportJson(exportedJson, ALL_SUBCATEGORIES);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.data.customDrafts.length, 1);
+  assert.equal(imported.data.customDrafts[0].id, 'draft-mostna-cata');
+
+  const exportedMd = exportStudioItemsMarkdown(liveStudio);
+  assert.match(exportedMd, /# Štúdio kariet a promptov/);
+  assert.match(exportedMd, /Výkopová dvojka/);
+  assert.match(exportedMd, /hasici\.png/);
+
+  // 7. Admin/Dev gating via isCardsStudioAvailable (hidden from regular users & kids in production)
+  assert.equal(
+    isCardsStudioAvailable({ user: null, env: { DEV: false } }),
+    false
+  );
+  assert.equal(
+    isCardsStudioAvailable({
+      user: { email: 'dieta@example.com' },
+      env: { DEV: false },
+    }),
+    false
+  );
+  assert.equal(
+    isCardsStudioAvailable({
+      user: { email: 'ipistej@gmail.com' },
+      env: { DEV: false },
+    }),
+    true
+  );
+  assert.equal(
+    isCardsStudioAvailable({ user: null, env: { DEV: true } }),
+    true
+  );
+  assert.equal(
+    isCardsStudioAvailable({
+      user: { email: 'ipistej@gmail.com' },
+      env: { DEV: true, VITE_ENABLE_CARDS_STUDIO: 'false' },
+    }),
+    false
+  );
+
+  // 8. Verify vite.config.js virtual:cards-manifest plugin uses node:fs (no import.meta.glob on /public) & UI wiring
+  const viteCfgSrc = fs.readFileSync(path.join(rootDir, 'vite.config.js'), 'utf8');
+  assert.match(viteCfgSrc, /virtual:cards-manifest/);
+  assert.match(viteCfgSrc, /node:fs/);
+  assert.ok(!viteCfgSrc.includes('import.meta.glob'));
+
+  const studioViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsStudioView.jsx'),
+    'utf8'
+  );
+  assert.match(studioViewSrc, /from 'virtual:cards-manifest'/);
+  assert.match(studioViewSrc, /Krátka scéna \(Google Flow\)/);
+  assert.match(studioViewSrc, /Plný prompt \(Nano Banana 3\)/);
+  assert.match(studioViewSrc, /Generátor pre Antigravity/);
+
+  const diagSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+    'utf8'
+  );
+  assert.match(diagSrc, /Štúdio kariet/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /screen === 'cards-studio' && cardsStudioAvailable/);
+  assert.match(appSrc, /<CardsStudioView/);
+});
+
 
 

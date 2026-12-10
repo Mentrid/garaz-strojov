@@ -509,6 +509,7 @@ export default function MachineDetailModal({
   onReidentify,
   onDelete,
   onDeleteEntry,
+  onOpenCardsStudio = null,
 }) {
   const entries = getMachineEntries(machine);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -1305,6 +1306,7 @@ export default function MachineDetailModal({
           <AiDiagnosticsPanel
             source={activeEntry?.aiDiagnostics || machine?.aiDiagnostics}
             resetKey={`${machine.id}-${activeEntry?.id || safeIndex}`}
+            onOpenCardsStudio={onOpenCardsStudio}
           />
 
           <div className="flex items-center justify-between flex-wrap gap-2 pt-0.5">

@@ -29,6 +29,7 @@ export default function AiDiagnosticsPanel({
   source,
   resetKey = '',
   className = '',
+  onOpenCardsStudio = null,
 }) {
   const [open, setOpen] = useState(false);
 
@@ -683,6 +684,22 @@ export default function AiDiagnosticsPanel({
                 </div>
               );
             })()}
+
+          {typeof onOpenCardsStudio === 'function' && (
+            <div className="pt-2 border-t border-elevated/80 flex items-center justify-between gap-2">
+              <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                Admin / Dev nástroj
+              </span>
+              <button
+                type="button"
+                data-btn-open-cards-studio="diagnostics"
+                onClick={onOpenCardsStudio}
+                className="px-2.5 py-1 rounded-full bg-[#3A2E25] border border-[#E5C170]/85 text-[#FFF6E0] text-[0.7rem] font-black cursor-pointer active:translate-y-[1px]"
+              >
+                🎨 Štúdio kariet
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
