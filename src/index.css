@@ -470,48 +470,75 @@
   }
 }
 
-/* Pomocné triedy pre vedľajšie obrazovky (SubcategoriesView) — zjemnené bez agresívneho lesku */
-.card-3d-glossy {
-  border: 1.5px solid rgba(255, 255, 255, 0.36);
-  border-bottom: 4px solid rgba(0, 0, 0, 0.22);
-  transition: transform 0.14s ease, filter 0.15s ease, box-shadow 0.14s ease;
+/* Navigačné pilulky a prázdne podkategórie (SubcategoriesView — Modern Bento UI) */
+.bento-back-pill {
+  background: rgba(255, 253, 248, 0.9);
+  border: 1px solid rgba(168, 146, 114, 0.3);
+  color: #1e293b;
+  box-shadow: 0 2px 8px rgba(30, 41, 59, 0.06);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.card-3d-glossy:hover {
-  filter: brightness(1.02);
+.bento-back-pill:hover {
+  background: rgba(255, 253, 248, 1);
 }
 
-.card-3d-glossy:active:not(:disabled) {
-  transform: translateY(2px);
+.bento-back-pill:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 3px rgba(30, 41, 59, 0.05);
 }
 
-.card-gloss-sheen {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.18) 0%,
-    rgba(255, 255, 255, 0) 60%
-  );
+[data-theme='dark'] .bento-back-pill {
+  background: rgba(30, 41, 59, 0.8);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #f8fafc;
+  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.28);
 }
 
-.card-title-shadow {
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+[data-theme='dark'] .bento-back-pill:hover {
+  background: rgba(51, 65, 85, 0.86);
 }
 
-.btn-3d-cta-pill {
-  border-radius: 9999px;
-  background: linear-gradient(135deg, #ff7043 0%, #f4511e 100%);
-  border: 1.5px solid rgba(255, 255, 255, 0.3);
-  border-bottom: 4px solid #c63a11;
-  color: #ffffff;
-  box-shadow:
-    0 12px 26px -4px rgba(244, 81, 30, 0.44),
-    0 4px 10px rgba(15, 23, 42, 0.14);
-  transition: transform 0.14s ease, border-bottom-width 0.12s ease, box-shadow 0.14s ease;
+.bento-group-pill {
+  border-width: 1.5px;
+  border-style: solid;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 
-.btn-3d-cta-pill:active:not(:disabled) {
-  transform: translateY(2px);
-  border-bottom-width: 2px;
+[data-theme='dark'] .bento-group-pill {
+  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.26);
+}
+
+.bento-tile-empty {
+  background-color: rgba(255, 255, 255, 0.55);
+  border: 1.5px dashed rgba(100, 116, 139, 0.34);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.bento-tile-empty:hover {
+  background-color: rgba(255, 255, 255, 0.72);
+  border-color: rgba(100, 116, 139, 0.5);
+}
+
+.bento-tile-empty:active:not(:disabled) {
+  transform: translateY(1.5px);
+}
+
+[data-theme='dark'] .bento-tile-empty {
+  background-color: rgba(30, 41, 59, 0.45);
+  border-color: rgba(148, 163, 184, 0.28);
+  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.18);
+}
+
+[data-theme='dark'] .bento-tile-empty:hover {
+  background-color: rgba(30, 41, 59, 0.62);
+  border-color: rgba(148, 163, 184, 0.42);
 }
 
 /* Skrytie scrollbarov na mobilných zónach */
