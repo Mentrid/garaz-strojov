@@ -686,31 +686,33 @@
   aspect-ratio: 2 / 3;
   flex-shrink: 0;
   container-type: inline-size;
+  border-radius: 6.2cqw;
   box-shadow:
     0 8px 18px rgba(0, 0, 0, 0.34),
     0 2px 4px rgba(0, 0, 0, 0.22);
 }
 
 .collectible-card-title {
-  font-size: clamp(8.5px, 6.1cqw, 20px);
+  font-size: clamp(8.5px, 6.1cqw, 44px);
   padding-top: 0.35cqw;
-  text-shadow: 0 1px 0 rgba(255, 250, 235, 0.72);
+  text-shadow: 0 0.45cqw 0 rgba(255, 250, 235, 0.72);
 }
 
 .collectible-card-title--long {
-  font-size: clamp(7.5px, 5cqw, 16px);
+  font-size: clamp(7.5px, 5cqw, 36px);
 }
 
 .collectible-card-badge {
-  font-size: clamp(8.5px, 5.8cqw, 15px);
+  font-size: clamp(8.5px, 5.8cqw, 38px);
   padding: 1.6cqw 3.4cqw;
   min-width: 13cqw;
 }
 
 .collectible-card-brand-badge {
-  font-size: clamp(9px, 6cqw, 16px);
+  font-size: clamp(9px, 6cqw, 42px);
   width: 12.5cqw;
   height: 12.5cqw;
+  border-width: max(1.5px, 0.7cqw);
 }
 
 /* =========================================================
@@ -1038,3 +1040,65 @@
 [data-theme='light'] .bento-modal-close-pill:hover {
   background-color: #efe6d5;
 }
+
+/* Nenápadná lupa v pravom dolnom rohu pódia karty */
+.card-podium-zoom-hint {
+  background-color: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: rgba(255, 255, 255, 0.9);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+[data-theme='light'] .card-podium-zoom-hint {
+  background-color: rgba(255, 252, 245, 0.8);
+  border-color: rgba(148, 124, 88, 0.32);
+  color: #3a2918;
+}
+
+/* Celoobrazovkový Lightbox pre zberateľskú kartu */
+@keyframes cardLightboxOverlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cardLightboxZoomIn {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.card-lightbox-overlay {
+  animation: cardLightboxOverlayIn 0.2s ease-out both;
+}
+
+.card-lightbox-stage {
+  perspective: 1100px;
+  animation: cardLightboxZoomIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card-lightbox-3d {
+  transform-style: preserve-3d;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-lightbox-overlay,
+  .card-lightbox-stage {
+    animation: none;
+  }
+  .card-lightbox-3d {
+    transition: none;
+  }
+}
+

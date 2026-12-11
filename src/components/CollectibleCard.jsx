@@ -69,7 +69,7 @@ export default function CollectibleCard({
       data-card-rarity={rarity}
       data-card-frame={frameSrc}
       data-card-unlocked={isUnlocked ? 'true' : 'false'}
-      className={`collectible-card-shell relative block w-full aspect-[2/3] shrink-0 text-left rounded-[14px] overflow-hidden select-none bg-[#f5ecd9] ${
+      className={`collectible-card-shell relative block w-full aspect-[2/3] shrink-0 text-left overflow-hidden select-none bg-[#f5ecd9] ${
         interactive && typeof onClick === 'function'
           ? 'cursor-pointer transition-transform duration-150 active:scale-[0.97] hover:brightness-[1.02]'
           : ''
@@ -79,8 +79,9 @@ export default function CollectibleCard({
       {showArtPlaceholder ? (
         <div
           data-card-art-fallback="true"
-          className="absolute inset-[3.4%] w-[93.2%] h-[93.2%] rounded-[6px] pointer-events-none flex flex-col items-center justify-center text-center px-[8cqw] py-[22cqw]"
+          className="absolute inset-[3.4%] w-[93.2%] h-[93.2%] pointer-events-none flex flex-col items-center justify-center text-center px-[8cqw] py-[22cqw]"
           style={{
+            borderRadius: '3cqw',
             background:
               rarity === 'gold'
                 ? 'radial-gradient(circle at 50% 38%, #fff8dc 0%, #f5dfb0 58%, #dfc07b 100%)'
@@ -94,7 +95,7 @@ export default function CollectibleCard({
         >
           <span
             aria-hidden="true"
-            style={{ fontSize: 'clamp(22px, 22cqw, 52px)' }}
+            style={{ fontSize: 'clamp(22px, 22cqw, 140px)' }}
             className="leading-none drop-shadow-[0_2px_4px_rgba(58,46,37,0.18)]"
           >
             {card.emoji || '🚜'}
@@ -102,7 +103,7 @@ export default function CollectibleCard({
           <span
             style={{
               color: '#3A2E25',
-              fontSize: 'clamp(9px, 6.4cqw, 16px)',
+              fontSize: 'clamp(9px, 6.4cqw, 44px)',
             }}
             className="mt-[4cqw] font-black leading-[1.15] tracking-[-0.01em]"
           >
@@ -111,7 +112,7 @@ export default function CollectibleCard({
           <span
             style={{
               color: '#6b5642',
-              fontSize: 'clamp(7.5px, 4.8cqw, 12px)',
+              fontSize: 'clamp(7.5px, 4.8cqw, 30px)',
             }}
             className="mt-[2.5cqw] px-[4cqw] py-[1.2cqw] rounded-full bg-white/70 border border-[#cbb287]/70 font-extrabold leading-tight"
           >
@@ -126,12 +127,13 @@ export default function CollectibleCard({
           decoding="async"
           draggable={false}
           onError={() => setArtFailed(true)}
-          style={
-            isUnlocked
-              ? undefined
-              : { filter: 'grayscale(0.8) brightness(0.84) contrast(0.92)' }
-          }
-          className="absolute inset-[3.4%] w-[93.2%] h-[93.2%] object-cover rounded-[6px] pointer-events-none transition-[filter] duration-200"
+          style={{
+            borderRadius: '3cqw',
+            ...(isUnlocked
+              ? {}
+              : { filter: 'grayscale(0.8) brightness(0.84) contrast(0.92)' }),
+          }}
+          className="absolute inset-[3.4%] w-[93.2%] h-[93.2%] object-cover pointer-events-none transition-[filter] duration-200"
         />
       )}
 
@@ -181,7 +183,8 @@ export default function CollectibleCard({
             left: '4.6%',
             background: 'linear-gradient(180deg, #FEF08A 0%, #EAB308 60%, #B45309 100%)',
             color: '#3A2E25',
-            border: '1.5px solid #FFFBEB',
+            borderStyle: 'solid',
+            borderColor: '#FFFBEB',
             boxShadow: '0 2px 6px rgba(180,83,9,0.45)',
           }}
         >

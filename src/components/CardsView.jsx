@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   MEDALLION_RING_PATH,
   autoPairFreeMachines,
@@ -16,6 +17,25 @@ const RARITY_LABELS = {
   gold: '★★★ Zlatá',
   diamond: '★★★★ Diamantová',
 };
+
+function ZoomInIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m20 20-4.2-4.2" />
+      <path d="M11 8.5v5M8.5 11h5" />
+    </svg>
+  );
+}
 
 function formatBuildingLockLabel(assignedBuildingId) {
   if (!assignedBuildingId || typeof assignedBuildingId !== 'string') return 'Stavba';
@@ -40,6 +60,8 @@ export default function CardsView({
   const [activeTab, setActiveTab] = useState('machines'); // 'machines' | 'crews'
   const [previewAllUnlocked, setPreviewAllUnlocked] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState(null);
+  const [isCardFullscreen, setIsCardFullscreen] = useState(false);
+  const [lightboxTilt, setLightboxTilt] = useState({ rx: 0, ry: 0 });
   const [modalNotice, setModalNotice] = useState('');
 
   const resolvedCrews = useMemo(() => {
@@ -79,24 +101,74 @@ export default function CardsView({
 
   const openCardModal = (cardId) => {
     setSelectedCardId(cardId);
+    setIsCardFullscreen(false);
+    setLightboxTilt({ rx: 0, ry: 0 });
     setModalNotice('');
   };
 
   const closeCardModal = () => {
+    setIsCardFullscreen(false);
+    setLightboxTilt({ rx: 0, ry: 0 });
     setSelectedCardId(null);
     setModalNotice('');
+  };
+
+  const openCardFullscreen = (e) => {
+    if (e) e.stopPropagation();
+    setLightboxTilt({ rx: 0, ry: 0 });
+    setIsCardFullscreen(true);
+  };
+
+  const closeCardFullscreen = (e) => {
+    if (e) e.stopPropagation();
+    setIsCardFullscreen(false);
+    setLightboxTilt({ rx: 0, ry: 0 });
+  };
+
+  const handleLightboxPointerMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+    const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+    const maxTilt = 7.5;
+    setLightboxTilt({
+      rx: Math.max(-maxTilt, Math.min(maxTilt, -ny * maxTilt)),
+      ry: Math.max(-maxTilt, Math.min(maxTilt, nx * maxTilt)),
+    });
+  };
+
+  const resetLightboxTilt = () => {
+    setLightboxTilt({ rx: 0, ry: 0 });
   };
 
   useEffect(() => {
     if (!selectedCardId) return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
+        if (isCardFullscreen) {
+          e.stopPropagation();
+          setIsCardFullscreen(false);
+          setLightboxTilt({ rx: 0, ry: 0 });
+          return;
+        }
         closeCardModal();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedCardId]);
+  }, [selectedCardId, isCardFullscreen]);
+
+  useEffect(() => {
+    if (!isCardFullscreen || typeof document === 'undefined') return undefined;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [isCardFullscreen]);
 
   const handleDissolveClick = (crewId) => {
     if (typeof onDissolveCrew !== 'function') return;
@@ -439,10 +511,14 @@ export default function CardsView({
                   />
                 </div>
 
-                {/* Samotná karta v presnom pomere 2:3 bez akéhokoľvek orezania */}
-                <div
+                {/* Samotná karta v presnom pomere 2:3 — kliknutím otvorí celoobrazovkový náhľad */}
+                <button
+                  type="button"
+                  onClick={openCardFullscreen}
+                  aria-label="Zobraziť kartu na celý displej"
+                  data-open-card-fullscreen="true"
                   data-card-detail-frame-wrap="true"
-                  className="card-podium-tilt w-[min(56vw,210px)] sm:w-[230px] aspect-[2/3] h-auto shrink-0 mx-auto"
+                  className="card-podium-tilt block p-0 border-0 bg-transparent cursor-zoom-in w-[min(56vw,210px)] sm:w-[230px] aspect-[2/3] h-auto shrink-0 mx-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-[14px]"
                 >
                   <CollectibleCard
                     card={selectedItem.card}
@@ -457,7 +533,19 @@ export default function CardsView({
                     interactive={false}
                     className="w-full h-full"
                   />
-                </div>
+                </button>
+
+                {/* Nenápadná lupa v pravom dolnom rohu pódia */}
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  data-podium-zoom-hint="true"
+                  onClick={openCardFullscreen}
+                  className="card-podium-zoom-hint absolute bottom-2.5 right-2.5 z-10 w-8 h-8 rounded-full flex items-center justify-center cursor-zoom-in shadow-sm transition-transform active:scale-95"
+                >
+                  <ZoomInIcon className="w-4 h-4" />
+                </button>
               </div>
 
               {/* Podnadpis a kompaktný štítok nezamykania */}
@@ -697,6 +785,74 @@ export default function CardsView({
           </div>
         </div>
       )}
+
+      {/* Celoobrazovkový Lightbox karty (fixed inset-0 z-[100]) */}
+      {selectedItem &&
+        isCardFullscreen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Celoobrazovkový náhľad karty ${selectedItem.card.name}`}
+            data-card-fullscreen-lightbox="true"
+            onClick={closeCardFullscreen}
+            className="card-lightbox-overlay fixed inset-0 z-[100] w-screen h-[100dvh] bg-slate-950/95 backdrop-blur-md flex items-center justify-center px-3 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] overflow-hidden"
+          >
+            {/* Okrúhle tlačidlo × v pravom hornom rohu (rešpektuje top-safe) */}
+            <button
+              type="button"
+              data-card-fullscreen-close="true"
+              onClick={closeCardFullscreen}
+              aria-label="Zavrieť celoobrazovkový náhľad"
+              className="fixed top-[calc(14px+env(safe-area-inset-top,0px))] right-4 z-[110] w-11 h-11 rounded-full bg-white/12 hover:bg-white/22 border border-white/25 text-white text-[1.4rem] font-black leading-none inline-flex items-center justify-center cursor-pointer backdrop-blur-md shadow-lg transition-transform active:scale-95"
+            >
+              ×
+            </button>
+
+            {/* Vycentrovaná karta v presnom pomere 2:3 bez orezania + jemné 3D nakláňanie */}
+            <div
+              data-card-fullscreen-stage="true"
+              className="card-lightbox-stage w-[min(94vw,calc(88dvh*2/3))] aspect-[2/3] h-auto shrink-0 flex items-center justify-center"
+            >
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label="Zavrieť celoobrazovkový náhľad karty"
+                data-card-fullscreen-card="true"
+                onClick={closeCardFullscreen}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    closeCardFullscreen(e);
+                  }
+                }}
+                onPointerMove={handleLightboxPointerMove}
+                onPointerLeave={resetLightboxTilt}
+                onPointerCancel={resetLightboxTilt}
+                style={{
+                  transform: `rotateX(${lightboxTilt.rx.toFixed(2)}deg) rotateY(${lightboxTilt.ry.toFixed(2)}deg)`,
+                }}
+                className="card-lightbox-3d w-full h-full cursor-zoom-out select-none touch-none"
+              >
+                <CollectibleCard
+                  card={selectedItem.card}
+                  count={selectedItem.count}
+                  brandBonus={
+                    selectedItem.hasBrandBonus ||
+                    (previewAllUnlocked && selectedItem.card.id === 'heavy_trio')
+                  }
+                  brandName={selectedItem.brandName}
+                  slotStates={selectedItem.slotStates}
+                  previewUnlocked={previewAllUnlocked}
+                  interactive={false}
+                  className="w-full h-full shadow-[0_24px_64px_rgba(0,0,0,0.68)]"
+                />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </main>
   );
 }
