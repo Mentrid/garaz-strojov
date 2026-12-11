@@ -10911,10 +10911,23 @@ test('71. Bronze card detail Bento showcase: all 18 bronze MACHINE_CARDS have ho
   assert.match(cardsViewSrc, /bronze-cap-card-\$\{colorIdx\}/);
   assert.match(cardsViewSrc, /selectedItem\.card\.capabilityIcons/);
   assert.match(cardsViewSrc, /bento-modal-close-pill/);
+  assert.match(cardsViewSrc, /max-h-\[92dvh\]/);
+  assert.match(cardsViewSrc, /data-card-modal-header="true"[\s\S]{0,120}shrink-0/);
+  assert.match(cardsViewSrc, /data-card-modal-body="true"[\s\S]{0,140}flex-1 min-h-0 overflow-y-auto/);
+  assert.match(cardsViewSrc, /data-card-modal-footer="true"[\s\S]{0,120}shrink-0/);
+  assert.match(cardsViewSrc, /data-card-podium-bg="true"[\s\S]{0,140}absolute inset-0 overflow-hidden/);
+  assert.match(cardsViewSrc, /data-card-detail-frame-wrap="true"[\s\S]{0,140}aspect-\[2\/3\]/);
+  const podiumLineMatch = cardsViewSrc.match(/data-card-detail-podium="true"[\s\S]{0,120}>/);
+  assert.ok(podiumLineMatch, 'CardsView.jsx must render data-card-detail-podium');
+  assert.ok(
+    !podiumLineMatch[0].includes('overflow-hidden'),
+    'Podium wrapper around CollectibleCard must NOT have overflow-hidden'
+  );
   assert.ok(
     !cardsViewSrc.includes('Tvoje stroje v tejto karte'),
     'Bronze cards must no longer show "Tvoje stroje v tejto karte"'
   );
   assert.match(cardsViewSrc, /Zamknuté stroje v tejto karte/);
 });
+
 

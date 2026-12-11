@@ -360,14 +360,17 @@ export default function CardsView({
           aria-label={`Detail karty ${selectedItem.card.name}`}
           data-card-detail-modal="true"
           onClick={closeCardModal}
-          className="absolute inset-0 z-50 bg-black/75 backdrop-blur-[4px] p-4 flex items-center justify-center"
+          className="absolute inset-0 z-50 bg-black/75 backdrop-blur-[4px] p-3 sm:p-4 flex items-center justify-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[388px] max-h-[90dvh] overflow-y-auto no-scrollbar rounded-[26px] bg-surface border border-highest/90 p-4 shadow-2xl flex flex-col gap-3.5"
+            className="w-full max-w-[392px] max-h-[92dvh] rounded-[26px] bg-surface border border-highest/90 shadow-2xl flex flex-col overflow-hidden"
           >
-            {/* Hlavička modalu: názov + 2 kompaktné pilulky + okrúhle tlačidlo × */}
-            <div className="flex items-start justify-between gap-2.5">
+            {/* 1. Pevná hlavička modalu */}
+            <div
+              data-card-modal-header="true"
+              className="shrink-0 px-4 pt-4 pb-3 border-b border-highest/50 flex items-start justify-between gap-2.5"
+            >
               <div className="min-w-0 flex-1">
                 <h3 className="m-0 text-[1.12rem] font-black tracking-[-0.02em] text-heading leading-tight truncate">
                   {selectedItem.card.name}
@@ -408,266 +411,289 @@ export default function CardsView({
               </button>
             </div>
 
-            {/* Pódium pre zberateľskú kartu (Hero Showcase) */}
+            {/* 2. Plynulo posúvateľný stred modalu */}
             <div
-              data-card-detail-podium="true"
-              className="card-detail-podium overflow-hidden rounded-[20px]"
+              data-card-modal-body="true"
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 py-3 flex flex-col gap-3.5"
             >
-              <span
-                aria-hidden="true"
-                className={`card-podium-glow ${selectedPodiumGlowClass} ${
-                  selectedItem.unlocked ? '' : 'card-podium-glow--locked'
-                }`}
-              />
-              <span
-                aria-hidden="true"
-                className={`card-podium-rays ${
-                  selectedTier === 'silver' ? 'card-podium-rays--silver' : ''
-                } ${selectedItem.unlocked ? '' : 'card-podium-rays--locked'}`}
-              />
-              <div className="card-podium-tilt w-full max-w-[214px] mx-auto">
-                <CollectibleCard
-                  card={selectedItem.card}
-                  count={selectedItem.count}
-                  brandBonus={
-                    selectedItem.hasBrandBonus ||
-                    (previewAllUnlocked && selectedItem.card.id === 'heavy_trio')
-                  }
-                  brandName={selectedItem.brandName}
-                  slotStates={selectedItem.slotStates}
-                  previewUnlocked={previewAllUnlocked}
-                  interactive={false}
-                />
-              </div>
-            </div>
-
-            {/* Podnadpis a kompaktný štítok nezamykania */}
-            <div className="flex flex-col items-center gap-2 text-center">
-              <p className="m-0 text-[0.82rem] font-semibold text-ink/90 leading-[1.38] max-w-[320px]">
-                {selectedItem.card.description}
-              </p>
-
-              {isBronzeSelected && (
-                <span
-                  data-bronze-nonlocking-banner="true"
-                  className="bronze-unlock-pill px-3 py-1 rounded-full text-[0.71rem] font-extrabold inline-flex items-center gap-1.5"
+              {/* Pódium pre zberateľskú kartu (Hero Showcase) — bez overflow-hidden na karte */}
+              <div
+                data-card-detail-podium="true"
+                className="card-detail-podium shrink-0 py-4 px-4 sm:py-5 rounded-[20px]"
+              >
+                {/* Samostatná orezaná vrstva iba pre pozadie (radiálna žiara + lúče) */}
+                <div
+                  aria-hidden="true"
+                  data-card-podium-bg="true"
+                  className="absolute inset-0 overflow-hidden rounded-[20px] pointer-events-none flex items-center justify-center"
                 >
-                  <CardDetailIcon name="unlock" className="w-3.5 h-3.5 shrink-0" />
-                  <span>Voľný pre čaty • nezamyká sa</span>
-                </span>
+                  <span
+                    className={`card-podium-glow ${selectedPodiumGlowClass} ${
+                      selectedItem.unlocked ? '' : 'card-podium-glow--locked'
+                    }`}
+                  />
+                  <span
+                    className={`card-podium-rays ${
+                      selectedTier === 'silver' ? 'card-podium-rays--silver' : ''
+                    } ${selectedItem.unlocked ? '' : 'card-podium-rays--locked'}`}
+                  />
+                </div>
+
+                {/* Samotná karta v presnom pomere 2:3 bez akéhokoľvek orezania */}
+                <div
+                  data-card-detail-frame-wrap="true"
+                  className="card-podium-tilt w-[min(56vw,210px)] sm:w-[230px] aspect-[2/3] h-auto shrink-0 mx-auto"
+                >
+                  <CollectibleCard
+                    card={selectedItem.card}
+                    count={selectedItem.count}
+                    brandBonus={
+                      selectedItem.hasBrandBonus ||
+                      (previewAllUnlocked && selectedItem.card.id === 'heavy_trio')
+                    }
+                    brandName={selectedItem.brandName}
+                    slotStates={selectedItem.slotStates}
+                    previewUnlocked={previewAllUnlocked}
+                    interactive={false}
+                    className="w-full h-full"
+                  />
+                </div>
+              </div>
+
+              {/* Podnadpis a kompaktný štítok nezamykania */}
+              <div className="shrink-0 flex flex-col items-center gap-2 text-center">
+                <p className="m-0 text-[0.82rem] font-semibold text-ink/90 leading-[1.38] max-w-[320px]">
+                  {selectedItem.card.description}
+                </p>
+
+                {isBronzeSelected && (
+                  <span
+                    data-bronze-nonlocking-banner="true"
+                    className="bronze-unlock-pill px-3 py-1 rounded-full text-[0.71rem] font-extrabold inline-flex items-center gap-1.5"
+                  >
+                    <CardDetailIcon name="unlock" className="w-3.5 h-3.5 shrink-0" />
+                    <span>Voľný pre čaty • nezamyká sa</span>
+                  </span>
+                )}
+              </div>
+
+              {modalNotice && (
+                <div
+                  data-card-modal-notice="true"
+                  className="shrink-0 px-3 py-2 rounded-[12px] bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[0.74rem] font-bold text-center leading-[1.3]"
+                >
+                  {modalNotice}
+                </div>
+              )}
+
+              {selectedItem.hasBrandBonus && (
+                <div className="shrink-0 px-3 py-1.5 rounded-[12px] bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[0.76rem] font-extrabold text-center">
+                  ★ Bonus jednej značky
+                  {selectedItem.brandName ? `: ${selectedItem.brandName}` : ''}
+                </div>
+              )}
+
+              {/* Bronzová karta stroja (tier === 'bronze'): príbehová Bento karta + 3 farebné mini-karty ČO DOKÁŽE */}
+              {isBronzeSelected ? (
+                <div
+                  data-bronze-edu-section="true"
+                  className="shrink-0 flex flex-col gap-3"
+                >
+                  {selectedItem.card.howItHelps && (
+                    <div
+                      data-bronze-how-it-helps="true"
+                      className="bronze-story-card rounded-2xl px-3.5 py-3 flex items-start gap-3"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="bronze-story-icon-badge w-10 h-10 rounded-full flex items-center justify-center shrink-0 mt-0.5"
+                      >
+                        <CardDetailIcon
+                          name={selectedItem.card.storyIcon}
+                          className="w-5 h-5"
+                        />
+                      </span>
+                      <p className="m-0 text-[0.82rem] font-semibold leading-[1.48] flex-1">
+                        {selectedItem.card.howItHelps}
+                      </p>
+                    </div>
+                  )}
+
+                  {Array.isArray(selectedItem.card.capabilities) &&
+                    selectedItem.card.capabilities.length > 0 && (
+                      <div className="flex flex-col gap-2">
+                        <span className="text-[0.72rem] font-black uppercase tracking-[0.05em] text-muted px-0.5">
+                          Čo dokáže
+                        </span>
+                        <ul
+                          data-bronze-capabilities="true"
+                          className="m-0 p-0 list-none flex flex-col gap-2"
+                        >
+                          {selectedItem.card.capabilities.map((capability, idx) => {
+                            const colorIdx = idx % 3;
+                            const iconName = selectedItem.card.capabilityIcons?.[idx];
+                            return (
+                              <li
+                                key={`${selectedItem.card.id}-cap-${idx}`}
+                                data-bronze-capability-card={idx}
+                                className={`bronze-cap-card bronze-cap-card-${colorIdx} rounded-2xl px-3 py-2.5 flex items-center gap-3`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`bronze-cap-icon-${colorIdx} w-9 h-9 rounded-full flex items-center justify-center shrink-0`}
+                                >
+                                  <CardDetailIcon
+                                    name={iconName}
+                                    className="w-[18px] h-[18px]"
+                                  />
+                                </span>
+                                <span className="text-[0.79rem] font-bold leading-[1.36] flex-1">
+                                  {capability}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                </div>
+              ) : activeCrew ? (
+                /* Strieborná / zlatá aktívna čata so zamknutými strojmi */
+                <div
+                  data-locked-machines-section="true"
+                  className="shrink-0 flex flex-col gap-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[0.72rem] font-black uppercase tracking-[0.04em] text-muted">
+                      Zamknuté stroje v tejto karte ({activeCrew.machines.length})
+                    </span>
+                    {!previewAllUnlocked &&
+                      typeof onDissolveCrew === 'function' &&
+                      (activeCrewLockedOnBuilding ? (
+                        <span
+                          data-crew-locked-badge={activeCrew.id}
+                          className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[0.66rem] font-black shrink-0"
+                        >
+                          🔒 Na stavbe
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          data-dissolve-crew={activeCrew.id}
+                          onClick={() => handleDissolveClick(activeCrew.id)}
+                          className="px-2.5 py-0.5 rounded-full bg-red-500/15 hover:bg-red-500/25 border border-red-400/45 text-red-300 text-[0.66rem] font-black shrink-0 cursor-pointer active:translate-y-[1px]"
+                        >
+                          Uvoľniť stroje
+                        </button>
+                      ))}
+                  </div>
+
+                  {activeCrewLockedOnBuilding && (
+                    <div className="text-[0.7rem] font-semibold text-amber-300/90 leading-[1.35]">
+                      Karta je nasadená na stavbe: <strong>{activeCrewBuildingLabel}</strong>.
+                      Stroje zostávajú zamknuté, kým sa čata neuvoľní zo stavby.
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-2">
+                    {selectedItem.card.slots.map((slot, idx) => {
+                      const m = activeCrew.machines[idx] || null;
+                      if (!m) return null;
+                      const thumb = m.thumbUrl || m.imageUrl || m.photo || '';
+                      return (
+                        <div
+                          key={m.id}
+                          data-locked-card-machine={m.id}
+                          className="rounded-[14px] bg-app/90 border border-highest/75 p-2 flex items-center gap-2.5"
+                        >
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={m.exactName || m.name || 'Stroj'}
+                              className="w-12 h-12 rounded-[10px] object-cover shrink-0 bg-elevated border border-highest/60"
+                            />
+                          ) : (
+                            <div className="w-12 h-12 rounded-[10px] bg-elevated flex items-center justify-center text-[1.15rem] shrink-0">
+                              🚜
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[0.82rem] font-black text-ink truncate">
+                              {m.exactName || m.name || 'Stroj'}
+                            </div>
+                            <div className="text-[0.68rem] font-semibold text-muted truncate">
+                              {slot.label} • {m.category}
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-[#3A2E25] border border-[#E5C170]/75 text-[#FFF6E0] text-[0.64rem] font-black shrink-0">
+                            🔒 Zamknuté v karte
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                /* Vývojársky náhľad neodomknutej karty čaty */
+                <div className="shrink-0 flex flex-col gap-2">
+                  <span className="text-[0.72rem] font-black uppercase tracking-[0.04em] text-muted">
+                    Potrebné stroje pre odomknutie ({selectedItem.card.slots.length})
+                  </span>
+                  <div className="flex flex-col gap-1.5">
+                    {selectedItem.card.slots.map((slot) => {
+                      const subNames = (slot.subcategoryIds || [])
+                        .map((id) => getSubcategoryMeta(id)?.name || id)
+                        .join(' alebo ');
+                      return (
+                        <div
+                          key={slot.id}
+                          className="rounded-[14px] bg-elevated/85 border border-highest/70 px-2.5 py-2 flex items-center gap-2.5"
+                        >
+                          <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
+                            <img
+                              src={MEDALLION_RING_PATH}
+                              alt=""
+                              aria-hidden="true"
+                              className="absolute inset-0 w-full h-full object-contain"
+                            />
+                            <img
+                              src={slot.medallion}
+                              alt={slot.label}
+                              className="relative z-[1] w-[74%] h-[74%] object-contain"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[0.82rem] font-black text-ink truncate">
+                              {slot.label}
+                            </div>
+                            <div className="text-[0.7rem] font-semibold text-muted truncate">
+                              Kategória: {subNames}
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 text-[0.68rem] font-black shrink-0">
+                            Náhľad
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
 
-            {modalNotice && (
-              <div
-                data-card-modal-notice="true"
-                className="px-3 py-2 rounded-[12px] bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[0.74rem] font-bold text-center leading-[1.3]"
-              >
-                {modalNotice}
-              </div>
-            )}
-
-            {selectedItem.hasBrandBonus && (
-              <div className="px-3 py-1.5 rounded-[12px] bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[0.76rem] font-extrabold text-center">
-                ★ Bonus jednej značky
-                {selectedItem.brandName ? `: ${selectedItem.brandName}` : ''}
-              </div>
-            )}
-
-            {/* Bronzová karta stroja (tier === 'bronze'): príbehová Bento karta + 3 farebné mini-karty ČO DOKÁŽE */}
-            {isBronzeSelected ? (
-              <div
-                data-bronze-edu-section="true"
-                className="flex flex-col gap-3"
-              >
-                {selectedItem.card.howItHelps && (
-                  <div
-                    data-bronze-how-it-helps="true"
-                    className="bronze-story-card rounded-2xl px-3.5 py-3 flex items-start gap-3"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="bronze-story-icon-badge w-10 h-10 rounded-full flex items-center justify-center shrink-0 mt-0.5"
-                    >
-                      <CardDetailIcon
-                        name={selectedItem.card.storyIcon}
-                        className="w-5 h-5"
-                      />
-                    </span>
-                    <p className="m-0 text-[0.82rem] font-semibold leading-[1.48] flex-1">
-                      {selectedItem.card.howItHelps}
-                    </p>
-                  </div>
-                )}
-
-                {Array.isArray(selectedItem.card.capabilities) &&
-                  selectedItem.card.capabilities.length > 0 && (
-                    <div className="flex flex-col gap-2">
-                      <span className="text-[0.72rem] font-black uppercase tracking-[0.05em] text-muted px-0.5">
-                        Čo dokáže
-                      </span>
-                      <ul
-                        data-bronze-capabilities="true"
-                        className="m-0 p-0 list-none flex flex-col gap-2"
-                      >
-                        {selectedItem.card.capabilities.map((capability, idx) => {
-                          const colorIdx = idx % 3;
-                          const iconName = selectedItem.card.capabilityIcons?.[idx];
-                          return (
-                            <li
-                              key={`${selectedItem.card.id}-cap-${idx}`}
-                              data-bronze-capability-card={idx}
-                              className={`bronze-cap-card bronze-cap-card-${colorIdx} rounded-2xl px-3 py-2.5 flex items-center gap-3`}
-                            >
-                              <span
-                                aria-hidden="true"
-                                className={`bronze-cap-icon-${colorIdx} w-9 h-9 rounded-full flex items-center justify-center shrink-0`}
-                              >
-                                <CardDetailIcon
-                                  name={iconName}
-                                  className="w-[18px] h-[18px]"
-                                />
-                              </span>
-                              <span className="text-[0.79rem] font-bold leading-[1.36] flex-1">
-                                {capability}
-                              </span>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  )}
-              </div>
-            ) : activeCrew ? (
-              /* Strieborná / zlatá aktívna čata so zamknutými strojmi */
-              <div
-                data-locked-machines-section="true"
-                className="flex flex-col gap-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[0.72rem] font-black uppercase tracking-[0.04em] text-muted">
-                    Zamknuté stroje v tejto karte ({activeCrew.machines.length})
-                  </span>
-                  {!previewAllUnlocked &&
-                    typeof onDissolveCrew === 'function' &&
-                    (activeCrewLockedOnBuilding ? (
-                      <span
-                        data-crew-locked-badge={activeCrew.id}
-                        className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[0.66rem] font-black shrink-0"
-                      >
-                        🔒 Na stavbe
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        data-dissolve-crew={activeCrew.id}
-                        onClick={() => handleDissolveClick(activeCrew.id)}
-                        className="px-2.5 py-0.5 rounded-full bg-red-500/15 hover:bg-red-500/25 border border-red-400/45 text-red-300 text-[0.66rem] font-black shrink-0 cursor-pointer active:translate-y-[1px]"
-                      >
-                        Uvoľniť stroje
-                      </button>
-                    ))}
-                </div>
-
-                {activeCrewLockedOnBuilding && (
-                  <div className="text-[0.7rem] font-semibold text-amber-300/90 leading-[1.35]">
-                    Karta je nasadená na stavbe: <strong>{activeCrewBuildingLabel}</strong>.
-                    Stroje zostávajú zamknuté, kým sa čata neuvoľní zo stavby.
-                  </div>
-                )}
-
-                <div className="flex flex-col gap-2">
-                  {selectedItem.card.slots.map((slot, idx) => {
-                    const m = activeCrew.machines[idx] || null;
-                    if (!m) return null;
-                    const thumb = m.thumbUrl || m.imageUrl || m.photo || '';
-                    return (
-                      <div
-                        key={m.id}
-                        data-locked-card-machine={m.id}
-                        className="rounded-[14px] bg-app/90 border border-highest/75 p-2 flex items-center gap-2.5"
-                      >
-                        {thumb ? (
-                          <img
-                            src={thumb}
-                            alt={m.exactName || m.name || 'Stroj'}
-                            className="w-12 h-12 rounded-[10px] object-cover shrink-0 bg-elevated border border-highest/60"
-                          />
-                        ) : (
-                          <div className="w-12 h-12 rounded-[10px] bg-elevated flex items-center justify-center text-[1.15rem] shrink-0">
-                            🚜
-                          </div>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[0.82rem] font-black text-ink truncate">
-                            {m.exactName || m.name || 'Stroj'}
-                          </div>
-                          <div className="text-[0.68rem] font-semibold text-muted truncate">
-                            {slot.label} • {m.category}
-                          </div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded-full bg-[#3A2E25] border border-[#E5C170]/75 text-[#FFF6E0] text-[0.64rem] font-black shrink-0">
-                          🔒 Zamknuté v karte
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              /* Vývojársky náhľad neodomknutej karty čaty */
-              <div className="flex flex-col gap-2">
-                <span className="text-[0.72rem] font-black uppercase tracking-[0.04em] text-muted">
-                  Potrebné stroje pre odomknutie ({selectedItem.card.slots.length})
-                </span>
-                <div className="flex flex-col gap-1.5">
-                  {selectedItem.card.slots.map((slot) => {
-                    const subNames = (slot.subcategoryIds || [])
-                      .map((id) => getSubcategoryMeta(id)?.name || id)
-                      .join(' alebo ');
-                    return (
-                      <div
-                        key={slot.id}
-                        className="rounded-[14px] bg-elevated/85 border border-highest/70 px-2.5 py-2 flex items-center gap-2.5"
-                      >
-                        <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
-                          <img
-                            src={MEDALLION_RING_PATH}
-                            alt=""
-                            aria-hidden="true"
-                            className="absolute inset-0 w-full h-full object-contain"
-                          />
-                          <img
-                            src={slot.medallion}
-                            alt={slot.label}
-                            className="relative z-[1] w-[74%] h-[74%] object-contain"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[0.82rem] font-black text-ink truncate">
-                            {slot.label}
-                          </div>
-                          <div className="text-[0.7rem] font-semibold text-muted truncate">
-                            Kategória: {subNames}
-                          </div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 text-[0.68rem] font-black shrink-0">
-                          Náhľad
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={closeCardModal}
-              className="bento-modal-close-pill w-full py-2.5 rounded-full text-[0.88rem] font-black cursor-pointer"
+            {/* 3. Pevná spodná lišta s tlačidlom Zavrieť */}
+            <div
+              data-card-modal-footer="true"
+              className="shrink-0 px-4 pt-2.5 pb-4 border-t border-highest/50"
             >
-              Zavrieť
-            </button>
+              <button
+                type="button"
+                onClick={closeCardModal}
+                className="bento-modal-close-pill w-full py-2.5 rounded-full text-[0.88rem] font-black cursor-pointer"
+              >
+                Zavrieť
+              </button>
+            </div>
           </div>
         </div>
       )}

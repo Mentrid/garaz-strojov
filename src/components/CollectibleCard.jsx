@@ -69,7 +69,7 @@ export default function CollectibleCard({
       data-card-rarity={rarity}
       data-card-frame={frameSrc}
       data-card-unlocked={isUnlocked ? 'true' : 'false'}
-      className={`collectible-card-shell relative block w-full text-left rounded-[14px] overflow-hidden select-none bg-[#f5ecd9] ${
+      className={`collectible-card-shell relative block w-full aspect-[2/3] shrink-0 text-left rounded-[14px] overflow-hidden select-none bg-[#f5ecd9] ${
         interactive && typeof onClick === 'function'
           ? 'cursor-pointer transition-transform duration-150 active:scale-[0.97] hover:brightness-[1.02]'
           : ''
