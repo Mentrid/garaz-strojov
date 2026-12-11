@@ -400,82 +400,70 @@ export default function CardsView({
               </div>
             )}
 
-            {/* Bronzová karta stroja (Prvý úlovok — NEZAMYKÁ stroj) */}
-            {selectedItem.kind === 'machine' ? (
-              <div className="flex flex-col gap-2">
-                <div className="px-3 py-1.5 rounded-[12px] bg-emerald-500/12 border border-emerald-500/35 text-emerald-300 text-[0.72rem] font-bold text-center">
-                  ★ Prvý úlovok — tento stroj sa nezamyká a ostáva voľný pre strieborné aj zlaté čaty.
-                </div>
-
-                {selectedItem.matchedMachines?.length > 0 ? (
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-[0.72rem] font-black uppercase tracking-[0.04em] text-muted">
-                      Tvoje stroje v tejto karte ({selectedItem.matchedMachines.length})
-                    </span>
-                    {selectedItem.matchedMachines.slice(0, 3).map((m) => {
-                      const thumb = m.thumbUrl || m.imageUrl || m.photo || '';
-                      return (
-                        <div
-                          key={m.id}
-                          className="rounded-[14px] bg-app/90 border border-highest/75 p-2 flex items-center gap-2.5"
-                        >
-                          {thumb ? (
-                            <img
-                              src={thumb}
-                              alt={m.exactName || m.name || 'Stroj'}
-                              className="w-11 h-11 rounded-[9px] object-cover shrink-0 bg-elevated"
-                            />
-                          ) : (
-                            <div className="w-11 h-11 rounded-[9px] bg-elevated flex items-center justify-center text-[1.1rem] shrink-0">
-                              🚜
-                            </div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[0.8rem] font-black text-ink truncate">
-                              {m.exactName || m.name || 'Stroj'}
-                            </div>
-                            <div className="text-[0.68rem] font-semibold text-muted truncate">
-                              {m.category}
-                            </div>
-                          </div>
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[0.64rem] font-black shrink-0">
-                            Voľný pre čaty
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="rounded-[14px] bg-elevated/85 border border-highest/70 px-2.5 py-2 flex items-center gap-2.5">
-                    <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
-                      <img
-                        src={MEDALLION_RING_PATH}
-                        alt=""
-                        aria-hidden="true"
-                        className="absolute inset-0 w-full h-full object-contain"
-                      />
-                      <img
-                        src={selectedItem.card.slots[0]?.medallion}
-                        alt={selectedItem.card.slots[0]?.label}
-                        className="relative z-[1] w-[74%] h-[74%] object-contain"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[0.82rem] font-black text-ink truncate">
-                        {selectedItem.card.slots[0]?.label}
-                      </div>
-                      <div className="text-[0.7rem] font-semibold text-muted truncate">
-                        Kategória:{' '}
-                        {(selectedItem.card.slots[0]?.subcategoryIds || [])
-                          .map((id) => getSubcategoryMeta(id)?.name || id)
-                          .join(' alebo ')}
-                      </div>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 text-[0.68rem] font-black shrink-0">
-                      Náhľad
-                    </span>
+            {/* Bronzová karta stroja (tier === 'bronze'): náučná sekcia AKO POMÁHA A ČO DOKÁŽE */}
+            {(selectedItem.card.tier || selectedItem.card.rarity) === 'bronze' ||
+            selectedItem.kind === 'machine' ? (
+              <div
+                data-bronze-edu-section="true"
+                className="flex flex-col gap-2.5"
+              >
+                {selectedItem.unlocked && (
+                  <div
+                    data-bronze-nonlocking-banner="true"
+                    className="bronze-info-banner px-3 py-1.5 rounded-[12px] text-[0.72rem] font-bold text-center leading-[1.35]"
+                  >
+                    ★ Prvý úlovok — tento stroj sa nezamyká a ostáva voľný pre strieborné aj zlaté čaty.
                   </div>
                 )}
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[0.72rem] font-black uppercase tracking-[0.04em] text-muted">
+                    Ako pomáha a čo dokáže
+                  </span>
+                  {selectedItem.unlocked &&
+                    selectedItem.matchedMachines?.length > 0 && (
+                      <span
+                        data-bronze-garage-count="true"
+                        className="bronze-garage-count-pill px-2 py-0.5 rounded-full text-[0.66rem] font-extrabold tabular-nums shrink-0"
+                      >
+                        V garáži: {selectedItem.matchedMachines.length}×
+                      </span>
+                    )}
+                </div>
+
+                {selectedItem.card.howItHelps && (
+                  <div
+                    data-bronze-how-it-helps="true"
+                    className="bronze-help-card rounded-2xl px-3.5 py-3 text-[0.83rem] font-semibold leading-[1.5]"
+                  >
+                    {selectedItem.card.howItHelps}
+                  </div>
+                )}
+
+                {Array.isArray(selectedItem.card.capabilities) &&
+                  selectedItem.card.capabilities.length > 0 && (
+                    <ol
+                      data-bronze-capabilities="true"
+                      className="m-0 p-0 list-none flex flex-col gap-2"
+                    >
+                      {selectedItem.card.capabilities.map((capability, idx) => (
+                        <li
+                          key={`${selectedItem.card.id}-cap-${idx}`}
+                          className="bronze-capability-row rounded-xl px-3 py-2.5 flex items-start gap-2.5"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="bronze-capability-badge w-5 h-5 mt-[1px] rounded-full text-[0.68rem] font-black tabular-nums inline-flex items-center justify-center shrink-0"
+                          >
+                            {idx + 1}
+                          </span>
+                          <span className="text-[0.79rem] font-bold leading-[1.38]">
+                            {capability}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
               </div>
             ) : activeCrew ? (
               /* Strieborná / zlatá aktívna čata so zamknutými strojmi */

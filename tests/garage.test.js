@@ -10760,6 +10760,98 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live di
   assert.match(appSrc, /<CardsStudioView/);
 });
 
+test('71. Bronze card detail educational section: all 18 bronze MACHINE_CARDS have howItHelps and 3 capabilities, CardsView renders AKO POMÁHA A ČO DOKÁŽE for bronze while preserving silver/gold crew list', () => {
+  assert.equal(MACHINE_CARDS.length, 18);
 
+  const expectedIds = [
+    'first_bager',
+    'first_sklapac',
+    'first_nakladac',
+    'first_domiesavac',
+    'first_kamion',
+    'first_vozik',
+    'first_valec',
+    'first_finiser',
+    'first_zeriav',
+    'first_plosina',
+    'first_pluh',
+    'first_ratrak',
+    'first_smetiarske',
+    'first_zametacie',
+    'first_traktor',
+    'first_kombajn',
+    'first_lesny_traktor',
+    'first_zvoz_dreva',
+  ];
 
+  assert.deepEqual(
+    MACHINE_CARDS.map((c) => c.id),
+    expectedIds
+  );
 
+  for (const card of MACHINE_CARDS) {
+    assert.equal(card.tier, 'bronze', `${card.id} must have tier === 'bronze'`);
+    assert.equal(card.rarity, 'bronze', `${card.id} must have rarity === 'bronze'`);
+    assert.equal(
+      typeof card.howItHelps,
+      'string',
+      `${card.id} must have string howItHelps`
+    );
+    assert.ok(
+      card.howItHelps.trim().length > 20,
+      `${card.id} must have non-empty educational howItHelps`
+    );
+    assert.ok(
+      Array.isArray(card.capabilities),
+      `${card.id} must have capabilities array`
+    );
+    assert.equal(
+      card.capabilities.length,
+      3,
+      `${card.id} must have exactly 3 capabilities`
+    );
+    const uniqueCaps = new Set();
+    for (const cap of card.capabilities) {
+      assert.equal(typeof cap, 'string', `${card.id} capability must be string`);
+      assert.ok(cap.trim().length > 10, `${card.id} capability must be non-empty`);
+      uniqueCaps.add(cap.trim());
+    }
+    assert.equal(uniqueCaps.size, 3, `${card.id} capabilities must be distinct`);
+  }
+
+  // Spot-check verbatim texts
+  const bagerCard = MACHINE_CARDS.find((c) => c.id === 'first_bager');
+  assert.ok(bagerCard.howItHelps.includes('prvým pomocníkom pri každom výkope'));
+  assert.ok(bagerCard.capabilities[1].includes('360°'));
+
+  const ratrakCard = MACHINE_CARDS.find((c) => c.id === 'first_ratrak');
+  assert.ok(ratrakCard.capabilities[2].includes('„menčester“'));
+
+  const zvozCard = MACHINE_CARDS.find((c) => c.id === 'first_zvoz_dreva');
+  assert.ok(zvozCard.capabilities[1].includes('klanicami v tvare U'));
+
+  // Silver and gold crew cards expose matching tier and remain intact
+  for (const card of SILVER_CREW_CARDS) {
+    assert.equal(card.tier, 'silver');
+  }
+  for (const card of GOLD_CREW_CARDS) {
+    assert.equal(card.tier, 'gold');
+  }
+
+  // Verify CardsView.jsx renders educational section for bronze and keeps crew locked machines for silver/gold
+  const cardsViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsView.jsx'),
+    'utf8'
+  );
+  assert.match(cardsViewSrc, /data-bronze-edu-section="true"/);
+  assert.match(cardsViewSrc, /Ako pomáha a čo dokáže/);
+  assert.match(cardsViewSrc, /selectedItem\.card\.howItHelps/);
+  assert.match(cardsViewSrc, /selectedItem\.card\.capabilities/);
+  assert.match(cardsViewSrc, /V garáži:\s*\{selectedItem\.matchedMachines\.length\}×/);
+  assert.match(cardsViewSrc, /Prvý úlovok — tento stroj sa nezamyká/);
+  assert.ok(
+    !cardsViewSrc.includes('Tvoje stroje v tejto karte'),
+    'Bronze cards must no longer show "Tvoje stroje v tejto karte"'
+  );
+  assert.match(cardsViewSrc, /Zamknuté stroje v tejto karte/);
+});

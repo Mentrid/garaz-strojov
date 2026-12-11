@@ -711,3 +711,65 @@
   width: 12.5cqw;
   height: 12.5cqw;
 }
+
+/* Náučná sekcia bronzovej karty („AKO POMÁHA A ČO DOKÁŽE“) — svetlý aj tmavý režim */
+.bronze-info-banner {
+  background-color: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  color: #6ee7b7;
+}
+
+[data-theme='light'] .bronze-info-banner {
+  background-color: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.bronze-help-card {
+  background: linear-gradient(180deg, rgba(58, 48, 34, 0.72) 0%, rgba(44, 37, 28, 0.78) 100%);
+  border: 1px solid rgba(217, 170, 82, 0.28);
+  color: #f6efe2;
+}
+
+[data-theme='light'] .bronze-help-card {
+  background: linear-gradient(180deg, #fdf8ec 0%, #f6ebd5 100%);
+  border-color: rgba(186, 141, 61, 0.36);
+  color: #2c241c;
+}
+
+.bronze-capability-row {
+  background-color: rgba(30, 41, 59, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #f1f5f9;
+}
+
+[data-theme='light'] .bronze-capability-row {
+  background-color: #fffdf8;
+  border-color: rgba(186, 141, 61, 0.26);
+  color: #1e293b;
+}
+
+.bronze-capability-badge {
+  background-color: rgba(217, 119, 6, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fcd34d;
+}
+
+[data-theme='light'] .bronze-capability-badge {
+  background-color: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.bronze-garage-count-pill {
+  background-color: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+}
+
+[data-theme='light'] .bronze-garage-count-pill {
+  background-color: #f5efe2;
+  border-color: rgba(168, 146, 114, 0.34);
+  color: #475569;
+}
+

@@ -168,16 +168,27 @@ function makeSlot(archetypeKey) {
   });
 }
 
-function makeMachineCard(id, name, emoji, archetypeKey, description) {
+function makeMachineCard(
+  id,
+  name,
+  emoji,
+  archetypeKey,
+  description,
+  howItHelps,
+  capabilities
+) {
   return Object.freeze({
     id,
     name,
     emoji,
     kind: 'machine',
+    tier: 'bronze',
     rarity: 'bronze',
     locksMachines: false,
     art: `/cards/art/${id}.webp`,
     description,
+    howItHelps,
+    capabilities: Object.freeze([...capabilities]),
     repeatable: false,
     maxCount: 1,
     slots: Object.freeze([makeSlot(archetypeKey)]),
@@ -190,6 +201,7 @@ function makeCrewCard(id, name, emoji, rarity, archetypeKeys, description) {
     name,
     emoji,
     kind: 'crew',
+    tier: rarity,
     rarity,
     locksMachines: true,
     art: `/cards/art/${id}.webp`,
@@ -204,24 +216,240 @@ function makeCrewCard(id, name, emoji, rarity, archetypeKeys, description) {
  * 18 bronzových kariet strojov („Prvé úlovky“, 1 stroj, NEZAMYKAJÚ stroj pre čaty).
  */
 export const MACHINE_CARDS = Object.freeze([
-  makeMachineCard('first_bager', 'Prvý bager', '⛏️', 'bager', 'Tvoj prvý bager v garáži — základ každého výkopu.'),
-  makeMachineCard('first_sklapac', 'Prvý sklápač', '🚛', 'sklapac', 'Tvoj prvý sklápač pripravený odviezť hlinu a štrk.'),
-  makeMachineCard('first_nakladac', 'Prvý čelný nakladač', '🪨', 'nakladac', 'Tvoj prvý čelný nakladač na naberanie materiálu.'),
-  makeMachineCard('first_domiesavac', 'Prvý domiešavač', '🧱', 'domiesavac', 'Tvoj prvý domiešavač s čerstvým betónom.'),
-  makeMachineCard('first_kamion', 'Prvý kamión s rukou', '🚚', 'kamion', 'Tvoj prvý kamión alebo valník s hydraulickou rukou.'),
-  makeMachineCard('first_vozik', 'Prvý vysokozdvižný vozík', '📦', 'vozik', 'Tvoj prvý vysokozdvižný vozík do skladu a dvora.'),
-  makeMachineCard('first_valec', 'Prvý cestný valec', '🛞', 'valec', 'Tvoj prvý cestný valec na uhladenie asfaltu.'),
-  makeMachineCard('first_finiser', 'Prvý finišer', '🛣️', 'finiser', 'Tvoj prvý cestný finišer na pokládku asfaltu.'),
-  makeMachineCard('first_zeriav', 'Prvý žeriav', '🏗️', 'zeriav', 'Tvoj prvý žeriav na dvíhanie ťažkých nosníkov.'),
-  makeMachineCard('first_plosina', 'Prvá vysokozdvižná plošina', '🪜', 'plosina', 'Tvoja prvá pracovná plošina pre prácu vo výškach.'),
-  makeMachineCard('first_pluh', 'Prvý snežný pluh', '❄️', 'pluh', 'Tvoj prvý snežný pluh alebo sypač na zimné cesty.'),
-  makeMachineCard('first_ratrak', 'Prvý ratrak', '🏔️', 'ratrak', 'Tvoj prvý horský ratrak na zasnežené svahy.'),
-  makeMachineCard('first_smetiarske', 'Prvé smetiarske auto', '♻️', 'smetiarske', 'Tvoje prvé smetiarske auto pre čisté ulice.'),
-  makeMachineCard('first_zametacie', 'Prvé zametacie auto', '🧹', 'zametacie', 'Tvoje prvé zametacie a čistiace auto.'),
-  makeMachineCard('first_traktor', 'Prvý traktor', '🚜', 'traktor', 'Tvoj prvý poľnohospodársky traktor.'),
-  makeMachineCard('first_kombajn', 'Prvý kombajn', '🌾', 'kombajn', 'Tvoj prvý kombajn na letnú žatvu.'),
-  makeMachineCard('first_lesny_traktor', 'Prvý lesný traktor', '🌲', 'lesny_traktor', 'Tvoj prvý lesný traktor alebo vyvážačka do lesa.'),
-  makeMachineCard('first_zvoz_dreva', 'Prvé auto na zvoz dreva', '🪵', 'zvoz_dreva', 'Tvoje prvé auto na zvoz guľatiny a dreva.'),
+  makeMachineCard(
+    'first_bager',
+    'Prvý bager',
+    '⛏️',
+    'bager',
+    'Tvoj prvý bager v garáži — základ každého výkopu.',
+    'Na stavbe je prvým pomocníkom pri každom výkope. Svojím dlhým ramenom a silnou lyžicou so zubami ľahko rozryje tvrdú zeminu, vyberie ťažké kamene a pripraví priestor pre základy domu či nové potrubie.',
+    [
+      'Vykope hlboké jamy, základy domov a rovné ryhy',
+      'Otočí hornú kabínu s ramenom o celých 360° na jednom mieste',
+      'Vymení lyžicu za búracie kladivo alebo drapák na balvany',
+    ]
+  ),
+  makeMachineCard(
+    'first_sklapac',
+    'Prvý sklápač',
+    '🚛',
+    'sklapac',
+    'Tvoj prvý sklápač pripravený odviezť hlinu a štrk.',
+    'Je neúnavný nosič sypkého nákladu medzi lomom a stavbou. Odvezie tony zeminy, štrku, piesku či kameňa aj po rozbahnenom teréne a na mieste všetko vyloží za pár sekúnd.',
+    [
+      'Vyklopí celú korbu dozadu alebo do boku pomocou silného piestu',
+      'Zvládne strmé rampy v lome aj rozbité staveniskové cesty',
+      'Odváža vykopanú hlinu od bagra a priváža čerstvý štrk',
+    ]
+  ),
+  makeMachineCard(
+    'first_nakladac',
+    'Prvý čelný nakladač',
+    '🪨',
+    'nakladac',
+    'Tvoj prvý čelný nakladač na naberanie materiálu.',
+    'Udržiava na stavbe poriadok a bleskovo presúva veľké kopy materiálu. Jeho široká predná lyžica naberie naraz kopu piesku či štrku a vysype ju priamo do korby sklápača.',
+    [
+      'Naberie veľké množstvo sypkého materiálu jediným záberom',
+      'Zlomí sa v strede kĺbového podvozku a otočí na malom priestore',
+      'Rozhrnie a zarovná zeminu alebo naloží palety so špeciálnymi vidlami',
+    ]
+  ),
+  makeMachineCard(
+    'first_domiesavac',
+    'Prvý domiešavač',
+    '🧱',
+    'domiesavac',
+    'Tvoj prvý domiešavač s čerstvým betónom.',
+    'Funguje ako pojazdná miešačka, ktorá privezie tekutý betón čerstvý priamo z betonárne. Počas celej jazdy sa jeho veľký bubon pomaly krúti, aby betón po ceste nestuhol.',
+    [
+      'Nepretržite mieša betón v otáčajúcom sa bubne vnútornými špirálami',
+      'Vyleje betón presne do základov po kovovom výsypnom žľabe',
+      'Priamo na stavbe pridá vodu zo svojej nádrže a po práci opláchne žľab',
+    ]
+  ),
+  makeMachineCard(
+    'first_kamion',
+    'Prvý kamión s rukou',
+    '🚚',
+    'kamion',
+    'Tvoj prvý kamión alebo valník s hydraulickou rukou.',
+    'Spája nákladné auto a malý žeriav do jedného šikovného stroja. Privezie palety s tehlami, dlažbou alebo drevom a vlastnou hydraulickou rukou ich hneď vyloží presne tam, kde ich murári potrebujú.',
+    [
+      'Vysunie pevné podperné nohy, aby sa auto pri zdvíhaní neprevrátilo',
+      'Zdvíha ťažké palety cez plot alebo na poschodie pomocou kĺbovej ruky',
+      'Sklopí bočnice korby a bezpečne prevezie rozmerný stavebný materiál',
+    ]
+  ),
+  makeMachineCard(
+    'first_vozik',
+    'Prvý vysokozdvižný vozík',
+    '📦',
+    'vozik',
+    'Tvoj prvý vysokozdvižný vozík do skladu a dvora.',
+    'Šikovný pomocník v skladoch, stavebninách aj na pevných plochách stavieb. Svojimi oceľovými vidlami naberie ťažké palety, bezpečne ich prevezie a presne uloží aj vysoko do regálov.',
+    [
+      'Zdvíha ťažký náklad vysoko po zvislom stožiari s reťazami',
+      'Otočí sa zadnými riadenými kolesami takmer na mieste v úzkej uličke',
+      'Vyváži ťažkú paletu vpredu vďaka masívnemu zadnému protizávažiu',
+    ]
+  ),
+  makeMachineCard(
+    'first_valec',
+    'Prvý cestný valec',
+    '🛞',
+    'valec',
+    'Tvoj prvý cestný valec na uhladenie asfaltu.',
+    'Keď treba spevniť podklad pod novú cestu, chodník alebo cyklotrasu, nastúpi cestný valec. Svojou hmotnosťou a vibráciami utlačí štrk aj horúci asfalt do dokonale rovného a pevného povrchu.',
+    [
+      'Hutní štrk, zeminu aj čerstvý asfalt ťažkým oceľovým bubnom',
+      'Zapína vibrácie bubna, aby sa vrstvy kameňa a asfaltu pevne spojili',
+      'Kropí bubon vodou zo zabudovanej nádrže, aby sa naň asfalt nelepil',
+    ]
+  ),
+  makeMachineCard(
+    'first_finiser',
+    'Prvý finišer',
+    '🛣️',
+    'finiser',
+    'Tvoj prvý cestný finišer na pokládku asfaltu.',
+    'Hlavný majster pokládky nových ciest a diaľnic. Do prednej násypky preberie horúcu asfaltovú zmes zo sklápača a za sebou rovnomerne rozprestrie hladký koberec novej vozovky.',
+    [
+      'Prijíma horúci asfalt od cúvajúceho sklápača aj za pomalej jazdy',
+      'Rovnomerne rozkladá a predhutňuje pás asfaltu na presnú šírku a hrúbku',
+      'Plynulo kopíruje sklon cesty, aby na nej nestála dažďová voda',
+    ]
+  ),
+  makeMachineCard(
+    'first_zeriav',
+    'Prvý žeriav',
+    '🏗️',
+    'zeriav',
+    'Tvoj prvý žeriav na dvíhanie ťažkých nosníkov.',
+    'Silák na kolesách, ktorý dosiahne vysoko nad strechy a stromy. Dvíha ťažké oceľové nosníky, drevené krovy, panely aj menšie stroje na miesta, kam sa žiadne iné auto nedostane.',
+    [
+      'Vysúva dlhočizné teleskopické rameno desiatky metrov do výšky',
+      'Rozkladá masívne podpery s podložkami pre dokonalú stabilitu',
+      'Presne zavesí a prenesie mnohotonový náklad na oceľových lanách s hákom',
+    ]
+  ),
+  makeMachineCard(
+    'first_plosina',
+    'Prvá vysokozdvižná plošina',
+    '🪜',
+    'plosina',
+    'Tvoja prvá pracovná plošina pre prácu vo výškach.',
+    'Bezpečne vyvezie pracovníkov do výšky pri oprave lámp, strihaní stromov v parku či montáži na fasádach. Pracovník v koši má náradie poruke a pohyb si ovláda priamo zhora.',
+    [
+      'Vyzdvihne pracovníka v bezpečnom koši so zábradlím vysoko nad zem',
+      'Natiahne sa ponad prekážky vďaka kĺbovo-teleskopickému ramenu',
+      'Ovláda každý pohyb plynulo priamo z ovládacieho pultu v koši',
+    ]
+  ),
+  makeMachineCard(
+    'first_pluh',
+    'Prvý snežný pluh',
+    '❄️',
+    'pluh',
+    'Tvoj prvý snežný pluh alebo sypač na zimné cesty.',
+    'V zime udržiava cesty a horské priechody bezpečné a prejazdné. Širokou prednou radlicou odhŕňa hrubú vrstvu snehu na kraj cesty a zo zadného sypača rozhadzuje soľ či štrk proti poľadovici.',
+    [
+      'Natáča prednú radlicu doľava alebo doprava podľa smeru odhŕňania',
+      'Prerazí aj vysoké naviate záveje na horských cestách',
+      'Rovnomerne posýpa vozovku zmesou zo zadnej násypky s rozmetadlom',
+    ]
+  ),
+  makeMachineCard(
+    'first_ratrak',
+    'Prvý ratrak',
+    '🏔️',
+    'ratrak',
+    'Tvoj prvý horský ratrak na zasnežené svahy.',
+    'Pracuje vysoko v horách na strmých zasnežených svahoch, kam bežné autá nevyjdú. Po celom dni lyžovania vyrovná zjazdovky, rozbije ľadové hrudy a pripraví hladký povrch na ďalšie ráno.',
+    [
+      'Vyšplhá sa po strmom svahu vďaka extra širokým zubatým pásom',
+      'Zhrnie a rozhrnie kopy snehu polohovateľnou prednou radlicou',
+      'Vytvorí za sebou typický vrúbkovaný „menčester“ zadnou hydraulickou frézou',
+    ]
+  ),
+  makeMachineCard(
+    'first_smetiarske',
+    'Prvé smetiarske auto',
+    '♻️',
+    'smetiarske',
+    'Tvoje prvé smetiarske auto pre čisté ulice.',
+    'Každý týždeň udržiava ulice čisté a odváža odpad aj triedené suroviny na spracovanie. Automaticky vysype ťažké kontajnery a odpad vnútri stlačí, aby sa ho do nadstavby zmestilo čo najviac.',
+    [
+      'Zdvíha a vysýpa popolnice aj veľké kontajnery hydraulickými ramenami',
+      'Silným lisovacím štítom stláča odpad hlboko do uzavretej nadstavby',
+      'Bezpečne odvezie veľké množstvo odpadu na zberný dvor či recykláciu',
+    ]
+  ),
+  makeMachineCard(
+    'first_zametacie',
+    'Prvé zametacie auto',
+    '🧹',
+    'zametacie',
+    'Tvoje prvé zametacie a čistiace auto.',
+    'Stará sa o čisté chodníky, námestia a okraje ciest po zime, daždi aj na jeseň. Prednými rotujúcimi kefami vymetie prach, kamienky aj opadané lístie spod obrubníkov a rovno ich povysáva.',
+    [
+      'Vymetie špinu z rohov a obrubníkov dvoma kruhovými kotúčovými kefami',
+      'Kropí cestu jemnou vodnou hmlou, aby sa pri zametaní neprášilo',
+      'Nasaje lístie a nečistoty širokou sacou hubicou do zbernej nádrže',
+    ]
+  ),
+  makeMachineCard(
+    'first_traktor',
+    'Prvý traktor',
+    '🚜',
+    'traktor',
+    'Tvoj prvý poľnohospodársky traktor.',
+    'Všestranný ťahúň na poli, vo vinohrade aj na dedine. Vďaka obrovským zadným kolesám s hlbokým vzorom sa nezaborí v blate a utiahne ťažkú vlečku aj desiatky rôznych poľnohospodárskych strojov.',
+    [
+      'Ťahá ťažké vlečky plné úrody, dreva alebo hliny',
+      'Pripája pluh, sejačku, kosačku či obracačku na zadný trojbodový záves',
+      'Poháňa prídavné stroje výkonom motora cez zadný kardanový hriadeľ',
+    ]
+  ),
+  makeMachineCard(
+    'first_kombajn',
+    'Prvý kombajn',
+    '🌾',
+    'kombajn',
+    'Tvoj prvý kombajn na letnú žatvu.',
+    'Kráľ letnej žatvy, ktorý zvládne prácu celého tímu strojov naraz. Pokosí dozreté obilie, vymláti z klasov čisté zrno a slamu úhľadne uloží za sebou do riadku.',
+    [
+      'Širokou prednou lištou s prihŕňačom pokosí široký pás obilia',
+      'Vnútri oddelí čisté zrno od pliev a slamy za nepretržitej jazdy',
+      'Vysype plný zásobník zrna cez dlhú rúru priamo do idúcej vlečky',
+    ]
+  ),
+  makeMachineCard(
+    'first_lesny_traktor',
+    'Prvý lesný traktor',
+    '🌲',
+    'lesny_traktor',
+    'Tvoj prvý lesný traktor alebo vyvážačka do lesa.',
+    'Silný lesný špecialista, ktorý sa prepletie medzi stromami v strmom a blatistom teréne. Hydraulickými kliešťami alebo navijakom vytiahne spílené kmene z hlbokého lesa až na cestu.',
+    [
+      'Vytiahne ťažkú guľatinu silnými zadnými kliešťami alebo navijakom',
+      'Prekoná blato, korene a sneh s reťazami na obrovských lesných kolesách',
+      'Odhrnie polámané konáre a zrovná lesnú zvážnicu prednou radlicou',
+    ]
+  ),
+  makeMachineCard(
+    'first_zvoz_dreva',
+    'Prvé auto na zvoz dreva',
+    '🪵',
+    'zvoz_dreva',
+    'Tvoje prvé auto na zvoz guľatiny a dreva.',
+    'Odváža vyťažené drevo z lesa až na pílu. Nad dlhou korbou s oceľovými klanicami má vlastnú silnú hydraulickú ruku s drapákom, ktorou si naloží aj vyloží celé kmene stromov.',
+    [
+      'Naloží ťažkú guľatinu bez cudzej pomoci vlastnou rukou s drapákom',
+      'Bezpečne udrží vysokú hromadu dreva medzi oceľovými klanicami v tvare U',
+      'Prejde naložený aj úzkymi horskými cestami a lesnými mostíkmi',
+    ]
+  ),
 ]);
 
 /**
