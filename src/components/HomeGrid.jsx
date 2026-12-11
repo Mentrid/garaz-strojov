@@ -1,13 +1,137 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { CATEGORY_GROUPS, TOYS_GROUP, PARKING_GROUP } from '../categories.js';
 import { computeTaxonomyCounts } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
+
+const CATEGORY_BENTO_STYLE = {
+  stavba: {
+    tileClass: 'bento-cat-stavba',
+    badgeBg: 'var(--bento-stavba-badge-bg)',
+    badgeInk: 'var(--bento-stavba-badge-ink)',
+  },
+  nakladiaky: {
+    tileClass: 'bento-cat-nakladiaky',
+    badgeBg: 'var(--bento-nakladiaky-badge-bg)',
+    badgeInk: 'var(--bento-nakladiaky-badge-ink)',
+  },
+  'pole-les': {
+    tileClass: 'bento-cat-pole-les',
+    badgeBg: 'var(--bento-pole-badge-bg)',
+    badgeInk: 'var(--bento-pole-badge-ink)',
+  },
+  'mesto-zima': {
+    tileClass: 'bento-cat-mesto-zima',
+    badgeBg: 'var(--bento-mesto-badge-bg)',
+    badgeInk: 'var(--bento-mesto-badge-ink)',
+  },
+};
+
+const FAN_PREVIEW_CARDS = [
+  {
+    id: 'first_traktor',
+    src: '/cards/art/first_traktor.webp',
+    fallbackBg: 'linear-gradient(155deg, #bbf7d0 0%, #4ade80 100%)',
+    transform: 'translateX(-14px) translateY(3px) rotate(-13deg)',
+    zIndex: 1,
+  },
+  {
+    id: 'first_sklapac',
+    src: '/cards/art/first_sklapac.webp',
+    fallbackBg: 'linear-gradient(155deg, #fed7aa 0%, #fb923c 100%)',
+    transform: 'translateX(14px) translateY(3px) rotate(13deg)',
+    zIndex: 2,
+  },
+  {
+    id: 'first_bager',
+    src: '/cards/art/first_bager.webp',
+    fallbackBg: 'linear-gradient(155deg, #fef08a 0%, #f59e0b 100%)',
+    transform: 'translateX(0px) translateY(-1px) rotate(-1.5deg)',
+    zIndex: 3,
+  },
+];
+
+function MiniCardFan() {
+  const [brokenIds, setBrokenIds] = useState(() => ({}));
+
+  return (
+    <span
+      aria-hidden="true"
+      className="relative w-[68px] h-[60px] shrink-0 flex items-center justify-center"
+    >
+      {FAN_PREVIEW_CARDS.map((card) => {
+        const isBroken = Boolean(brokenIds[card.id]);
+        return (
+          <span
+            key={card.id}
+            style={{
+              transform: card.transform,
+              zIndex: card.zIndex,
+              background: isBroken ? card.fallbackBg : '#f5ecd8',
+            }}
+            className="absolute w-[34px] h-[50px] rounded-[7px] overflow-hidden border-[1.5px] border-[#fffaf0]/95 shadow-[0_4px_10px_rgba(30,20,8,0.28)] flex items-center justify-center"
+          >
+            {isBroken ? (
+              <span className="text-[11px] font-black text-[#3a2918]/70">★</span>
+            ) : (
+              <img
+                src={card.src}
+                alt=""
+                loading="lazy"
+                onError={() =>
+                  setBrokenIds((prev) =>
+                    prev[card.id] ? prev : { ...prev, [card.id]: true }
+                  )
+                }
+                className="w-full h-full object-cover"
+              />
+            )}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+function WhiteCameraIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="w-6 h-6 text-white shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-2h4.2l1.4 2h2A2.5 2.5 0 0 1 20 8.5v9A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5v-9Z" />
+      <circle cx="12" cy="12.5" r="3.3" />
+    </svg>
+  );
+}
+
+function ChevronRightIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="w-4 h-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  );
+}
 
 export default function HomeGrid({
   machines,
   parkedCount,
   cardsCount = 0,
-  cardsTotal = 11,
+  cardsTotal = 58,
   isOnline,
   onOpenGroup,
   onOpenCards,
@@ -16,243 +140,285 @@ export default function HomeGrid({
   onOpenCamera,
 }) {
   const counts = computeTaxonomyCounts(machines);
+  const safeCardsTotal = Math.max(1, Number(cardsTotal) || 58);
+  const safeCardsCount = Math.max(0, Number(cardsCount) || 0);
+  const progressPct = Math.min(
+    100,
+    Math.round((safeCardsCount / safeCardsTotal) * 100)
+  );
+  const hasParked = Number(parkedCount) > 0;
 
   return (
-    <>
-      <main
-        aria-label="Hlavné kategórie strojov"
-        className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 pt-2 pb-[106px] flex flex-col gap-3.5"
+    <main
+      aria-label="Hlavné kategórie strojov"
+      className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-3.5 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-3"
+    >
+      {/* 1. Horná 2×2 Bento mriežka hlavných kategórií */}
+      <section
+        aria-label="Hlavné kategórie pracovných strojov"
+        className="grid grid-cols-2 gap-3"
       >
-        {/* Horná 2×2 mriežka hlavných kategórií s presahujúcimi kruhovými ikonami */}
-        <section
-          aria-label="Hlavné kategórie pracovných strojov"
-          className="grid grid-cols-2 gap-x-3.5 gap-y-11 pt-8"
-        >
-          {CATEGORY_GROUPS.map((g) => {
-            const groupCount = counts.byGroup.get(g.id) || 0;
-            const gradient =
-              g.gradient || `linear-gradient(180deg, ${g.bg} 0%, ${g.bg} 100%)`;
-            const cardLedge = g.cardLedge || g.ledge;
-            const badgeBg =
-              g.badgeBg ||
-              'radial-gradient(circle at 35% 28%, #ffffff 0%, #f1f5f9 100%)';
+        {CATEGORY_GROUPS.map((g, index) => {
+          const groupCount = counts.byGroup.get(g.id) || 0;
+          const styleSpec =
+            CATEGORY_BENTO_STYLE[g.id] || CATEGORY_BENTO_STYLE.stavba;
+          const staggerClass = `bento-stagger-${Math.min(index + 1, 4)}`;
 
-            return (
-              <button
-                key={g.id}
-                id={`group-tile-${g.id}`}
-                type="button"
-                onClick={() => onOpenGroup(g.id)}
-                aria-label={`Otvoriť kategóriu ${g.label} (${groupCount})`}
-                style={{
-                  background: gradient,
-                  boxShadow: `inset 0 2px 2px rgba(255,255,255,0.55), 0 6px 0 ${cardLedge}, 0 12px 20px rgba(0,0,0,0.26)`,
-                }}
-                className="relative rounded-[26px] px-2.5 pt-11 pb-3.5 min-h-[126px] flex flex-col items-center justify-end gap-0.5 cursor-pointer text-center card-3d-glossy"
-              >
-                {/* Horný lesk orezaný dovnútra karty */}
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-[24px] overflow-hidden pointer-events-none"
-                >
-                  <span className="block w-full h-1/2 card-gloss-sheen" />
-                </span>
-
-                {/* Kruhový odznak s ikonou presahujúci cez horný okraj karty */}
-                <span
-                  style={{ background: badgeBg }}
-                  className="absolute left-1/2 -top-[34px] -translate-x-1/2 w-[70px] h-[70px] rounded-full border-[3px] border-white shadow-[0_6px_14px_rgba(0,0,0,0.22),inset_0_2px_4px_rgba(255,255,255,0.9)] p-2.5 flex items-center justify-center pointer-events-none z-10"
-                >
+          return (
+            <button
+              key={g.id}
+              id={`group-tile-${g.id}`}
+              type="button"
+              onClick={() => onOpenGroup(g.id)}
+              aria-label={`Otvoriť kategóriu ${g.label} (${groupCount})`}
+              className={`bento-tile bento-enter ${staggerClass} ${styleSpec.tileClass} relative rounded-[22px] p-3.5 min-h-[116px] flex flex-col justify-between cursor-pointer text-left`}
+            >
+              {/* Horný riadok vnútri karty: medailón ikony vľavo + kontrastný odznak počtu vpravo */}
+              <div className="flex items-start justify-between gap-2 w-full">
+                <span className="w-11 h-11 rounded-full bento-medallion p-2 flex items-center justify-center shrink-0">
                   <SvgIcon name={g.icon} className="w-full h-full" />
                 </span>
 
-                {/* Počítadlo strojov v skupine (ak > 0) */}
-                {groupCount > 0 && (
-                  <span className="absolute -top-2 -right-1.5 min-w-[28px] h-[28px] px-1.5 rounded-full bg-white text-[#18202c] border-2 border-black/15 shadow-md text-[0.78rem] font-black inline-flex items-center justify-center z-10">
-                    {groupCount}
-                  </span>
-                )}
+                <span
+                  style={
+                    groupCount > 0
+                      ? {
+                          backgroundColor: styleSpec.badgeBg,
+                          color: styleSpec.badgeInk,
+                        }
+                      : {
+                          backgroundColor: 'var(--bento-count-zero-bg)',
+                          color: 'var(--bento-count-zero-ink)',
+                        }
+                  }
+                  className="min-w-[28px] h-[26px] px-2 rounded-full text-[0.76rem] font-extrabold tabular-nums inline-flex items-center justify-center shrink-0"
+                >
+                  {groupCount}
+                </span>
+              </div>
 
-                <span className="relative z-[1] text-[1.16rem] font-black tracking-[-0.015em] leading-[1.15] text-white card-title-shadow break-words">
+              {/* Spodný textový blok s vysokokontrastným atramentovým písmom */}
+              <div className="mt-2.5 flex flex-col min-w-0 w-full">
+                <span
+                  style={{ color: 'var(--bento-ink)' }}
+                  className="text-[1.05rem] font-black tracking-[-0.02em] leading-[1.15] truncate"
+                >
                   {g.label}
                 </span>
                 {g.subtitle && (
                   <span
-                    className={`relative z-[1] text-[0.74rem] font-extrabold leading-[1.2] ${
-                      g.subtitleClass || 'text-white/95'
-                    }`}
+                    style={{ color: 'var(--bento-muted)' }}
+                    className="text-[0.72rem] font-semibold leading-[1.25] mt-0.5 truncate"
                   >
                     {g.subtitle}
                   </span>
                 )}
-              </button>
-            );
-          })}
-        </section>
-
-        {/* Spodné široké 3D karty: Karty čiat, Hračky a Parkovisko */}
-        <section
-          aria-label="Karty, Hračky a Parkovisko"
-          className="flex flex-col gap-3.5 mt-1"
-        >
-          {/* Akvarelová pergamenová karta: Zberateľské karty čiat */}
-          {typeof onOpenCards === 'function' && (
-            <button
-              id="group-tile-karty"
-              type="button"
-              onClick={onOpenCards}
-              aria-label={`Otvoriť zberateľské karty čiat (${cardsCount} z ${cardsTotal})`}
-              className="relative w-full rounded-[24px] px-3.5 py-2.5 flex items-center gap-3.5 cursor-pointer text-left card-3d-glossy cards-entry-tile"
-            >
-              <span
-                aria-hidden="true"
-                className="absolute inset-0 rounded-[22px] overflow-hidden pointer-events-none"
-              >
-                <span className="block w-full h-1/2 card-gloss-sheen" />
-              </span>
-
-              <span className="absolute -top-2.5 -right-1.5 min-w-[36px] h-[30px] px-2 rounded-full bg-[#3A2E25] border-[2px] border-[#f8ecd2] text-[#FFF6E0] text-[0.76rem] font-black shadow-md inline-flex items-center justify-center z-10">
-                {cardsCount}/{cardsTotal}
-              </span>
-
-              <span className="relative z-[1] w-[58px] h-[58px] shrink-0 flex items-center justify-center">
-                <img
-                  src="/cards/frames/medallion-ring.png"
-                  alt=""
-                  aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-contain drop-shadow-sm"
-                />
-                <img
-                  src="/cards/medallions/bager.png"
-                  alt=""
-                  aria-hidden="true"
-                  className="relative z-[1] w-[74%] h-[74%] object-contain"
-                />
-              </span>
-
-              <span className="relative z-[1] flex flex-col min-w-0">
-                <span className="text-[1.18rem] font-black tracking-[-0.015em] leading-[1.15] text-[#3A2E25]">
-                  Karty
-                </span>
-                <span className="text-[0.76rem] font-extrabold leading-[1.25] text-[#5c4732] truncate">
-                  Zberateľské karty čiat ({cardsTotal} čiat)
-                </span>
-              </span>
+              </div>
             </button>
-          )}
+          );
+        })}
+      </section>
 
-          {/* Fialová široká karta: Hračky */}
+      {/* 2. Hero banner „Album kariet“ (stredná pútavá dominanta) */}
+      {typeof onOpenCards === 'function' && (
+        <section aria-label="Album zberateľských kariet">
           <button
-            id={`group-tile-${TOYS_GROUP.id}`}
+            id="group-tile-karty"
             type="button"
-            onClick={onOpenToys}
-            aria-label={`Otvoriť kategóriu ${TOYS_GROUP.label} (${counts.toysCount})`}
-            style={{
-              background: TOYS_GROUP.gradient,
-              boxShadow: `inset 0 2px 2px rgba(255,255,255,0.52), 0 6px 0 ${TOYS_GROUP.cardLedge}, 0 12px 20px rgba(0,0,0,0.26)`,
-            }}
-            className="relative w-full rounded-[24px] px-3.5 py-2.5 flex items-center gap-3.5 cursor-pointer text-left card-3d-glossy"
+            onClick={onOpenCards}
+            aria-label={`Otvoriť zberateľské karty čiat (${safeCardsCount} z ${safeCardsTotal})`}
+            className="bento-album-banner bento-enter bento-stagger-5 group relative w-full rounded-[22px] px-3.5 py-3 flex items-center gap-3 cursor-pointer text-left"
           >
-            <span
-              aria-hidden="true"
-              className="absolute inset-0 rounded-[22px] overflow-hidden pointer-events-none"
-            >
-              <span className="block w-full h-1/2 card-gloss-sheen" />
-            </span>
+            {/* Vľavo: miniatúrny vejár 3 reálnych kariet */}
+            <MiniCardFan />
 
-            {counts.toysCount > 0 && (
-              <span className="absolute -top-2.5 -right-1.5 min-w-[30px] h-[30px] px-2 rounded-full bg-gradient-to-b from-[#d8b4fe] to-[#7c3aed] border-[2.5px] border-white text-white text-[0.82rem] font-black shadow-md inline-flex items-center justify-center z-10">
-                {counts.toysCount}
+            {/* V strede: názov, popis a prehľadný progres bar */}
+            <div className="flex flex-col min-w-0 flex-1">
+              <span
+                style={{ color: 'var(--bento-album-title)' }}
+                className="text-[1rem] font-black tracking-[-0.02em] leading-[1.15] truncate"
+              >
+                Karty strojov a čiat
               </span>
-            )}
+              <span
+                style={{ color: 'var(--bento-album-sub)' }}
+                className="text-[0.72rem] font-semibold leading-[1.25] mt-0.5 truncate"
+              >
+                Zberateľský album tvojej garáže
+              </span>
 
+              <div className="mt-2 flex items-center gap-2">
+                <div
+                  style={{ backgroundColor: 'var(--bento-album-track)' }}
+                  className="flex-1 h-2 rounded-full overflow-hidden"
+                  aria-hidden="true"
+                >
+                  <div
+                    style={{
+                      width: `${safeCardsCount > 0 ? Math.max(progressPct, 5) : 0}%`,
+                      background: 'var(--bento-album-fill)',
+                    }}
+                    className="h-full rounded-full transition-[width] duration-300 ease-out"
+                  />
+                </div>
+                <span
+                  style={{ color: 'var(--bento-album-title)' }}
+                  className="text-[0.74rem] font-black tabular-nums shrink-0"
+                >
+                  {safeCardsCount} / {safeCardsTotal}
+                </span>
+              </div>
+            </div>
+
+            {/* Vpravo: výrazná šípka */}
             <span
-              style={{ background: TOYS_GROUP.badgeBg }}
-              className="relative z-[1] w-[58px] h-[58px] rounded-full border-[3px] border-white shadow-[0_5px_12px_rgba(0,0,0,0.22)] p-2 flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--bento-album-arrow-bg)',
+                color: 'var(--bento-album-arrow-ink)',
+              }}
+              className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+              aria-hidden="true"
             >
+              <ChevronRightIcon />
+            </span>
+          </button>
+        </section>
+      )}
+
+      {/* 3. Kompaktná 2-stĺpcová sekcia: Hračky + Parkovisko (50 % / 50 %) */}
+      <section
+        aria-label="Hračky a Parkovisko"
+        className="grid grid-cols-2 gap-3"
+      >
+        {/* Hračky — jemný fialový tónovaný Bento štýl */}
+        <button
+          id={`group-tile-${TOYS_GROUP.id}`}
+          type="button"
+          onClick={onOpenToys}
+          aria-label={`Otvoriť kategóriu ${TOYS_GROUP.label} (${counts.toysCount})`}
+          className="bento-tile bento-enter bento-stagger-6 bento-cat-hracky relative rounded-[20px] p-3 min-h-[100px] flex flex-col justify-between cursor-pointer text-left"
+        >
+          <div className="flex items-start justify-between gap-2 w-full">
+            <span className="w-10 h-10 rounded-full bento-medallion p-1.5 flex items-center justify-center shrink-0">
               <SvgIcon name={TOYS_GROUP.icon} className="w-full h-full" />
             </span>
 
-            <span className="relative z-[1] flex flex-col min-w-0">
-              <span className="text-[1.18rem] font-black tracking-[-0.015em] leading-[1.15] text-white card-title-shadow">
-                {TOYS_GROUP.label}
-              </span>
-              <span className="text-[0.76rem] font-bold leading-[1.25] text-white/90 truncate">
-                Modely, makety a hračkárske stroje
-              </span>
-            </span>
-          </button>
-
-          {/* Modrá široká karta: Parkovisko */}
-          <button
-            id={`group-tile-${PARKING_GROUP.id}`}
-            type="button"
-            onClick={onOpenParking}
-            aria-label={`Otvoriť priečinok ${PARKING_GROUP.label} (${parkedCount})`}
-            style={{
-              background: PARKING_GROUP.gradient,
-              boxShadow: `inset 0 2px 2px rgba(255,255,255,0.52), 0 6px 0 ${PARKING_GROUP.cardLedge}, 0 12px 20px rgba(0,0,0,0.26)`,
-            }}
-            className="relative w-full rounded-[24px] px-3.5 py-2.5 flex items-center gap-3.5 cursor-pointer text-left card-3d-glossy"
-          >
             <span
-              aria-hidden="true"
-              className="absolute inset-0 rounded-[22px] overflow-hidden pointer-events-none"
+              style={
+                counts.toysCount > 0
+                  ? {
+                      backgroundColor: 'var(--bento-hracky-badge-bg)',
+                      color: 'var(--bento-hracky-badge-ink)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bento-count-zero-bg)',
+                      color: 'var(--bento-count-zero-ink)',
+                    }
+              }
+              className="min-w-[26px] h-[24px] px-2 rounded-full text-[0.74rem] font-extrabold tabular-nums inline-flex items-center justify-center shrink-0"
             >
-              <span className="block w-full h-1/2 card-gloss-sheen" />
+              {counts.toysCount}
             </span>
+          </div>
 
-            {/* Okrúhly odznak s počtom v pravom hornom rohu */}
-            <span className="absolute -top-2.5 -right-1.5 min-w-[30px] h-[30px] px-2 rounded-full bg-gradient-to-b from-[#93c5fd] to-[#2563eb] border-[2.5px] border-white text-white text-[0.82rem] font-black shadow-md inline-flex items-center justify-center z-10">
-              {parkedCount}
-            </span>
-
+          <div className="mt-2 flex flex-col min-w-0 w-full">
             <span
-              style={{ background: PARKING_GROUP.badgeBg }}
-              className="relative z-[1] w-[58px] h-[58px] rounded-full border-[3px] border-white shadow-[0_5px_12px_rgba(0,0,0,0.22)] p-2 flex items-center justify-center shrink-0"
+              style={{ color: 'var(--bento-ink)' }}
+              className="text-[0.96rem] font-black tracking-[-0.02em] leading-[1.15] truncate"
             >
+              {TOYS_GROUP.label}
+            </span>
+            <span
+              style={{ color: 'var(--bento-muted)' }}
+              className="text-[0.7rem] font-semibold leading-[1.2] mt-0.5 truncate"
+            >
+              Modely a LEGO
+            </span>
+          </div>
+        </button>
+
+        {/* Parkovisko — neutrálne pri 0, oranžové upozornenie pri > 0 */}
+        <button
+          id={`group-tile-${PARKING_GROUP.id}`}
+          type="button"
+          onClick={onOpenParking}
+          aria-label={`Otvoriť priečinok ${PARKING_GROUP.label} (${parkedCount})`}
+          className={`bento-tile bento-enter bento-stagger-7 ${
+            hasParked ? 'bento-cat-parkovisko-active' : 'bento-cat-parkovisko-idle'
+          } relative rounded-[20px] p-3 min-h-[100px] flex flex-col justify-between cursor-pointer text-left`}
+        >
+          <div className="flex items-start justify-between gap-2 w-full">
+            <span className="w-10 h-10 rounded-full bento-medallion p-1.5 flex items-center justify-center shrink-0">
               <SvgIcon name={PARKING_GROUP.icon} className="w-full h-full" />
             </span>
 
-            <span className="relative z-[1] flex flex-col min-w-0">
-              <span className="flex items-center gap-2">
-                <span className="text-[1.18rem] font-black tracking-[-0.015em] leading-[1.15] text-white card-title-shadow">
-                  {PARKING_GROUP.label}
-                </span>
-                {!isOnline && (
-                  <span className="px-2 py-0.5 rounded-full bg-amber-400 text-[#2b1b00] text-[0.65rem] font-black uppercase tracking-[0.02em]">
-                    Offline
-                  </span>
-                )}
-              </span>
-              <span className="text-[0.76rem] font-bold leading-[1.25] text-white/90 truncate">
-                Fotky čakajúce na rozpoznanie
-              </span>
+            <span
+              style={
+                hasParked
+                  ? {
+                      backgroundColor: 'var(--bento-parking-active-badge-bg)',
+                      color: 'var(--bento-parking-active-badge-ink)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bento-count-zero-bg)',
+                      color: 'var(--bento-count-zero-ink)',
+                    }
+              }
+              className="min-w-[26px] h-[24px] px-2 rounded-full text-[0.74rem] font-extrabold tabular-nums inline-flex items-center justify-center gap-1 shrink-0"
+            >
+              {hasParked && (
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-white animate-pulse"
+                />
+              )}
+              <span>{parkedCount}</span>
             </span>
-          </button>
-        </section>
-      </main>
+          </div>
 
-      {/* Spodné plne zaoblené 3D tlačidlo Pridať stroj */}
-      <div className="absolute left-0 right-0 bottom-0 px-4 pt-2 pb-[calc(14px+env(safe-area-inset-bottom,0px))] pointer-events-none z-10">
+          <div className="mt-2 flex flex-col min-w-0 w-full">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span
+                style={{ color: 'var(--bento-ink)' }}
+                className="text-[0.96rem] font-black tracking-[-0.02em] leading-[1.15] truncate"
+              >
+                {PARKING_GROUP.label}
+              </span>
+              {!isOnline && (
+                <span className="px-1.5 py-[1px] rounded-full bg-amber-400 text-[#2b1b00] text-[0.6rem] font-black uppercase tracking-[0.02em] shrink-0">
+                  Offline
+                </span>
+              )}
+            </span>
+            <span
+              style={{
+                color: hasParked
+                  ? 'var(--bento-parking-active-sub)'
+                  : 'var(--bento-muted)',
+              }}
+              className="text-[0.7rem] font-semibold leading-[1.2] mt-0.5 truncate"
+            >
+              {hasParked ? 'Čakajú na rozpoznanie' : 'Žiadne čakajúce'}
+            </span>
+          </div>
+        </button>
+      </section>
+
+      {/* 4. Spodné plávajúce akčné tlačidlo („Pridať stroj“) — moderný pill dock */}
+      <div className="sticky bottom-4 mt-auto pt-2 pb-[env(safe-area-inset-bottom,0px)] flex justify-center pointer-events-none z-10">
         <button
           id="btn-open-camera"
           type="button"
           onClick={onOpenCamera}
-          className="pointer-events-auto relative w-full min-h-[64px] px-5 text-[1.28rem] font-black inline-flex items-center justify-center gap-3 cursor-pointer btn-3d-cta-pill overflow-hidden"
+          aria-label="Pridať stroj"
+          className="pointer-events-auto bento-cta-pill w-full max-w-[280px] min-h-[56px] px-6 rounded-full inline-flex items-center justify-center gap-2.5 cursor-pointer"
         >
-          <span
-            aria-hidden="true"
-            className="absolute inset-x-3 top-0 h-1/2 rounded-full card-gloss-sheen pointer-events-none"
-          />
-          <span className="relative z-[1] w-11 h-11 rounded-[13px] bg-white shadow-[0_3px_8px_rgba(0,0,0,0.2)] p-1.5 flex items-center justify-center -rotate-3 shrink-0">
-            <SvgIcon name="ui-camera" className="w-full h-full" />
-          </span>
-          <span className="relative z-[1] card-title-shadow tracking-[-0.015em]">
+          <WhiteCameraIcon />
+          <span className="text-[1.06rem] font-black tracking-[-0.015em] text-white">
             Pridať stroj
           </span>
         </button>
       </div>
-    </>
+    </main>
   );
 }

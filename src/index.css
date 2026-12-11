@@ -25,59 +25,195 @@
 }
 
 /* =========================================================
-   DESIGN.md — Heavy Duty Tiny Builders (Tmavá & Svetlá téma)
+   Taktilná akvarelová garáž — Modern Bento UI (Tmavá & Svetlá téma)
    ========================================================= */
 :root,
 [data-theme='dark'] {
-  --bg-outer: #0b0e13;
-  --bg-app: #14171c;
-  --bg-surface: #1d2025;
-  --bg-surface-low: #191c21;
-  --bg-elevated: #272a2f;
-  --bg-highest: #32353a;
-  --text-primary: #eef0f5;
-  --text-heading: #ffdca1;
-  --text-secondary: #a7b2c3;
+  --bg-outer: #070c17;
+  --bg-app: #0f172a;
+  --bg-surface: #1e293b;
+  --bg-surface-low: #172033;
+  --bg-elevated: #273449;
+  --bg-highest: #334155;
+  --text-primary: #f8fafc;
+  --text-heading: #f8fafc;
+  --text-secondary: #94a3b8;
   --accent-yellow: #ffb800;
   --ledge-yellow: #9e7200;
   --accent-orange: #ff5500;
   --ledge-orange: #822700;
   --accent-cyan: #00d8f1;
   --ledge-cyan: #007a89;
-  --pill-ledge: #0b0e13;
+  --pill-ledge: #0b1120;
   --text-on-yellow: #2b1d00;
   --text-on-orange: #ffffff;
   --badge-toy: #c4b5fd;
   --badge-danger: #f87171;
-  --surface-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
-  --badge-dark: rgba(11, 14, 19, 0.88);
+  --surface-shadow: 0 14px 32px rgba(2, 6, 23, 0.45);
+  --badge-dark: rgba(15, 23, 42, 0.9);
   --map-tile-filter: brightness(0.86) contrast(1.06) saturate(0.88);
+
+  /* Bento UI tokeny — tmavý režim */
+  --bento-ink: #f8fafc;
+  --bento-muted: #94a3b8;
+  --bento-header-bg: rgba(30, 41, 59, 0.78);
+  --bento-header-border: rgba(148, 163, 184, 0.2);
+  --bento-header-shadow: 0 8px 24px rgba(2, 6, 23, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --bento-icon-btn-bg: rgba(15, 23, 42, 0.56);
+  --bento-icon-btn-border: rgba(148, 163, 184, 0.22);
+  --bento-icon-btn-hover: rgba(51, 65, 85, 0.8);
+  --bento-icon-btn-ink: #e2e8f0;
+  --bento-medallion-bg: rgba(255, 251, 243, 0.92);
+  --bento-medallion-border: rgba(255, 255, 255, 0.28);
+  --bento-count-zero-bg: rgba(15, 23, 42, 0.52);
+  --bento-count-zero-ink: #94a3b8;
+
+  /* Kategórie — tmavý režim (tónovaný matný bridlicový povrch) */
+  --bento-stavba-bg: rgba(66, 48, 18, 0.78);
+  --bento-stavba-border: rgba(251, 191, 36, 0.28);
+  --bento-stavba-ledge: #b45309;
+  --bento-stavba-badge-bg: #f59e0b;
+  --bento-stavba-badge-ink: #1e1300;
+
+  --bento-nakladiaky-bg: rgba(68, 32, 22, 0.78);
+  --bento-nakladiaky-border: rgba(251, 146, 60, 0.28);
+  --bento-nakladiaky-ledge: #c2410c;
+  --bento-nakladiaky-badge-bg: #fb923c;
+  --bento-nakladiaky-badge-ink: #1f0d04;
+
+  --bento-pole-bg: rgba(18, 54, 38, 0.78);
+  --bento-pole-border: rgba(74, 222, 128, 0.26);
+  --bento-pole-ledge: #15803d;
+  --bento-pole-badge-bg: #4ade80;
+  --bento-pole-badge-ink: #052e16;
+
+  --bento-mesto-bg: rgba(18, 46, 72, 0.8);
+  --bento-mesto-border: rgba(56, 189, 248, 0.28);
+  --bento-mesto-ledge: #0369a1;
+  --bento-mesto-badge-bg: #38bdf8;
+  --bento-mesto-badge-ink: #082f49;
+
+  --bento-hracky-bg: rgba(46, 31, 74, 0.8);
+  --bento-hracky-border: rgba(167, 139, 250, 0.28);
+  --bento-hracky-ledge: #6d28d9;
+  --bento-hracky-badge-bg: #a78bfa;
+  --bento-hracky-badge-ink: #1e1038;
+
+  --bento-parking-idle-bg: rgba(30, 41, 59, 0.74);
+  --bento-parking-idle-border: rgba(148, 163, 184, 0.22);
+  --bento-parking-idle-ledge: #334155;
+
+  --bento-parking-active-bg: rgba(72, 38, 16, 0.82);
+  --bento-parking-active-border: rgba(251, 146, 60, 0.38);
+  --bento-parking-active-ledge: #ea580c;
+  --bento-parking-active-badge-bg: #f97316;
+  --bento-parking-active-badge-ink: #ffffff;
+  --bento-parking-active-sub: #fdba74;
+
+  /* Album kariet hero banner — tmavý režim */
+  --bento-album-bg: linear-gradient(135deg, rgba(56, 44, 26, 0.9) 0%, rgba(39, 32, 24, 0.92) 100%);
+  --bento-album-border: rgba(234, 179, 8, 0.34);
+  --bento-album-ledge: #92671d;
+  --bento-album-title: #fef3c7;
+  --bento-album-sub: #d6c3a5;
+  --bento-album-track: rgba(255, 248, 225, 0.14);
+  --bento-album-fill: linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%);
+  --bento-album-arrow-bg: rgba(251, 191, 36, 0.16);
+  --bento-album-arrow-ink: #fde68a;
 }
 
 [data-theme='light'] {
-  --bg-outer: #dde4ee;
-  --bg-app: #f5f7fa;
+  --bg-outer: #e9e2d4;
+  --bg-app: #fbf6ec;
   --bg-surface: #ffffff;
-  --bg-surface-low: #ffffff;
-  --bg-elevated: #edf1f7;
-  --bg-highest: #e2e8f0;
-  --text-primary: #1e2530;
-  --text-heading: #18202c;
-  --text-secondary: #5c6b7f;
+  --bg-surface-low: #fffdf8;
+  --bg-elevated: #f3ede0;
+  --bg-highest: #e5dccb;
+  --text-primary: #1e293b;
+  --text-heading: #1e293b;
+  --text-secondary: #526072;
   --accent-yellow: #ffb800;
   --ledge-yellow: #d99800;
   --accent-orange: #ff5500;
   --ledge-orange: #c43800;
   --accent-cyan: #0284c7;
   --ledge-cyan: #0369a1;
-  --pill-ledge: #cbd5e1;
-  --text-on-yellow: #1e2530;
+  --pill-ledge: #d5cbb8;
+  --text-on-yellow: #1e293b;
   --text-on-orange: #ffffff;
   --badge-toy: #6d28d9;
   --badge-danger: #dc2626;
-  --surface-shadow: 0 12px 30px rgba(30, 37, 48, 0.09);
+  --surface-shadow: 0 12px 28px rgba(30, 41, 59, 0.08);
   --badge-dark: rgba(255, 255, 255, 0.94);
   --map-tile-filter: none;
+
+  /* Bento UI tokeny — svetlý režim */
+  --bento-ink: #1e293b;
+  --bento-muted: #526072;
+  --bento-header-bg: rgba(255, 253, 248, 0.82);
+  --bento-header-border: rgba(168, 146, 114, 0.26);
+  --bento-header-shadow: 0 6px 20px rgba(30, 41, 59, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --bento-icon-btn-bg: rgba(245, 239, 228, 0.88);
+  --bento-icon-btn-border: rgba(168, 146, 114, 0.24);
+  --bento-icon-btn-hover: rgba(237, 229, 214, 0.98);
+  --bento-icon-btn-ink: #334155;
+  --bento-medallion-bg: #fffdf9;
+  --bento-medallion-border: rgba(30, 41, 59, 0.08);
+  --bento-count-zero-bg: rgba(30, 41, 59, 0.07);
+  --bento-count-zero-ink: #64748b;
+
+  /* Kategórie — svetlý režim (jemný matný akvarelový tón) */
+  --bento-stavba-bg: rgba(254, 243, 199, 0.92);
+  --bento-stavba-border: rgba(217, 119, 6, 0.28);
+  --bento-stavba-ledge: #e0a010;
+  --bento-stavba-badge-bg: #b45309;
+  --bento-stavba-badge-ink: #fffbeb;
+
+  --bento-nakladiaky-bg: rgba(255, 235, 224, 0.92);
+  --bento-nakladiaky-border: rgba(234, 88, 12, 0.25);
+  --bento-nakladiaky-ledge: #e8692c;
+  --bento-nakladiaky-badge-bg: #c2410c;
+  --bento-nakladiaky-badge-ink: #fff7ed;
+
+  --bento-pole-bg: rgba(232, 246, 236, 0.92);
+  --bento-pole-border: rgba(22, 163, 74, 0.24);
+  --bento-pole-ledge: #3aa765;
+  --bento-pole-badge-bg: #15803d;
+  --bento-pole-badge-ink: #f0fdf4;
+
+  --bento-mesto-bg: rgba(231, 244, 254, 0.92);
+  --bento-mesto-border: rgba(2, 132, 199, 0.24);
+  --bento-mesto-ledge: #3898d8;
+  --bento-mesto-badge-bg: #0369a1;
+  --bento-mesto-badge-ink: #f0f9ff;
+
+  --bento-hracky-bg: rgba(242, 235, 255, 0.92);
+  --bento-hracky-border: rgba(139, 92, 246, 0.24);
+  --bento-hracky-ledge: #9271e8;
+  --bento-hracky-badge-bg: #6d28d9;
+  --bento-hracky-badge-ink: #f5f3ff;
+
+  --bento-parking-idle-bg: rgba(239, 243, 248, 0.9);
+  --bento-parking-idle-border: rgba(100, 116, 139, 0.22);
+  --bento-parking-idle-ledge: #b8c5d4;
+
+  --bento-parking-active-bg: rgba(255, 241, 224, 0.95);
+  --bento-parking-active-border: rgba(234, 88, 12, 0.34);
+  --bento-parking-active-ledge: #ea7521;
+  --bento-parking-active-badge-bg: #ea580c;
+  --bento-parking-active-badge-ink: #ffffff;
+  --bento-parking-active-sub: #c2410c;
+
+  /* Album kariet hero banner — svetlý režim */
+  --bento-album-bg: linear-gradient(135deg, #f8f0df 0%, #f1e3c4 100%);
+  --bento-album-border: rgba(186, 141, 61, 0.42);
+  --bento-album-ledge: #c49644;
+  --bento-album-title: #3a2918;
+  --bento-album-sub: #6f5534;
+  --bento-album-track: rgba(92, 66, 30, 0.14);
+  --bento-album-fill: linear-gradient(90deg, #d97706 0%, #f59e0b 100%);
+  --bento-album-arrow-bg: rgba(255, 252, 244, 0.82);
+  --bento-album-arrow-ink: #7c4a12;
 }
 
 @layer base {
@@ -126,9 +262,9 @@
   max-height: 100dvh;
   margin: 0 auto;
   background-color: var(--bg-app);
-  /* Ilustrované pozadie – v tmavom režime so stmavujúcim prekryvom kvôli čitateľnosti */
+  /* Tmavý bridlicový základ (#0F172A) s jemným prekrytím akvarelového pozadia */
   background-image:
-    linear-gradient(rgba(11, 14, 19, 0.6), rgba(11, 14, 19, 0.6)),
+    linear-gradient(rgba(15, 23, 42, 0.88), rgba(15, 23, 42, 0.93)),
     url('/bg-watercolor.jpg');
   background-size: cover;
   background-position: center;
@@ -140,10 +276,10 @@
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-/* Svetlý režim – jemný svetlý prekryv */
+/* Svetlý režim — teplý akvarelový základ (#FBF6EC) s jemnou textúrou */
 [data-theme='light'] .app-shell {
   background-image:
-    linear-gradient(rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.15)),
+    linear-gradient(rgba(251, 246, 236, 0.8), rgba(251, 246, 236, 0.87)),
     url('/bg-watercolor.jpg');
 }
 
@@ -152,116 +288,230 @@
     min-height: min(868px, 95dvh);
     height: min(868px, 95dvh);
     border-radius: 36px;
-    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58);
+    box-shadow: 0 28px 70px rgba(15, 23, 42, 0.34);
   }
 }
 
 /* =========================================================
-   DREVENÁ HORNÁ LIŠTA A PLASTICKÉ 3D KARTY (HLAVNÁ OBRAZOVKA)
+   MODERN BENTO UI — PLÁVAJÚCA HLAVIČKA, KARTY A DOCK
    ========================================================= */
-.wood-header-board {
-  background:
-    repeating-linear-gradient(
-      180deg,
-      rgba(255, 226, 184, 0.06) 0px,
-      rgba(255, 226, 184, 0.06) 2px,
-      rgba(45, 22, 8, 0.08) 2px,
-      rgba(45, 22, 8, 0.08) 5px
-    ),
-    linear-gradient(180deg, #9c6835 0%, #8b5a2b 42%, #6d4423 76%, #5c3a21 100%);
-  border: 2px solid #3d2210;
-  box-shadow:
-    inset 0 2px 1px rgba(255, 232, 198, 0.4),
-    inset 0 -3px 0 rgba(45, 22, 8, 0.45),
-    0 5px 0 #3d2210,
-    0 10px 20px rgba(0, 0, 0, 0.34);
+.bento-header-bar {
+  background: var(--bento-header-bg);
+  border: 1px solid var(--bento-header-border);
+  box-shadow: var(--bento-header-shadow);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
-.wood-header-btn {
-  border: 2px solid rgba(45, 22, 8, 0.72);
-  box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.55),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.2),
-    0 3px 0 rgba(45, 22, 8, 0.8),
-    0 5px 10px rgba(0, 0, 0, 0.25);
-  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+.bento-header-btn {
+  background: var(--bento-icon-btn-bg);
+  border: 1px solid var(--bento-icon-btn-border);
+  color: var(--bento-icon-btn-ink);
+  transition: transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease;
 }
 
-.wood-header-btn:active:not(:disabled) {
+.bento-header-btn:hover {
+  background: var(--bento-icon-btn-hover);
+}
+
+.bento-header-btn:active:not(:disabled) {
+  transform: translateY(1.5px) scale(0.96);
+}
+
+.bento-tile {
+  border-width: 1.5px;
+  border-style: solid;
+  border-bottom-width: 4px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    border-bottom-width 0.12s ease,
+    box-shadow 0.14s ease,
+    filter 0.15s ease;
+}
+
+[data-theme='dark'] .bento-tile {
+  box-shadow: 0 6px 16px rgba(2, 6, 23, 0.28);
+}
+
+.bento-tile:hover {
+  filter: brightness(1.015);
+}
+
+.bento-tile:active:not(:disabled) {
   transform: translateY(2px);
+  border-bottom-width: 2px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+}
+
+.bento-medallion {
+  background: var(--bento-medallion-bg);
+  border: 1px solid var(--bento-medallion-border);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.bento-cat-stavba {
+  background-color: var(--bento-stavba-bg);
+  border-color: var(--bento-stavba-border);
+  border-bottom-color: var(--bento-stavba-ledge);
+}
+
+.bento-cat-nakladiaky {
+  background-color: var(--bento-nakladiaky-bg);
+  border-color: var(--bento-nakladiaky-border);
+  border-bottom-color: var(--bento-nakladiaky-ledge);
+}
+
+.bento-cat-pole-les {
+  background-color: var(--bento-pole-bg);
+  border-color: var(--bento-pole-border);
+  border-bottom-color: var(--bento-pole-ledge);
+}
+
+.bento-cat-mesto-zima {
+  background-color: var(--bento-mesto-bg);
+  border-color: var(--bento-mesto-border);
+  border-bottom-color: var(--bento-mesto-ledge);
+}
+
+.bento-cat-hracky {
+  background-color: var(--bento-hracky-bg);
+  border-color: var(--bento-hracky-border);
+  border-bottom-color: var(--bento-hracky-ledge);
+}
+
+.bento-cat-parkovisko-idle {
+  background-color: var(--bento-parking-idle-bg);
+  border-color: var(--bento-parking-idle-border);
+  border-bottom-color: var(--bento-parking-idle-ledge);
+}
+
+.bento-cat-parkovisko-active {
+  background-color: var(--bento-parking-active-bg);
+  border-color: var(--bento-parking-active-border);
+  border-bottom-color: var(--bento-parking-active-ledge);
+}
+
+.bento-album-banner {
+  background: var(--bento-album-bg);
+  border: 1.5px solid var(--bento-album-border);
+  border-bottom: 4px solid var(--bento-album-ledge);
+  box-shadow: 0 6px 18px rgba(130, 92, 32, 0.12);
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    border-bottom-width 0.12s ease,
+    box-shadow 0.14s ease;
+}
+
+[data-theme='dark'] .bento-album-banner {
+  box-shadow: 0 8px 22px rgba(2, 6, 23, 0.34);
+}
+
+.bento-album-banner:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.bento-cta-pill {
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ff7043 0%, #f4511e 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  border-bottom: 4px solid #c63a11;
+  color: #ffffff;
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.4),
-    0 1px 0 rgba(45, 22, 8, 0.8);
+    0 12px 26px -4px rgba(244, 81, 30, 0.44),
+    0 4px 10px rgba(15, 23, 42, 0.14);
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    border-bottom-width 0.12s ease,
+    box-shadow 0.14s ease,
+    filter 0.15s ease;
 }
 
-.wood-trophy-medallion {
-  background: linear-gradient(180deg, #cf9655 0%, #9b6531 55%, #75471e 100%);
-  border: 2.5px solid #3d2210;
-  box-shadow:
-    inset 0 2px 1px rgba(255, 238, 208, 0.5),
-    inset 0 -2px 2px rgba(45, 22, 8, 0.45),
-    0 4px 0 #3d2210,
-    0 7px 14px rgba(0, 0, 0, 0.35);
-}
-
-.card-3d-glossy {
-  border: 1.5px solid rgba(255, 255, 255, 0.48);
-  border-bottom: 4px solid rgba(0, 0, 0, 0.25);
-  transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.12s ease;
-}
-
-.card-3d-glossy:hover {
+.bento-cta-pill:hover {
   filter: brightness(1.03);
 }
 
+.bento-cta-pill:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+  box-shadow:
+    0 6px 14px -2px rgba(244, 81, 30, 0.38),
+    0 2px 6px rgba(15, 23, 42, 0.12);
+}
+
+/* Stagger vstupné animácie pre Bento dlaždice */
+@keyframes bentoFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bento-enter {
+  animation: bentoFadeUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bento-stagger-1 { animation-delay: 20ms; }
+.bento-stagger-2 { animation-delay: 55ms; }
+.bento-stagger-3 { animation-delay: 90ms; }
+.bento-stagger-4 { animation-delay: 125ms; }
+.bento-stagger-5 { animation-delay: 165ms; }
+.bento-stagger-6 { animation-delay: 205ms; }
+.bento-stagger-7 { animation-delay: 240ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bento-enter {
+    animation: none;
+  }
+}
+
+/* Pomocné triedy pre vedľajšie obrazovky (SubcategoriesView) — zjemnené bez agresívneho lesku */
+.card-3d-glossy {
+  border: 1.5px solid rgba(255, 255, 255, 0.36);
+  border-bottom: 4px solid rgba(0, 0, 0, 0.22);
+  transition: transform 0.14s ease, filter 0.15s ease, box-shadow 0.14s ease;
+}
+
+.card-3d-glossy:hover {
+  filter: brightness(1.02);
+}
+
 .card-3d-glossy:active:not(:disabled) {
-  transform: translateY(3px);
+  transform: translateY(2px);
 }
 
 .card-gloss-sheen {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.38) 0%,
-    rgba(255, 255, 255, 0.12) 48%,
-    rgba(255, 255, 255, 0) 56%
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0) 60%
   );
 }
 
 .card-title-shadow {
-  text-shadow:
-    0 2px 0 rgba(0, 0, 0, 0.32),
-    0 1px 4px rgba(0, 0, 0, 0.24);
-}
-
-.header-text-shadow {
-  text-shadow:
-    0 2px 0 #3d2210,
-    0 1px 3px rgba(0, 0, 0, 0.45);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
 }
 
 .btn-3d-cta-pill {
   border-radius: 9999px;
-  background: linear-gradient(180deg, #ff7947 0%, #f5441c 54%, #d92d0e 100%);
-  border: 3px solid rgba(255, 255, 255, 0.92);
+  background: linear-gradient(135deg, #ff7043 0%, #f4511e 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  border-bottom: 4px solid #c63a11;
   color: #ffffff;
   box-shadow:
-    inset 0 3px 2px rgba(255, 255, 255, 0.55),
-    inset 0 -4px 0 rgba(130, 22, 0, 0.35),
-    0 6px 0 #9d1e07,
-    0 12px 24px rgba(0, 0, 0, 0.34);
-  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.15s ease;
-}
-
-.btn-3d-cta-pill:hover {
-  filter: brightness(1.04);
+    0 12px 26px -4px rgba(244, 81, 30, 0.44),
+    0 4px 10px rgba(15, 23, 42, 0.14);
+  transition: transform 0.14s ease, border-bottom-width 0.12s ease, box-shadow 0.14s ease;
 }
 
 .btn-3d-cta-pill:active:not(:disabled) {
-  transform: translateY(4px);
-  box-shadow:
-    inset 0 2px 1px rgba(255, 255, 255, 0.45),
-    0 2px 0 #9d1e07,
-    0 5px 12px rgba(0, 0, 0, 0.28);
+  transform: translateY(2px);
+  border-bottom-width: 2px;
 }
 
 /* Skrytie scrollbarov na mobilných zónach */
@@ -434,14 +684,3 @@
   width: 12.5cqw;
   height: 12.5cqw;
 }
-
-.cards-entry-tile {
-  background: linear-gradient(180deg, #f8ecd2 0%, #ebd29d 58%, #d4af68 100%);
-  box-shadow:
-    inset 0 2px 2px rgba(255, 255, 255, 0.75),
-    0 6px 0 #8d672b,
-    0 12px 20px rgba(0, 0, 0, 0.26);
-  border: 1.5px solid rgba(255, 248, 224, 0.85);
-  border-bottom: 4px solid rgba(90, 58, 16, 0.35);
-}
-
