@@ -1,12 +1,14 @@
 /**
- * Fáza 1: Systém zberateľských kariet (12 opakovateľných čiat + 5 jedinečných trofejných pečatí)
- * a prísne párovanie strojov 1:1 pre aplikáciu Garáž strojov.
+ * 58-kartový systém zberateľských kariet pre aplikáciu Garáž strojov (3 úrovne, bez 4-strojových kariet):
+ * - Bronzová ★ (`bronze`, 18 kariet) — Karty strojov (Prvé úlovky, 1 stroj):
+ *   Odomykajú sa nezávisle po 1. stroji v kategórii a NEZAMYKAJÚ stroj pre čaty.
+ * - Strieborná ★★ (`silver`, 25 kariet) — Dvojčlenné čaty (2 rôzne stroje):
+ *   Prísne 1:1 zamykanie použitých strojov, každá karta maximálne 1×.
+ * - Zlatá ★★★ (`gold`, 15 kariet) — Trojčlenné čaty (3 rôzne stroje):
+ *   Prísne 1:1 zamykanie použitých strojov, každá karta maximálne 1×.
  *
- * Pravidlá:
- * - Hračky a LEGO sú z párovania do čiat aj z trofejných pečatí zatiaľ vylúčené.
- * - Stroje zaparkované na Parkovisku (vrátane `parkingReason: 'garage_full'` alebo žltých/neoverených)
- *   nie sú oprávnené pre čaty ani pre trofeje.
- * - Prísne párovanie 1:1: jeden stroj smie byť priradený najviac v 1 inštancii čaty naraz.
+ * Priorita vyhodnocovania čiat: `gold` (3 stroje) → `silver` (2 stroje).
+ * Hračky, LEGO a zaparkované stroje (`Parkovisko` / `garage_full`) sú z kariet aj trofejí vylúčené.
  */
 
 import {
@@ -31,284 +33,295 @@ export const CARD_FRAME_BY_RARITY = Object.freeze({
 export const MEDALLION_RING_PATH = '/cards/frames/medallion-ring.png';
 
 /**
- * 11 unikátnych kariet čiat (CREW_CARDS) pre skutočné stroje (každá maximálne 1×, bez duplikátov),
- * presne namapovaných 1:1 na ilustrácie v `public/cards/art/`, medailóny v `public/cards/medallions/`
- * a existujúce podkategórie (`sub-*`) v `src/categories.js`.
+ * 18 archetypov pracovných strojov presne namapovaných na `src/categories.js`
+ * a na 18 medailónov v `public/cards/medallions/`.
  */
-export const CREW_CARDS = Object.freeze([
-  Object.freeze({
-    id: 'vykopova-dvojka',
-    name: 'Výkopová dvojka',
-    emoji: '⛏️',
+export const MACHINE_ARCHETYPES = Object.freeze({
+  bager: Object.freeze({
+    id: 'bager',
+    label: 'Bager',
+    medallion: '/cards/medallions/bager.png',
+    subcategoryIds: Object.freeze(['sub-bagre']),
+  }),
+  sklapac: Object.freeze({
+    id: 'sklapac',
+    label: 'Sklápač',
+    medallion: '/cards/medallions/sklapac.png',
+    subcategoryIds: Object.freeze(['sub-sklapace']),
+  }),
+  nakladac: Object.freeze({
+    id: 'nakladac',
+    label: 'Čelný nakladač',
+    medallion: '/cards/medallions/nakladac.png',
+    subcategoryIds: Object.freeze(['sub-nakladace']),
+  }),
+  domiesavac: Object.freeze({
+    id: 'domiesavac',
+    label: 'Domiešavač',
+    medallion: '/cards/medallions/domiesavac.png',
+    subcategoryIds: Object.freeze(['sub-miesacky-beton']),
+  }),
+  kamion: Object.freeze({
+    id: 'kamion',
+    label: 'Kamión / valník s rukou',
+    medallion: '/cards/medallions/kamion.png',
+    subcategoryIds: Object.freeze(['sub-kamiony-valniky']),
+  }),
+  vozik: Object.freeze({
+    id: 'vozik',
+    label: 'Vysokozdvižný vozík',
+    medallion: '/cards/medallions/vozik.png',
+    subcategoryIds: Object.freeze(['sub-voziky']),
+  }),
+  valec: Object.freeze({
+    id: 'valec',
+    label: 'Cestný valec',
+    medallion: '/cards/medallions/valec.png',
+    subcategoryIds: Object.freeze(['sub-valce-cestari']),
+    excludePattern: /\b(finiser\w*|asfaltovac\w*|paver)\b/,
+  }),
+  finiser: Object.freeze({
+    id: 'finiser',
+    label: 'Finišer',
+    medallion: '/cards/medallions/finiser.png',
+    subcategoryIds: Object.freeze(['sub-valce-cestari']),
+    keywordPattern: /\b(finiser\w*|asfalt\w*|paver|vogele|voegele|dynapac\s*f)\b/,
+  }),
+  zeriav: Object.freeze({
+    id: 'zeriav',
+    label: 'Žeriav',
+    medallion: '/cards/medallions/zeriav.png',
+    subcategoryIds: Object.freeze(['sub-zeriavy-plosiny']),
+    excludePattern: /\b(plosin\w*|noznicov\w*|montazn\w*|boom\s*lift|scissor\s*lift|genie|jlg|haulotte)\b/,
+  }),
+  plosina: Object.freeze({
+    id: 'plosina',
+    label: 'Vysokozdvižná plošina',
+    medallion: '/cards/medallions/plosina.png',
+    subcategoryIds: Object.freeze(['sub-zeriavy-plosiny']),
+    keywordPattern: /\b(plosin\w*|noznicov\w*|montazn\w*|zdvihac\w*\s+plosin\w*|boom\s*lift|scissor\s*lift|genie|jlg|haulotte)\b/,
+  }),
+  pluh: Object.freeze({
+    id: 'pluh',
+    label: 'Snežný pluh / posýpač',
+    medallion: '/cards/medallions/pluh.png',
+    subcategoryIds: Object.freeze(['sub-snezne-pluhy']),
+  }),
+  ratrak: Object.freeze({
+    id: 'ratrak',
+    label: 'Ratrak',
+    medallion: '/cards/medallions/ratrak.png',
+    subcategoryIds: Object.freeze(['sub-ratraky']),
+  }),
+  smetiarske: Object.freeze({
+    id: 'smetiarske',
+    label: 'Smetiarske auto',
+    medallion: '/cards/medallions/smetiarske.png',
+    subcategoryIds: Object.freeze(['sub-smetiari']),
+  }),
+  zametacie: Object.freeze({
+    id: 'zametacie',
+    label: 'Zametacie auto',
+    medallion: '/cards/medallions/zametacie.png',
+    subcategoryIds: Object.freeze(['sub-zametacie']),
+  }),
+  traktor: Object.freeze({
+    id: 'traktor',
+    label: 'Traktor',
+    medallion: '/cards/medallions/traktor.png',
+    subcategoryIds: Object.freeze(['sub-traktory']),
+  }),
+  kombajn: Object.freeze({
+    id: 'kombajn',
+    label: 'Kombajn',
+    medallion: '/cards/medallions/kombajn.png',
+    subcategoryIds: Object.freeze(['sub-kombajny']),
+  }),
+  lesny_traktor: Object.freeze({
+    id: 'lesny_traktor',
+    label: 'Lesný traktor / vyvážačka',
+    medallion: '/cards/medallions/lesny-traktor.png',
+    subcategoryIds: Object.freeze(['sub-lesne-stroje']),
+    excludePattern: /\b(zvoz\s+dreva|lesovoz\w*|klaniciak\w*|timber\s*truck|logging\s*truck)\b/,
+  }),
+  zvoz_dreva: Object.freeze({
+    id: 'zvoz_dreva',
+    label: 'Auto na zvoz dreva',
+    medallion: '/cards/medallions/zvoz-dreva.png',
+    subcategoryIds: Object.freeze(['sub-lesne-stroje', 'sub-kamiony-valniky']),
+    keywordPattern: /\b(zvoz\s+dreva|drev\w*|lesovoz\w*|klaniciak\w*|timber\s*truck|logging\s*truck|gulat\w*)\b/,
+  }),
+});
+
+function makeSlot(archetypeKey) {
+  const spec = MACHINE_ARCHETYPES[archetypeKey];
+  if (!spec) {
+    throw new Error(`Unknown machine archetype: ${archetypeKey}`);
+  }
+  return Object.freeze({
+    id: spec.id,
+    label: spec.label,
+    medallion: spec.medallion,
+    subcategoryIds: spec.subcategoryIds,
+    ...(spec.keywordPattern ? { keywordPattern: spec.keywordPattern } : {}),
+    ...(spec.excludePattern ? { excludePattern: spec.excludePattern } : {}),
+  });
+}
+
+function makeMachineCard(id, name, emoji, archetypeKey, description) {
+  return Object.freeze({
+    id,
+    name,
+    emoji,
+    kind: 'machine',
     rarity: 'bronze',
-    art: '/cards/art/excavation_duo.webp',
-    description: 'Bager vykope jamu a sklápač odvezie zeminu.',
+    locksMachines: false,
+    art: `/cards/art/${id}.webp`,
+    description,
     repeatable: false,
     maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'bager',
-        label: 'Bager',
-        medallion: '/cards/medallions/bager.png',
-        subcategoryIds: Object.freeze(['sub-bagre']),
-      }),
-      Object.freeze({
-        id: 'sklapac',
-        label: 'Sklápač',
-        medallion: '/cards/medallions/sklapac.png',
-        subcategoryIds: Object.freeze(['sub-sklapace']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'nakladacia-cata',
-    name: 'Nakladacia čata',
-    emoji: '🪨',
-    rarity: 'bronze',
-    art: '/cards/art/loading_crew.webp',
-    description: 'Nakladač naberie štrk a naloží ho na sklápač.',
+    slots: Object.freeze([makeSlot(archetypeKey)]),
+  });
+}
+
+function makeCrewCard(id, name, emoji, rarity, archetypeKeys, description) {
+  return Object.freeze({
+    id,
+    name,
+    emoji,
+    kind: 'crew',
+    rarity,
+    locksMachines: true,
+    art: `/cards/art/${id}.webp`,
+    description,
     repeatable: false,
     maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'nakladac',
-        label: 'Nakladač',
-        medallion: '/cards/medallions/nakladac.png',
-        subcategoryIds: Object.freeze(['sub-nakladace']),
-      }),
-      Object.freeze({
-        id: 'sklapac',
-        label: 'Sklápač',
-        medallion: '/cards/medallions/sklapac.png',
-        subcategoryIds: Object.freeze(['sub-sklapace']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'betonari',
-    name: 'Betonári',
-    emoji: '🧱',
-    rarity: 'silver',
-    art: '/cards/art/concrete_crew.webp',
-    description: 'Domiešavač privezie betón a sklápač doplní štrk a piesok.',
-    repeatable: false,
-    maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'miesacka',
-        label: 'Miešačka / betón',
-        medallion: '/cards/medallions/domiesavac.png',
-        subcategoryIds: Object.freeze(['sub-miesacky-beton']),
-      }),
-      Object.freeze({
-        id: 'sklapac',
-        label: 'Sklápač',
-        medallion: '/cards/medallions/sklapac.png',
-        subcategoryIds: Object.freeze(['sub-sklapace']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'doprava-materialu',
-    name: 'Doprava materiálu',
-    emoji: '📦',
-    rarity: 'bronze',
-    art: '/cards/art/material_transport.webp',
-    description: 'Kamión dovezie palety a vysokozdvižný vozík ich vyloží.',
-    repeatable: false,
-    maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'kamion',
-        label: 'Kamión / valník',
-        medallion: '/cards/medallions/kamion.png',
-        subcategoryIds: Object.freeze(['sub-kamiony-valniky']),
-      }),
-      Object.freeze({
-        id: 'vozik',
-        label: 'Vysokozdvižný vozík',
-        medallion: '/cards/medallions/vozik.png',
-        subcategoryIds: Object.freeze(['sub-voziky']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'cestari',
-    name: 'Cestári',
-    emoji: '🛣️',
-    rarity: 'silver',
-    art: '/cards/art/road_crew.webp',
-    description: 'Finišer alebo sklápač rozprestrie asfalt a cestný valec ho uvalcuje dohladka.',
-    repeatable: false,
-    maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'valec',
-        label: 'Cestný valec',
-        medallion: '/cards/medallions/valec.png',
-        subcategoryIds: Object.freeze(['sub-valce-cestari']),
-      }),
-      Object.freeze({
-        id: 'finiser',
-        label: 'Finišer / sklápač',
-        medallion: '/cards/medallions/finiser.png',
-        subcategoryIds: Object.freeze(['sub-valce-cestari', 'sub-sklapace']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'vyskove-prace',
-    name: 'Výškové práce',
-    emoji: '🏗️',
-    rarity: 'gold',
-    art: '/cards/art/height_work.webp',
-    description: 'Autožeriav dvíha nosníky a pracovná plošina uľahčuje montáž vo výške.',
-    repeatable: false,
-    maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'zeriav',
-        label: 'Žeriav',
-        medallion: '/cards/medallions/zeriav.png',
-        subcategoryIds: Object.freeze(['sub-zeriavy-plosiny']),
-      }),
-      Object.freeze({
-        id: 'plosina',
-        label: 'Plošina / kamión',
-        medallion: '/cards/medallions/plosina.png',
-        subcategoryIds: Object.freeze(['sub-zeriavy-plosiny', 'sub-kamiony-valniky']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'zimna-hliadka',
-    name: 'Zimná hliadka',
-    emoji: '❄️',
-    rarity: 'gold',
-    art: '/cards/art/winter_patrol.webp',
-    description: 'Snežný pluh vyčistí cestu a ratrak upraví zasnežený svah.',
-    repeatable: false,
-    maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'pluh',
-        label: 'Snežný pluh / sypač',
-        medallion: '/cards/medallions/pluh.png',
-        subcategoryIds: Object.freeze(['sub-snezne-pluhy']),
-      }),
-      Object.freeze({
-        id: 'ratrak',
-        label: 'Ratrak / horský stroj',
-        medallion: '/cards/medallions/ratrak.png',
-        subcategoryIds: Object.freeze(['sub-ratraky']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'ciste-mesto',
-    name: 'Čisté mesto',
-    emoji: '♻️',
-    rarity: 'bronze',
-    art: '/cards/art/clean_city.webp',
-    description: 'Smetiarske a zametacie auto udržiavajú ulice čisté.',
-    repeatable: false,
-    maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'smetiar',
-        label: 'Smetiar',
-        medallion: '/cards/medallions/smetiarske.png',
-        subcategoryIds: Object.freeze(['sub-smetiari']),
-      }),
-      Object.freeze({
-        id: 'zametac',
-        label: 'Zametacie / čistiace auto',
-        medallion: '/cards/medallions/zametacie.png',
-        subcategoryIds: Object.freeze(['sub-zametacie']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'polna-cata',
-    name: 'Poľná čata',
-    emoji: '🌾',
-    rarity: 'silver',
-    art: '/cards/art/field_crew.webp',
-    description: 'Traktor spolupracuje s kombajnom alebo kosačkou na poli.',
-    repeatable: false,
-    maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'traktor',
-        label: 'Traktor',
-        medallion: '/cards/medallions/traktor.png',
-        subcategoryIds: Object.freeze(['sub-traktory']),
-      }),
-      Object.freeze({
-        id: 'zberac',
-        label: 'Kombajn / kosačka',
-        medallion: '/cards/medallions/kombajn.png',
-        subcategoryIds: Object.freeze(['sub-kombajny', 'sub-kosacky']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'lesna-cata',
-    name: 'Lesná čata',
-    emoji: '🌲',
-    rarity: 'gold',
-    art: '/cards/art/forest_crew.webp',
-    description: 'Lesný traktor ťaží drevo a vyvážačka či kamión ho zváža z lesa.',
-    repeatable: false,
-    maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'lesny',
-        label: 'Lesný stroj',
-        medallion: '/cards/medallions/lesny-traktor.png',
-        subcategoryIds: Object.freeze(['sub-lesne-stroje']),
-      }),
-      Object.freeze({
-        id: 'odvoz',
-        label: 'Zvoz dreva / traktor',
-        medallion: '/cards/medallions/zvoz-dreva.png',
-        subcategoryIds: Object.freeze(['sub-traktory', 'sub-kamiony-valniky']),
-      }),
-    ]),
-  }),
-  Object.freeze({
-    id: 'tazka-stavbarska-trojka',
-    name: 'Ťažká stavbárska trojka',
-    emoji: '🚧',
-    rarity: 'gold',
-    art: '/cards/art/heavy_trio.webp',
-    description: 'Bager, buldozér a žeriav alebo špeciál zvládnu aj najväčšiu stavbu.',
-    repeatable: false,
-    maxCount: 1,
-    slots: Object.freeze([
-      Object.freeze({
-        id: 'bager',
-        label: 'Bager',
-        medallion: '/cards/medallions/bager.png',
-        subcategoryIds: Object.freeze(['sub-bagre']),
-      }),
-      Object.freeze({
-        id: 'buldozer',
-        label: 'Buldozér',
-        medallion: '/cards/medallions/nakladac.png',
-        subcategoryIds: Object.freeze(['sub-buldozery']),
-      }),
-      Object.freeze({
-        id: 'tazka-technika',
-        label: 'Žeriav / špeciál',
-        medallion: '/cards/medallions/zeriav.png',
-        subcategoryIds: Object.freeze(['sub-zeriavy-plosiny', 'sub-specialne-stroje']),
-      }),
-    ]),
-  }),
+    slots: Object.freeze(archetypeKeys.map(makeSlot)),
+  });
+}
+
+/**
+ * 18 bronzových kariet strojov („Prvé úlovky“, 1 stroj, NEZAMYKAJÚ stroj pre čaty).
+ */
+export const MACHINE_CARDS = Object.freeze([
+  makeMachineCard('first_bager', 'Prvý bager', '⛏️', 'bager', 'Tvoj prvý bager v garáži — základ každého výkopu.'),
+  makeMachineCard('first_sklapac', 'Prvý sklápač', '🚛', 'sklapac', 'Tvoj prvý sklápač pripravený odviezť hlinu a štrk.'),
+  makeMachineCard('first_nakladac', 'Prvý čelný nakladač', '🪨', 'nakladac', 'Tvoj prvý čelný nakladač na naberanie materiálu.'),
+  makeMachineCard('first_domiesavac', 'Prvý domiešavač', '🧱', 'domiesavac', 'Tvoj prvý domiešavač s čerstvým betónom.'),
+  makeMachineCard('first_kamion', 'Prvý kamión s rukou', '🚚', 'kamion', 'Tvoj prvý kamión alebo valník s hydraulickou rukou.'),
+  makeMachineCard('first_vozik', 'Prvý vysokozdvižný vozík', '📦', 'vozik', 'Tvoj prvý vysokozdvižný vozík do skladu a dvora.'),
+  makeMachineCard('first_valec', 'Prvý cestný valec', '🛞', 'valec', 'Tvoj prvý cestný valec na uhladenie asfaltu.'),
+  makeMachineCard('first_finiser', 'Prvý finišer', '🛣️', 'finiser', 'Tvoj prvý cestný finišer na pokládku asfaltu.'),
+  makeMachineCard('first_zeriav', 'Prvý žeriav', '🏗️', 'zeriav', 'Tvoj prvý žeriav na dvíhanie ťažkých nosníkov.'),
+  makeMachineCard('first_plosina', 'Prvá vysokozdvižná plošina', '🪜', 'plosina', 'Tvoja prvá pracovná plošina pre prácu vo výškach.'),
+  makeMachineCard('first_pluh', 'Prvý snežný pluh', '❄️', 'pluh', 'Tvoj prvý snežný pluh alebo sypač na zimné cesty.'),
+  makeMachineCard('first_ratrak', 'Prvý ratrak', '🏔️', 'ratrak', 'Tvoj prvý horský ratrak na zasnežené svahy.'),
+  makeMachineCard('first_smetiarske', 'Prvé smetiarske auto', '♻️', 'smetiarske', 'Tvoje prvé smetiarske auto pre čisté ulice.'),
+  makeMachineCard('first_zametacie', 'Prvé zametacie auto', '🧹', 'zametacie', 'Tvoje prvé zametacie a čistiace auto.'),
+  makeMachineCard('first_traktor', 'Prvý traktor', '🚜', 'traktor', 'Tvoj prvý poľnohospodársky traktor.'),
+  makeMachineCard('first_kombajn', 'Prvý kombajn', '🌾', 'kombajn', 'Tvoj prvý kombajn na letnú žatvu.'),
+  makeMachineCard('first_lesny_traktor', 'Prvý lesný traktor', '🌲', 'lesny_traktor', 'Tvoj prvý lesný traktor alebo vyvážačka do lesa.'),
+  makeMachineCard('first_zvoz_dreva', 'Prvé auto na zvoz dreva', '🪵', 'zvoz_dreva', 'Tvoje prvé auto na zvoz guľatiny a dreva.'),
 ]);
 
+/**
+ * 25 strieborných kariet čiat (2 rôzne stroje, prísne 1:1 zamykanie).
+ */
+export const SILVER_CREW_CARDS = Object.freeze([
+  makeCrewCard('excavation_duo', 'Výkopová dvojka', '⛏️', 'silver', ['bager', 'sklapac'], 'Bager vykope jamu a sklápač odvezie zeminu.'),
+  makeCrewCard('loading_crew', 'Nakladacia čata', '🪨', 'silver', ['nakladac', 'sklapac'], 'Čelný nakladač naberie štrk a naloží ho na sklápač.'),
+  makeCrewCard('material_transport', 'Doprava materiálu', '📦', 'silver', ['kamion', 'vozik'], 'Kamión dovezie palety a vysokozdvižný vozík ich vyloží.'),
+  makeCrewCard('concrete_crew', 'Betonári', '🧱', 'silver', ['domiesavac', 'sklapac'], 'Domiešavač privezie betón a sklápač doplní piesok a štrk.'),
+  makeCrewCard('road_crew', 'Cestári', '🛣️', 'silver', ['finiser', 'valec'], 'Finišer položí čerstvý asfalt a cestný valec ho uvalcuje.'),
+  makeCrewCard('height_work', 'Výškové práce', '🏗️', 'silver', ['zeriav', 'plosina'], 'Žeriav dvíha nosníky a plošina uľahčuje montáž vo výške.'),
+  makeCrewCard('winter_patrol', 'Zimná hliadka', '❄️', 'silver', ['pluh', 'ratrak'], 'Snežný pluh vyčistí horskú cestu a ratrak upraví svah.'),
+  makeCrewCard('clean_city', 'Čisté mesto', '♻️', 'silver', ['smetiarske', 'zametacie'], 'Smetiarske a zametacie auto udržiavajú mesto čisté.'),
+  makeCrewCard('field_crew', 'Poľná čata', '🌾', 'silver', ['kombajn', 'traktor'], 'Kombajn žne obilie a traktor odváža úrodu z poľa.'),
+  makeCrewCard('forest_crew', 'Lesná čata', '🌲', 'silver', ['lesny_traktor', 'zvoz_dreva'], 'Lesný traktor stiahne kmene a auto na zvoz dreva ich odvezie.'),
+  makeCrewCard('earthworks_duo', 'Terénne práce', '⛰️', 'silver', ['bager', 'nakladac'], 'Bager a čelný nakladač spolu zarovnajú stavenisko.'),
+  makeCrewCard('road_prep', 'Príprava cesty', '🚧', 'silver', ['nakladac', 'valec'], 'Čelný nakladač rozhrnie štrk a valec zhutní podklad.'),
+  makeCrewCard('asphalt_haul', 'Asfaltovanie', '🛣️', 'silver', ['finiser', 'sklapac'], 'Sklápač dodáva teplý asfalt priamo do finišera.'),
+  makeCrewCard('concrete_lift', 'Betón z výšky', '🏗️', 'silver', ['domiesavac', 'zeriav'], 'Domiešavač namieša betón a žeriav ho vyzdvihne na poschodie.'),
+  makeCrewCard('site_convoy', 'Stavebný konvoj', '🚚', 'silver', ['kamion', 'sklapac'], 'Kamión a sklápač zásobujú stavbu materiálom bez prestávky.'),
+  makeCrewCard('pothole_repair', 'Oprava výtlkov', '🧹', 'silver', ['valec', 'zametacie'], 'Zametacie auto vyčistí cestu a cestný valec utlačí záplaty.'),
+  makeCrewCard('street_maintenance', 'Údržba ulíc', '💡', 'silver', ['plosina', 'zametacie'], 'Plošina opravuje lampy a zametacie auto čistí chodníky.'),
+  makeCrewCard('recycling_yard', 'Zberný dvor', '♻️', 'silver', ['smetiarske', 'vozik'], 'Smetiarske auto a vozík udržiavajú poriadok v zbernom dvore.'),
+  makeCrewCard('winter_roads', 'Zimné cesty', '❄️', 'silver', ['pluh', 'sklapac'], 'Snežný pluh odhŕňa sneh a sklápač odváža snehové kopy.'),
+  makeCrewCard('village_work', 'Dedinská výpomoc', '🚜', 'silver', ['traktor', 'bager'], 'Traktor a bager pomáhajú pri prácach okolo celej dediny.'),
+  makeCrewCard('farm_yard', 'Práca na dvore', '🏡', 'silver', ['traktor', 'nakladac'], 'Traktor s čelným nakladačom obsluhujú celý hospodársky dvor.'),
+  makeCrewCard('harvest_haul', 'Veľká žatva', '🌾', 'silver', ['kombajn', 'sklapac'], 'Kombajn sype obilie priamo do veľkého sklápača.'),
+  makeCrewCard('forest_edge', 'Okraj lesa', '🌲', 'silver', ['lesny_traktor', 'traktor'], 'Lesný traktor a poľný traktor čistia okraj lesa po búrke.'),
+  makeCrewCard('sawmill_crew', 'Píla a drevo', '🪵', 'silver', ['zvoz_dreva', 'vozik'], 'Auto privezie drevo na pílu a vysokozdvižný vozík zloží dosky.'),
+  makeCrewCard('foundation_pour', 'Základové pásy', '🧱', 'silver', ['bager', 'domiesavac'], 'Bager vykope základové pásy a domiešavač ich hneď zaleje betónom.'),
+]);
+
+/**
+ * 15 zlatých kariet čiat (3 rôzne stroje, prísne 1:1 zamykanie, vyhodnocované PRED striebornými).
+ */
+export const GOLD_CREW_CARDS = Object.freeze([
+  makeCrewCard('heavy_trio', 'Ťažká stavbárska trojka', '🚧', 'gold', ['bager', 'nakladac', 'sklapac'], 'Bager, čelný nakladač a sklápač rozbehnú každú veľkú stavbu.'),
+  makeCrewCard('foundation_team', 'Základy a betón', '🧱', 'gold', ['domiesavac', 'sklapac', 'bager'], 'Kompletná zostava pre výkop aj zaliatie pevných základov.'),
+  makeCrewCard('highway_pavers', 'Diaľniční stavitelia', '🛣️', 'gold', ['finiser', 'valec', 'sklapac'], 'Finišer, cestný valec a sklápač stavajú novú diaľnicu.'),
+  makeCrewCard('tower_assembly', 'Výšková montáž', '🏗️', 'gold', ['zeriav', 'plosina', 'kamion'], 'Kamión privezie konštrukciu, žeriav ju zdvihne a plošina namontuje.'),
+  makeCrewCard('alpine_rescue', 'Horská zimná služba', '🏔️', 'gold', ['pluh', 'ratrak', 'sklapac'], 'Pluh, ratrak a sklápač zvládnu aj najväčšiu snehovú kalamitu.'),
+  makeCrewCard('urban_care', 'Mestská údržba', '🏙️', 'gold', ['smetiarske', 'zametacie', 'plosina'], 'Trojica komunálnych strojov udržuje mesto čisté a rozsvietené.'),
+  makeCrewCard('grain_harvest', 'Žatevná kampaň', '🌾', 'gold', ['kombajn', 'traktor', 'sklapac'], 'Kombajn, traktor a sklápač zvládnu celú letnú žatvu.'),
+  makeCrewCard('deep_forest', 'Hlboký les', '🌲', 'gold', ['lesny_traktor', 'zvoz_dreva', 'traktor'], 'Kompletná lesná výprava do hlbokých hôr.'),
+  makeCrewCard('structural_build', 'Hrubá stavba', '🏢', 'gold', ['zeriav', 'domiesavac', 'vozik'], 'Žeriav, domiešavač a vozík ťahajú hrubú stavbu do výšky.'),
+  makeCrewCard('highway_base', 'Diaľničný násyp', '⛰️', 'gold', ['bager', 'nakladac', 'valec'], 'Bager, nakladač a cestný valec budujú pevný diaľničný násyp.'),
+  makeCrewCard('logistics_yard', 'Logistický dvor', '📦', 'gold', ['kamion', 'vozik', 'nakladac'], 'Kamión, vozík a čelný nakladač obsluhujú rušný stavebný sklad.'),
+  makeCrewCard('spring_roads', 'Jarná oprava ciest', '🧹', 'gold', ['pluh', 'zametacie', 'valec'], 'Po zime pluh, zametač a valec opravia všetky cesty.'),
+  makeCrewCard('modern_sawmill', 'Moderná píla', '🪵', 'gold', ['zvoz_dreva', 'vozik', 'nakladac'], 'Zvoz dreva, vozík a nakladač na modernej drevárskej píle.'),
+  makeCrewCard('sorting_center', 'Triediace centrum', '♻️', 'gold', ['smetiarske', 'vozik', 'kamion'], 'Smetiarske auto, vozík a kamión spracujú všetok recyklovaný materiál.'),
+  makeCrewCard('farm_estate', 'Hospodársky dvor', '🚜', 'gold', ['kombajn', 'traktor', 'nakladac'], 'Kombajn, traktor a čelný nakladač tvoria srdce veľkej farmy.'),
+]);
+
+/**
+ * 40 zamykacích kariet čiat (25 strieborných + 15 zlatých).
+ * (Zachováva export `CREW_CARDS` pre kompatibilitu so zvyškom aplikácie.)
+ */
+export const CREW_CARDS = Object.freeze([
+  ...SILVER_CREW_CARDS,
+  ...GOLD_CREW_CARDS,
+]);
+
+/**
+ * Kompletný 58-kartový katalóg: 18 bronzových + 25 strieborných + 15 zlatých kariet.
+ */
+export const ALL_CARDS = Object.freeze([
+  ...MACHINE_CARDS,
+  ...SILVER_CREW_CARDS,
+  ...GOLD_CREW_CARDS,
+]);
+
+export const MACHINE_CARD_BY_ID = new Map(MACHINE_CARDS.map((card) => [card.id, card]));
 export const CREW_CARD_BY_ID = new Map(CREW_CARDS.map((card) => [card.id, card]));
+export const CARD_BY_ID = new Map(ALL_CARDS.map((card) => [card.id, card]));
+
+/**
+ * Spätná kompatibilita starších slovenských ID kariet z Fázy 1/2A → nové ID.
+ */
+export const LEGACY_CARD_ID_ALIASES = Object.freeze({
+  'vykopova-dvojka': 'excavation_duo',
+  'nakladacia-cata': 'loading_crew',
+  betonari: 'concrete_crew',
+  'doprava-materialu': 'material_transport',
+  cestari: 'road_crew',
+  'vyskove-prace': 'height_work',
+  'zimna-hliadka': 'winter_patrol',
+  'ciste-mesto': 'clean_city',
+  'polna-cata': 'field_crew',
+  'lesna-cata': 'forest_crew',
+  'tazka-stavbarska-trojka': 'heavy_trio',
+});
+
+export function resolveCrewCardId(cardId) {
+  if (typeof cardId !== 'string') return '';
+  const clean = cardId.trim();
+  if (!clean) return '';
+  if (CREW_CARD_BY_ID.has(clean)) return clean;
+  return LEGACY_CARD_ID_ALIASES[clean] || clean;
+}
 
 /**
  * 5 jedinečných trofejných pečatí (1×) pre reálne stroje v garáži.
@@ -376,185 +389,173 @@ const CANONICAL_BRAND_ALIASES = new Map([
   ['bobcat', 'Bobcat'],
   ['takeuchi', 'Takeuchi'],
   ['yanmar', 'Yanmar'],
-  ['doosan', 'Doosan'],
-  ['develon', 'Develon'],
-  ['hyundai', 'Hyundai'],
-  ['case', 'CASE'],
-  ['case ih', 'CASE'],
+  ['wacker neuson', 'Wacker Neuson'],
+  ['neuson', 'Wacker Neuson'],
+  ['case', 'Case'],
+  ['case ih', 'Case IH'],
   ['new holland', 'New Holland'],
-  ['nh', 'New Holland'],
   ['john deere', 'John Deere'],
-  ['jd', 'John Deere'],
   ['fendt', 'Fendt'],
-  ['claas', 'Claas'],
+  ['claas', 'CLAAS'],
   ['zetor', 'Zetor'],
   ['massey ferguson', 'Massey Ferguson'],
-  ['mf', 'Massey Ferguson'],
-  ['deutz-fahr', 'Deutz-Fahr'],
   ['deutz fahr', 'Deutz-Fahr'],
-  ['deutz', 'Deutz-Fahr'],
-  ['wacker neuson', 'Wacker Neuson'],
-  ['wacker', 'Wacker Neuson'],
-  ['bomag', 'Bomag'],
-  ['hamm', 'Hamm'],
-  ['ammann', 'Ammann'],
+  ['valtra', 'Valtra'],
   ['man', 'MAN'],
   ['mercedes', 'Mercedes-Benz'],
-  ['mercedes-benz', 'Mercedes-Benz'],
   ['mercedes benz', 'Mercedes-Benz'],
-  ['mb', 'Mercedes-Benz'],
-  ['tatra', 'Tatra'],
   ['scania', 'Scania'],
-  ['daf', 'DAF'],
+  ['tatra', 'Tatra'],
   ['iveco', 'Iveco'],
+  ['daf', 'DAF'],
   ['renault', 'Renault'],
-  ['pistenbully', 'PistenBully'],
-  ['pisten bully', 'PistenBully'],
-  ['kassbohrer', 'PistenBully'],
-  ['kaessbohrer', 'PistenBully'],
-  ['prinoth', 'Prinoth'],
+  ['renault trucks', 'Renault'],
+  ['bomag', 'BOMAG'],
+  ['hamm', 'Hamm'],
+  ['ammann', 'Ammann'],
+  ['dynapac', 'Dynapac'],
+  ['vogele', 'Vögele'],
+  ['wirtgen', 'Wirtgen'],
+  ['schwing', 'Schwing'],
+  ['putzmeister', 'Putzmeister'],
+  ['stetter', 'Stetter'],
+  ['cifaa', 'CIFA'],
+  ['cifa', 'CIFA'],
+  ['manitou', 'Manitou'],
+  ['merlo', 'Merlo'],
   ['linde', 'Linde'],
   ['jungheinrich', 'Jungheinrich'],
   ['still', 'Still'],
   ['toyota', 'Toyota'],
-  ['manitou', 'Manitou'],
-  ['merlo', 'Merlo'],
-  ['locust', 'Locust'],
-  ['unc', 'Locust'],
-  ['lkt', 'LKT'],
+  ['hyster', 'Hyster'],
+  ['prinoth', 'Prinoth'],
+  ['pistenbully', 'PistenBully'],
+  ['kassbohrer', 'PistenBully'],
+  ['unimog', 'Unimog'],
+  ['schmidt', 'Schmidt'],
+  ['aebi schmidt', 'Schmidt'],
+  ['boki', 'Boki'],
+  ['multicar', 'Multicar'],
+  ['bucher', 'Bucher'],
+  ['hako', 'Hako'],
+  ['karcher', 'Kärcher'],
   ['ponsse', 'Ponsse'],
-  ['schwing', 'Schwing'],
-  ['putzmeister', 'Putzmeister'],
+  ['lkt', 'LKT'],
+  ['equus', 'Equus'],
+  ['komatsu forest', 'Komatsu'],
+  ['sany', 'SANY'],
+  ['doosan', 'Doosan'],
+  ['develon', 'Develon'],
+  ['hyundai', 'Hyundai'],
+  ['kobelco', 'Kobelco'],
+  ['sunward', 'Sunward'],
+  ['kramer', 'Kramer'],
+  ['weidemann', 'Weidemann'],
+  ['schaffer', 'Schäffer'],
+  ['avant', 'Avant'],
+  ['jlg', 'JLG'],
+  ['genie', 'Genie'],
+  ['haulotte', 'Haulotte'],
+  ['terex', 'Terex'],
+  ['grove', 'Grove'],
+  ['tadano', 'Tadano'],
+  ['sennebogen', 'Sennebogen'],
 ]);
 
-const GENERIC_NON_BRAND_KEYS = new Set([
+const UNKNOWN_BRAND_KEYS = new Set([
   '',
   'neznama',
-  'neznamy',
+  'neznama znacka',
+  'nezname',
   'unknown',
-  'bez znacky',
+  'n a',
   'none',
   'null',
-  'n/a',
+  'ostatne',
+  'ine',
+  'iny',
   'stroj',
-  'pracovny stroj',
-  'hracka',
-  'model',
 ]);
 
-/**
- * Normalizuje značku stroja na kanonický kľúč + zobrazovaný názov.
- * Vráti `{ key: '', label: '' }` ak značka nie je známa alebo je generická.
- */
-export function normalizeMachineBrand(machine) {
-  const rawBrand =
-    typeof machine === 'string'
-      ? machine
-      : String(machine?.brand || '').trim();
-  let candidate = rawBrand;
-
-  if (!candidate && machine && typeof machine === 'object') {
-    const nameText = String(machine.exactName || machine.name || '').trim();
-    if (nameText) {
-      const normName = normalizeSlovakKey(nameText);
-      // Skús rozpoznať známu značku na začiatku názvu stroja (napr. "John Deere 6155M", "CAT 320")
-      const sortedAliases = Array.from(CANONICAL_BRAND_ALIASES.keys()).sort(
-        (a, b) => b.length - a.length
-      );
-      for (const alias of sortedAliases) {
-        if (normName === alias || normName.startsWith(`${alias} `)) {
-          const label = CANONICAL_BRAND_ALIASES.get(alias);
-          return { key: normalizeSlovakKey(label), label };
-        }
-      }
-    }
-  }
-
-  const norm = normalizeSlovakKey(candidate);
-  if (!norm || GENERIC_NON_BRAND_KEYS.has(norm)) {
+export function normalizeMachineBrand(machineOrBrand) {
+  const raw =
+    typeof machineOrBrand === 'string'
+      ? machineOrBrand
+      : machineOrBrand?.brand || '';
+  const trimmed = String(raw || '').trim();
+  const key = normalizeSlovakKey(trimmed);
+  if (!key || UNKNOWN_BRAND_KEYS.has(key)) {
     return { key: '', label: '' };
   }
-
-  if (CANONICAL_BRAND_ALIASES.has(norm)) {
-    const label = CANONICAL_BRAND_ALIASES.get(norm);
-    return { key: normalizeSlovakKey(label), label };
-  }
-
-  return { key: norm, label: candidate.trim() };
+  const canonical = CANONICAL_BRAND_ALIASES.get(key) || trimmed;
+  return {
+    key: normalizeSlovakKey(canonical),
+    label: canonical,
+  };
 }
 
-/**
- * Určí, či je stroj hračka alebo stavebnica LEGO.
- */
 export function isToyOrLegoMachine(machine) {
   if (!machine || typeof machine !== 'object') return false;
   if (machine.isToyOrModel === true) return true;
-  const groupNorm = normalizeSlovakKey(machine.group || machine.groupId);
-  if (groupNorm === 'hracky' || groupNorm === 'group-hracky') return true;
-  const catNorm = normalizeSlovakKey(machine.category);
-  if (catNorm === 'hracky' || catNorm === 'moje hracky') return true;
-  if (machine.legoSetNumber || machine.legoSeries || machine.legoInfo) return true;
-  const manufacturerNorm = normalizeSlovakKey(machine.toyManufacturer);
-  if (manufacturerNorm === 'lego') return true;
-  const brandNorm = normalizeSlovakKey(machine.brand);
-  if (brandNorm === 'lego' || /\blego\b/i.test(brandNorm)) return true;
+  if (machine.group === 'hracky') return true;
+  if (
+    machine.legoSeries ||
+    machine.legoSetNumber ||
+    machine.legoInfo ||
+    normalizeSlovakKey(machine.brand) === 'lego' ||
+    normalizeSlovakKey(machine.toyManufacturer) === 'lego'
+  ) {
+    return true;
+  }
   return false;
 }
 
-/**
- * Určí, či je stroj zaparkovaný na Parkovisku (kvôli plnej garáži, offline uloženiu alebo žltej neistote).
- */
-export function isParkedMachineRecord(machine) {
+function isParkedMachineRecord(machine) {
   if (!machine || typeof machine !== 'object') return false;
-  if (typeof machine.parkingReason === 'string' && machine.parkingReason.trim() !== '') {
-    return true;
-  }
-  if (machine.isParked === true || machine.inParking === true) return true;
-  const groupNorm = normalizeSlovakKey(machine.group || machine.groupId);
-  if (groupNorm === 'parkovisko' || groupNorm === 'group-parkovisko') return true;
-  const statusNorm = normalizeSlovakKey(machine.status);
-  if (statusNorm === 'parked' || statusNorm === 'review' || statusNorm === 'uncertain') {
-    return true;
-  }
-  if (machine.yellowWarning === true) return true;
-
-  // Ak má stroj explicitnú AI diagnostiku alebo explicitne `manuallyVerified === false`,
-  // overíme aj jeho stav zhody cez `isYellowParkedMachine` (žltý stroj patrí na Parkovisko).
-  const hasExplicitVerificationContext =
-    Boolean(machine.aiDiagnostics) ||
-    machine.manuallyVerified === false ||
-    (Array.isArray(machine.entries) &&
-      machine.entries.some((e) => Boolean(e?.aiDiagnostics) || e?.manuallyVerified === false));
-  if (hasExplicitVerificationContext && isYellowParkedMachine(machine)) {
-    return true;
-  }
-
+  if (machine.group === 'parkovisko') return true;
+  if (machine.parkingReason) return true;
+  if (isYellowParkedMachine(machine)) return true;
   return false;
 }
 
-/**
- * Rozpozná kanonické `subcategoryId` (napr. `'sub-bagre'`) zo záznamu stroja.
- */
-export function getMachineSubcategoryId(machine) {
+function getMachineSubcategoryId(machine) {
   if (!machine || typeof machine !== 'object') return null;
-  const candidates = [
-    machine.subcategoryId,
-    machine.subcategoryIcon,
-    machine.category,
-  ];
-  for (const cand of candidates) {
-    if (!cand) continue;
-    const resolved = resolveSubcategoryById(cand);
-    if (resolved?.icon && SUB_META_BY_ID.has(resolved.icon)) {
-      return resolved.icon;
+  if (machine.subcategoryIcon && SUB_META_BY_ID.has(machine.subcategoryIcon)) {
+    return machine.subcategoryIcon;
+  }
+  const byCategory = resolveSubcategoryById(machine.category);
+  if (byCategory?.icon && SUB_META_BY_ID.has(byCategory.icon)) {
+    return byCategory.icon;
+  }
+  const catKey = normalizeSlovakKey(machine.category || '');
+  for (const sub of ALL_SUBCATEGORIES) {
+    if (normalizeSlovakKey(sub.name) === catKey) {
+      return sub.icon;
     }
   }
   return null;
 }
 
+function getMachineSearchableText(machine) {
+  if (!machine || typeof machine !== 'object') return '';
+  return normalizeSlovakKey(
+    [
+      machine.exactName,
+      machine.name,
+      machine.model,
+      machine.detectedObjectLabel,
+      machine.machineType,
+      machine.shortDescription,
+      machine.category,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+}
+
 /**
  * Vráti `true`, iba ak je stroj skutočný pracovný stroj v aktívnej garáži,
- * oprávnený pre párovanie do čiat aj pre započítanie do trofejných pečatí.
+ * oprávnený pre karty strojov, čaty aj trofeje.
  * Vráti `false` pre hračky/LEGO aj pre všetky stroje v Parkovisku (vrátane `garage_full`).
  */
 export function isEligibleForCrew(machine) {
@@ -572,16 +573,22 @@ export function isEligibleForCrew(machine) {
   return true;
 }
 
-function machineMatchesSlot(machine, slot) {
+export function machineMatchesSlot(machine, slot) {
   const subId = getMachineSubcategoryId(machine);
   if (!subId) return false;
-  return Array.isArray(slot?.subcategoryIds) && slot.subcategoryIds.includes(subId);
+  if (!Array.isArray(slot?.subcategoryIds) || !slot.subcategoryIds.includes(subId)) {
+    return false;
+  }
+  const text = getMachineSearchableText(machine);
+  if (slot.excludePattern instanceof RegExp && slot.excludePattern.test(text)) {
+    return false;
+  }
+  if (slot.keywordPattern instanceof RegExp && !slot.keywordPattern.test(text)) {
+    return false;
+  }
+  return true;
 }
 
-/**
- * Nájde 1:1 priradenie strojov do slotov karty (zvláda aj poradie strojov prehodené oproti definícii slotov).
- * Vráti usporiadané pole `machineIds` v poradí slotov karty alebo `null`, ak stroje kartu nespĺňajú.
- */
 function matchMachinesToCardSlots(card, machines) {
   if (!card || !Array.isArray(card.slots) || !Array.isArray(machines)) return null;
   if (machines.length !== card.slots.length) return null;
@@ -636,12 +643,52 @@ export function isCrewLockedOnBuilding(crew) {
 }
 
 /**
- * Zvaliduje existujúce aktívne karty čiat s prísnym pravidlom 1:1 bez duplikátov:
- * - každá karta (`cardId`) smie byť aktívna maximálne 1-krát (duplicitné kópie sú odstránené),
- * - odstráni karty s neznámym `cardId`, chýbajúcim/zmazaným/neoprávneným strojom (hračka, LEGO, Parkovisko),
- * - odstráni duplicitné priradenia strojov (každý zamknutý stroj smie byť max. v 1 karte naraz),
- * - overí, že stroje stále spĺňajú požadované podkategórie slotov karty (pri zmene kategórie sa karta zruší a zvyšný stroj uvoľní),
- * - prepočíta `brandBonus` a `brandName`.
+ * Vyhodnotí všetkých 18 bronzových kariet strojov („Prvé úlovky“, 1 stroj).
+ * DÔLEŽITÉ: Bronzové karty NEZAMYKAJÚ žiadny stroj — vyhodnocujú sa nezávisle nad celou aktívnou garážou.
+ */
+export function evaluateMachineCards(activeMachines = []) {
+  const eligible = (Array.isArray(activeMachines) ? activeMachines : [])
+    .filter((m) => isEligibleForCrew(m))
+    .sort((a, b) => {
+      const timeDiff = (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+      if (timeDiff !== 0) return timeDiff;
+      return String(a.id).localeCompare(String(b.id));
+    });
+
+  return MACHINE_CARDS.map((card) => {
+    const slot = card.slots[0];
+    const matchedMachines = eligible.filter((m) => machineMatchesSlot(m, slot));
+    const firstMatch = matchedMachines[0] || null;
+    const unlocked = Boolean(firstMatch);
+    return {
+      card,
+      kind: 'machine',
+      crew: null,
+      crews: [],
+      matchedMachines,
+      lockedMachines: [],
+      count: unlocked ? 1 : 0,
+      unlocked,
+      locksMachines: false,
+      hasBrandBonus: false,
+      brandName: null,
+      slotStates: [
+        {
+          slot,
+          fulfilled: unlocked,
+          matchedMachine: firstMatch,
+        },
+      ],
+    };
+  });
+}
+
+/**
+ * Zvaliduje existujúce aktívne karty čiat (strieborné a zlaté) s prísnym pravidlom 1:1 bez duplikátov:
+ * - podporuje spätný alias starších ID (`vykopova-dvojka` → `excavation_duo`),
+ * - každá karta (`cardId`) smie byť aktívna maximálne 1-krát,
+ * - odstráni čaty s chýbajúcim/zmazaným/neoprávneným strojom alebo nesprávnou kategóriou,
+ * - každý zamknutý stroj smie byť max. v 1 čate naraz.
  */
 export function validateStrictCrews(crews = [], activeMachines = []) {
   if (!Array.isArray(crews) || crews.length === 0) return [];
@@ -661,9 +708,9 @@ export function validateStrictCrews(crews = [], activeMachines = []) {
   for (let idx = 0; idx < crews.length; idx += 1) {
     const rawCrew = crews[idx];
     if (!rawCrew || typeof rawCrew !== 'object') continue;
-    const card = CREW_CARD_BY_ID.get(rawCrew.cardId);
+    const resolvedCardId = resolveCrewCardId(rawCrew.cardId);
+    const card = CREW_CARD_BY_ID.get(resolvedCardId);
     if (!card) continue;
-    // Maximálne 1 unikátna aktívna karta na jedno cardId (žiadne duplikáty ×2, ×3)
     if (seenCardIds.has(card.id)) continue;
 
     const rawIds = Array.isArray(rawCrew.machineIds)
@@ -671,7 +718,6 @@ export function validateStrictCrews(crews = [], activeMachines = []) {
       : [];
     if (rawIds.length !== card.slots.length) continue;
 
-    // Žiadne duplicitné stroje v rámci jednej karty ani naprieč rôznymi kartami
     const uniqueIds = new Set(rawIds);
     if (uniqueIds.size !== card.slots.length) continue;
     if (rawIds.some((id) => !eligibleById.has(id) || claimedMachineIds.has(id))) continue;
@@ -728,10 +774,6 @@ function buildNextCrewId(cardId, existingIds) {
   return id;
 }
 
-/**
- * Pokúsi sa poskladať 1 inštanciu danej karty z dostupných voľných strojov.
- * Ak je viac kandidátov pre 2./3. slot, uprednostní rovnakú značku kvôli `brandBonus`.
- */
 function pickFreeMachinesForCard(card, freeMachines) {
   if (!card || !Array.isArray(card.slots) || freeMachines.length < card.slots.length) {
     return null;
@@ -744,7 +786,7 @@ function pickFreeMachinesForCard(card, freeMachines) {
     return null;
   }
 
-  // Skús najprv nájsť kombináciu s rovnakou značkou (brandBonus)
+  // Uprednostni rovnakú značku kvôli brandBonus
   const firstSlotList = slotCandidates[0];
   for (const firstMachine of firstSlotList) {
     const firstBrand = normalizeMachineBrand(firstMachine);
@@ -771,7 +813,7 @@ function pickFreeMachinesForCard(card, freeMachines) {
     }
   }
 
-  // Inak nájdi prvú platnú 1:1 kombináciu voľných strojov (backtracking pre prekrývajúce sa sloty)
+  // Inak prvá platná 1:1 kombinácia voľných strojov
   const picked = new Array(card.slots.length).fill(null);
   const pickedIds = new Set();
 
@@ -792,11 +834,12 @@ function pickFreeMachinesForCard(card, freeMachines) {
 }
 
 /**
- * Automatické párovanie voľných strojov podľa modelu „1 unikátna karta na čatu bez duplikátov“:
- * 1. Existujúce platné karty (ručne vytvorené alebo priradené na stavbu) ostávajú nedotknuté (max. 1 na `cardId`).
- * 2. Prechádza karty v poradí (`priorityCardIds` + zvyšok `CREW_CARDS`); pre každú zatiaľ neaktívnu kartu
- *    priradí najviac **1×** inštanciu z voľných (nezamknutých) strojov a použité stroje v nej zamkne (1:1).
- * 3. Zvyšné voľné stroje toho istého typu (napr. 2. sklápač) ostávajú automaticky k dispozícii pre ďalšie karty.
+ * Automatické párovanie voľných strojov pre zamykacie karty čiat (`gold` → `silver`):
+ * 1. Existujúce platné čaty (ručne vytvorené alebo priradené na stavbu) ostávajú nedotknuté (max. 1 na `cardId`).
+ * 2. Vyhodnocuje prioritne zadané `priorityCardIds`, následne striktne všetky **Zlaté čaty (`gold`, 3 stroje)**
+ *    a až potom **Strieborné čaty (`silver`, 2 stroje)**.
+ * 3. Prísne 1:1 zamykanie: jeden fyzický stroj nemôže byť súčasne v dvoch kartách čiat.
+ *    (Bronzové karty strojov sa tu nehodnotia a žiadny stroj nezamykajú.)
  */
 export function autoPairFreeMachines(
   activeMachines = [],
@@ -838,16 +881,17 @@ export function autoPairFreeMachines(
       return String(a.id).localeCompare(String(b.id));
     });
 
-  // Zostav poradie kariet: najprv prioritné (bez duplikátov), potom zvyšok `CREW_CARDS`
+  // Poradie vyhodnocovania: explicitné priority -> ZLATÉ (3 stroje) -> STRIEBORNÉ (2 stroje)
   const orderedCardIds = [];
   const seenCards = new Set();
-  for (const cardId of Array.isArray(priorityCardIds) ? priorityCardIds : []) {
-    if (CREW_CARD_BY_ID.has(cardId) && !seenCards.has(cardId)) {
-      seenCards.add(cardId);
-      orderedCardIds.push(cardId);
+  for (const rawId of Array.isArray(priorityCardIds) ? priorityCardIds : []) {
+    const resolved = resolveCrewCardId(rawId);
+    if (CREW_CARD_BY_ID.has(resolved) && !seenCards.has(resolved)) {
+      seenCards.add(resolved);
+      orderedCardIds.push(resolved);
     }
   }
-  for (const card of CREW_CARDS) {
+  for (const card of [...GOLD_CREW_CARDS, ...SILVER_CREW_CARDS]) {
     if (!seenCards.has(card.id)) {
       seenCards.add(card.id);
       orderedCardIds.push(card.id);
@@ -857,7 +901,6 @@ export function autoPairFreeMachines(
   const createdCrews = [];
   const remainingFree = [...eligibleFree];
 
-  // Jediný prechod: pre každú neaktívnu kartu priraď najviac 1× unikátnu zhodu a zamkni jej stroje
   for (const cardId of orderedCardIds) {
     if (activeCardIds.has(cardId)) continue;
     const card = CREW_CARD_BY_ID.get(cardId);
@@ -890,10 +933,6 @@ export function autoPairFreeMachines(
   return [...validExisting, ...createdCrews];
 }
 
-/**
- * Rozpustí existujúcu čatu a uvoľní jej zamknuté stroje späť medzi voľné.
- * Čatu priradenú na stavbe (`assignedBuildingId !== null`) nemožno rozpustiť, kým sa neuvoľní zo stavby.
- */
 export function dissolveCrew(crews = [], crewId) {
   const list = Array.isArray(crews) ? crews : [];
   const target = list.find((c) => c && c.id === crewId) || null;
@@ -927,12 +966,6 @@ export function dissolveCrew(crews = [], crewId) {
   };
 }
 
-/**
- * Vráti zoznam vhodných strojov v garáži pre konkrétny slot karty rozdelený na:
- * - `freeMachines`: voľné stroje pripravené na „Priradiť“,
- * - `movableFromFreeCrews`: stroje v inej voľnej karte pripravené na 1-klikové „Presunúť sem“,
- * - `lockedOnBuilding`: stroje v čate zamknutej na stavbe (len na zobrazenie dôvodu zamknutia).
- */
 export function getSlotCandidatesForCard(
   cardId,
   slotIndex,
@@ -940,7 +973,8 @@ export function getSlotCandidatesForCard(
   crews = [],
   draftSlotMachineIds = []
 ) {
-  const card = CREW_CARD_BY_ID.get(cardId);
+  const resolvedId = resolveCrewCardId(cardId);
+  const card = CREW_CARD_BY_ID.get(resolvedId);
   const slot = card?.slots?.[slotIndex] || null;
   if (!card || !slot) {
     return {
@@ -1007,12 +1041,6 @@ export function getSlotCandidatesForCard(
   };
 }
 
-/**
- * Priradí voľný stroj alebo jedným kliknutím presunie stroj z inej voľnej karty do zvoleného slotu karty.
- * - Každá karta môže byť aktívna maximálne 1-krát (`reason: 'card_already_active'`).
- * - Ak stroj patrí čate zamknutej na stavbe, operáciu odmietne (`reason: 'locked_on_building'`).
- * - Ak stroj patrí inej voľnej karte, automaticky ju rozpustí a jej zvyšné stroje uvoľní.
- */
 export function assignOrMoveMachineToCard(
   crews = [],
   activeMachines = [],
@@ -1024,7 +1052,8 @@ export function assignOrMoveMachineToCard(
   const eligibleById = new Map(eligible.map((m) => [m.id, m]));
   const validCrews = validateStrictCrews(crews, eligible);
 
-  const card = CREW_CARD_BY_ID.get(cardId);
+  const resolvedId = resolveCrewCardId(cardId);
+  const card = CREW_CARD_BY_ID.get(resolvedId);
   const slot = card?.slots?.[slotIndex] || null;
   const targetMachine = eligibleById.get(machineId) || null;
   if (!card || !slot || !targetMachine || !machineMatchesSlot(targetMachine, slot)) {
@@ -1073,21 +1102,6 @@ export function assignOrMoveMachineToCard(
     };
   }
 
-  if (sourceCrew && sourceCrew.cardId === card.id) {
-    return {
-      ok: false,
-      reason: 'already_in_card',
-      completed: false,
-      buildingId: null,
-      movedFromCrew: null,
-      createdCrew: null,
-      freedMachineIds: [],
-      draftSlotMachineIds: Array.isArray(draftSlotMachineIds) ? [...draftSlotMachineIds] : [],
-      crews: validCrews,
-    };
-  }
-
-  // Ak bol stroj v inej voľnej čate, najprv ju rozpusť
   let workingCrews = validCrews;
   let movedFromCrew = null;
   let sourceOtherMachineIds = [];
@@ -1104,7 +1118,6 @@ export function assignOrMoveMachineToCard(
     for (const id of c.machineIds) busyIds.add(id);
   }
 
-  // Zostav sloty cieľovej karty: vybraný slot + platné voľné draft sloty + dopárovanie zvyšných voľných strojov
   const resolvedIds = new Array(card.slots.length).fill(null);
   const pickedIds = new Set([machineId]);
   resolvedIds[slotIndex] = machineId;
@@ -1151,7 +1164,6 @@ export function assignOrMoveMachineToCard(
     pickedIds.add(chosen.id);
   }
 
-  // Ak sú všetky sloty karty obsadené, vytvor kompletnú novú čatu (manual: true)
   if (resolvedIds.every(Boolean)) {
     const machinesForCrew = resolvedIds.map((id) => eligibleById.get(id)).filter(Boolean);
     const orderedMachines = matchMachinesToCardSlots(card, machinesForCrew);
@@ -1184,7 +1196,6 @@ export function assignOrMoveMachineToCard(
     }
   }
 
-  // Karta ešte nemá voľné stroje do všetkých slotov — vráť priebežný výber a uvoľnené stroje
   const nextCrews = validateStrictCrews(workingCrews, eligible);
   return {
     ok: true,
@@ -1224,7 +1235,6 @@ function collectUniqueGpsLocations(machines = []) {
       coords.push({ lat: m.lat, lng: m.lng });
     }
     for (const c of coords) {
-      // Mriežka 3 desatinných miest (~110 m) zlučuje rovnaké miesto a rozlišuje rôzne lokality
       const key = `${c.lat.toFixed(3)},${c.lng.toFixed(3)}`;
       uniqueKeys.add(key);
     }
@@ -1232,17 +1242,12 @@ function collectUniqueGpsLocations(machines = []) {
   return uniqueKeys.size;
 }
 
-/**
- * Vyhodnotí stav odomknutia a progres (`current` / `target`) pre všetkých 5 trofejných pečatí.
- * Hračky, LEGO a zaparkované stroje (`garage_full`, žlté) sú vylúčené.
- */
 export function evaluateTrophyCards(activeMachines = []) {
   const eligible = (Array.isArray(activeMachines) ? activeMachines : []).filter((m) =>
     isEligibleForCrew(m)
   );
   const totalCount = eligible.length;
 
-  // Počty strojov podľa kanonickej známej značky
   const brandCounts = new Map();
   let topBrand = null;
   let topBrandCount = 0;
@@ -1258,10 +1263,8 @@ export function evaluateTrophyCards(activeMachines = []) {
     }
   }
 
-  // Unikátne GPS lokality
   const uniqueGpsCount = collectUniqueGpsLocations(eligible);
 
-  // Unikátne podkategórie
   const uniqueCategoryIds = new Set();
   for (const m of eligible) {
     const subId = getMachineSubcategoryId(m);
@@ -1310,7 +1313,6 @@ export function evaluateTrophyCards(activeMachines = []) {
       };
     }
 
-    // velky-sef-garaze: 25 strojov naprieč aspoň 5 kategóriami
     const targetCategories = card.targetCategories || 5;
     const current = totalCount;
     const unlocked = current >= card.target && uniqueCategoriesCount >= targetCategories;
@@ -1361,10 +1363,7 @@ export function getCardFramePath(rarityOrTier = 'bronze') {
 }
 
 /**
- * Zostaví kompletný prehľad všetkých 11 kariet čiat pre zobrazenie v UI (`CardsView.jsx`)
- * z aktívnych strojov garáže a voliteľne existujúcich čiat.
- * - Pri poskladanej čate označí všetky jej sloty ako splnené (`fulfilled: true`) a vráti spárované stroje.
- * - Pri neposkladanej čate označí farebne sloty, pre ktoré už má používateľ voľný oprávnený stroj.
+ * Zostaví prehľad 40 zamykacích kariet čiat (25 strieborných + 15 zlatých) pre UI.
  */
 export function summarizeCrewCardsForGarage(
   activeMachines = [],
@@ -1427,11 +1426,14 @@ export function summarizeCrewCardsForGarage(
 
     return {
       card,
+      kind: 'crew',
       crew: activeCrew,
       crews: matchedCrews,
       lockedMachines: activeCrew ? activeCrew.machines : [],
+      matchedMachines: activeCrew ? activeCrew.machines : [],
       count,
       unlocked: Boolean(activeCrew),
+      locksMachines: true,
       hasBrandBonus: Boolean(activeCrew?.brandBonus),
       brandName: activeCrew?.brandName || null,
       slotStates,
@@ -1439,3 +1441,32 @@ export function summarizeCrewCardsForGarage(
   });
 }
 
+/**
+ * Zostaví kompletný prehľad všetkých 58 kariet (18 bronzových kariet strojov + 40 kariet čiat).
+ * Bronzové karty strojov sa vyhodnocujú nezávisle bez zamykania; čaty striktne `gold` → `silver` (1:1).
+ */
+export function summarizeAllCardsForGarage(
+  activeMachines = [],
+  existingCrews = [],
+  priorityCardIds = [],
+  options = {}
+) {
+  const machineSummaries = evaluateMachineCards(activeMachines);
+  const crewSummaries = summarizeCrewCardsForGarage(
+    activeMachines,
+    existingCrews,
+    priorityCardIds,
+    options
+  );
+  const allSummaries = [...machineSummaries, ...crewSummaries];
+
+  return {
+    machineSummaries,
+    crewSummaries,
+    allSummaries,
+    unlockedMachineCount: machineSummaries.filter((s) => s.unlocked).length,
+    unlockedCrewCount: crewSummaries.filter((s) => s.unlocked).length,
+    unlockedTotalCount: allSummaries.filter((s) => s.unlocked).length,
+    totalCount: ALL_CARDS.length,
+  };
+}

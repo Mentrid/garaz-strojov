@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import cardsManifest from 'virtual:cards-manifest';
-import { CREW_CARDS, TROPHY_CARDS } from '../cards.js';
+import { CREW_CARDS, MACHINE_CARDS, TROPHY_CARDS } from '../cards.js';
 import { BUILDINGS } from '../buildings.js';
 import { ALL_SUBCATEGORIES } from '../categories.js';
 import {
@@ -19,7 +19,8 @@ import {
 
 const KIND_FILTERS = [
   { id: 'all', label: 'Všetko' },
-  { id: 'crew', label: 'Čaty' },
+  { id: 'machine', label: 'Stroje ★' },
+  { id: 'crew', label: 'Čaty ★★/★★★' },
   { id: 'building', label: 'Stavby' },
   { id: 'trophy', label: 'Trofeje' },
   { id: 'draft', label: 'Návrhy' },
@@ -114,6 +115,7 @@ export default function CardsStudioView({ onBack, onToast = null }) {
   const studio = useMemo(
     () =>
       buildStudioItems({
+        machineCards: MACHINE_CARDS,
         crewCards: CREW_CARDS,
         trophyCards: TROPHY_CARDS,
         buildings: BUILDINGS,

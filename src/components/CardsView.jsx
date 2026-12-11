@@ -3,17 +3,17 @@ import {
   MEDALLION_RING_PATH,
   autoPairFreeMachines,
   isCrewLockedOnBuilding,
-  summarizeCrewCardsForGarage,
+  summarizeAllCardsForGarage,
 } from '../cards.js';
 import { getBuildingById } from '../buildings.js';
 import { getSubcategoryMeta } from '../categories.js';
 import CollectibleCard from './CollectibleCard.jsx';
 
 const RARITY_LABELS = {
-  bronze: 'Bronzová čata',
-  silver: 'Strieborná čata',
-  gold: 'Zlatá čata',
-  diamond: 'Diamantová čata',
+  bronze: 'Bronzová karta stroja ★',
+  silver: 'Strieborná čata ★★',
+  gold: 'Zlatá čata ★★★',
+  diamond: 'Diamantová karta',
 };
 
 function formatBuildingLockLabel(assignedBuildingId) {
@@ -36,6 +36,7 @@ export default function CardsView({
   onAutoPairFree = null,
   onBack,
 }) {
+  const [activeTab, setActiveTab] = useState('machines'); // 'machines' | 'crews'
   const [previewAllUnlocked, setPreviewAllUnlocked] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState(null);
   const [modalNotice, setModalNotice] = useState('');
@@ -47,30 +48,32 @@ export default function CardsView({
     });
   }, [crews, machines, existingCrews, heldFreeMachineIds]);
 
-  const cardSummaries = useMemo(
+  const summary = useMemo(
     () =>
-      summarizeCrewCardsForGarage(machines, resolvedCrews, [], {
+      summarizeAllCardsForGarage(machines, resolvedCrews, [], {
         autoPair: false,
       }),
     [machines, resolvedCrews]
   );
 
-  const unlockedCards = useMemo(
-    () => cardSummaries.filter((item) => item.unlocked),
-    [cardSummaries]
+  const tabItems = useMemo(
+    () =>
+      activeTab === 'machines' ? summary.machineSummaries : summary.crewSummaries,
+    [activeTab, summary]
   );
 
-  const unlockedCardsCount = unlockedCards.length;
-
-  // V režime „Moja garáž“ zobrazujeme iba aktívne získané karty (žiadne zamknuté/čiernobiele).
   const visibleCards = useMemo(
-    () => (previewAllUnlocked ? cardSummaries : unlockedCards),
-    [previewAllUnlocked, cardSummaries, unlockedCards]
+    () =>
+      previewAllUnlocked
+        ? tabItems
+        : tabItems.filter((item) => item.unlocked),
+    [previewAllUnlocked, tabItems]
   );
 
   const selectedItem = useMemo(
-    () => cardSummaries.find((item) => item.card.id === selectedCardId) || null,
-    [cardSummaries, selectedCardId]
+    () =>
+      summary.allSummaries.find((item) => item.card.id === selectedCardId) || null,
+    [summary.allSummaries, selectedCardId]
   );
 
   const openCardModal = (cardId) => {
@@ -110,6 +113,7 @@ export default function CardsView({
 
   const hasHeldFreeMachines =
     !previewAllUnlocked &&
+    activeTab === 'crews' &&
     Array.isArray(heldFreeMachineIds) &&
     heldFreeMachineIds.length > 0 &&
     typeof onAutoPairFree === 'function';
@@ -124,11 +128,11 @@ export default function CardsView({
 
   return (
     <main
-      aria-label="Zberateľské karty čiat"
+      aria-label="Zberateľské karty strojov a čiat"
       data-cards-view="true"
       className="flex-1 min-h-0 flex flex-col overflow-hidden"
     >
-      {/* Horná lišta s tlačidlom Späť a prepínačom režimu */}
+      {/* Horná lišta s tlačidlom Späť, celkovým počítadlom (58 kariet) a záložkami */}
       <div className="px-4 pt-2.5 pb-2 flex flex-col gap-2 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -143,19 +147,85 @@ export default function CardsView({
 
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="m-0 text-[1.02rem] font-black text-heading truncate">
-              Karty čiat
+              Karty
             </h2>
             <span
               data-cards-unlocked-counter="true"
               className="px-2.5 py-0.5 rounded-full bg-[#3A2E25] border border-[#E5C170]/85 text-[0.75rem] font-black text-[#FFF6E0] shadow-sm shrink-0"
             >
-              {previewAllUnlocked ? cardSummaries.length : unlockedCardsCount} /{' '}
-              {cardSummaries.length}
+              {previewAllUnlocked
+                ? summary.totalCount
+                : summary.unlockedTotalCount}{' '}
+              / {summary.totalCount}
             </span>
           </div>
         </div>
 
-        {/* Prepínač: Moja garáž (len aktívne karty) vs. Náhľad všetkých odomknutých (vývojársky náhľad) */}
+        {/* Sekcie: Karty strojov (Bronz ★) vs. Karty čiat (Striebro ★★ / Zlato ★★★) */}
+        <div
+          role="tablist"
+          aria-label="Kategórie kariet"
+          data-cards-section-tabs="true"
+          className="grid grid-cols-2 gap-1.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'machines'}
+            data-cards-tab="machines"
+            onClick={() => setActiveTab('machines')}
+            className={`px-2.5 py-2 rounded-[14px] text-left border transition-colors cursor-pointer ${
+              activeTab === 'machines'
+                ? 'bg-[#3A2E25] text-[#FFF6E0] border-[#E5C170] shadow-sm'
+                : 'bg-surface/85 text-ink border-highest/80'
+            }`}
+          >
+            <div className="text-[0.75rem] font-black leading-tight">
+              Karty strojov ★
+            </div>
+            <div
+              className={`text-[0.64rem] font-bold mt-0.5 ${
+                activeTab === 'machines' ? 'text-[#f3d89b]' : 'text-muted'
+              }`}
+            >
+              Prvé úlovky •{' '}
+              {previewAllUnlocked
+                ? summary.machineSummaries.length
+                : summary.unlockedMachineCount}
+              /{summary.machineSummaries.length}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'crews'}
+            data-cards-tab="crews"
+            onClick={() => setActiveTab('crews')}
+            className={`px-2.5 py-2 rounded-[14px] text-left border transition-colors cursor-pointer ${
+              activeTab === 'crews'
+                ? 'bg-[#3A2E25] text-[#FFF6E0] border-[#E5C170] shadow-sm'
+                : 'bg-surface/85 text-ink border-highest/80'
+            }`}
+          >
+            <div className="text-[0.75rem] font-black leading-tight">
+              Karty čiat ★★/★★★
+            </div>
+            <div
+              className={`text-[0.64rem] font-bold mt-0.5 ${
+                activeTab === 'crews' ? 'text-[#f3d89b]' : 'text-muted'
+              }`}
+            >
+              Striebro &amp; Zlato •{' '}
+              {previewAllUnlocked
+                ? summary.crewSummaries.length
+                : summary.unlockedCrewCount}
+              /{summary.crewSummaries.length}
+            </div>
+          </button>
+        </div>
+
+        {/* Prepínač: Moja garáž (iba odomknuté) vs. Náhľad všetkých odomknutých */}
         <div
           role="group"
           aria-label="Režim zobrazenia kariet"
@@ -166,19 +236,19 @@ export default function CardsView({
             type="button"
             aria-pressed={!previewAllUnlocked}
             onClick={() => setPreviewAllUnlocked(false)}
-            className={`px-2.5 py-1.5 rounded-[12px] text-[0.75rem] font-black transition-colors cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-[12px] text-[0.74rem] font-black transition-colors cursor-pointer ${
               !previewAllUnlocked
                 ? 'bg-[#f5ecd9] text-[#3A2E25] shadow-sm border border-[#d6b779]'
                 : 'text-muted hover:text-ink'
             }`}
           >
-            Moja garáž ({unlockedCardsCount})
+            Moja garáž ({summary.unlockedTotalCount})
           </button>
           <button
             type="button"
             aria-pressed={previewAllUnlocked}
             onClick={() => setPreviewAllUnlocked(true)}
-            className={`px-2.5 py-1.5 rounded-[12px] text-[0.75rem] font-black transition-colors cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-[12px] text-[0.74rem] font-black transition-colors cursor-pointer ${
               previewAllUnlocked
                 ? 'bg-[#f5ecd9] text-[#3A2E25] shadow-sm border border-[#d6b779]'
                 : 'text-muted hover:text-ink'
@@ -205,7 +275,7 @@ export default function CardsView({
         )}
       </div>
 
-      {/* Mriežka aktívnych kariet (v režime Moja garáž iba odomknuté karty; pri 0 kartách čistý akvarelový prázdny stav) */}
+      {/* Mriežka kariet v aktívnej záložke */}
       <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 pt-1 pb-6">
         {visibleCards.length === 0 ? (
           <div
@@ -213,15 +283,17 @@ export default function CardsView({
             className="mt-4 rounded-[22px] bg-[#f8ecd2]/95 border-2 border-[#d6b779] px-5 py-7 text-center shadow-lg flex flex-col items-center gap-3"
           >
             <div className="w-14 h-14 rounded-full bg-[#3A2E25] border-2 border-[#E5C170] flex items-center justify-center text-[1.6rem] shadow-md">
-              🃏
+              {activeTab === 'machines' ? '🚜' : '🃏'}
             </div>
             <h3 className="m-0 text-[1.02rem] font-black text-[#3A2E25]">
-              Zatiaľ nemáš žiadnu kartu čaty
+              {activeTab === 'machines'
+                ? 'Zatiaľ nemáš žiadnu kartu stroja'
+                : 'Zatiaľ nemáš žiadnu kartu čaty'}
             </h3>
             <p className="m-0 text-[0.8rem] font-semibold text-[#574536] leading-[1.45] max-w-[290px]">
-              Karty čiat sa odomknú automaticky hneď, ako do garáže nafotíš potrebné
-              pracovné stroje (napr. bager a sklápač pre Výkopovú dvojku). Každý stroj sa
-              v karte bezpečne zamkne pre svoju čatu.
+              {activeTab === 'machines'
+                ? 'Bronzová karta stroja (Prvý úlovok) sa odomkne hneď pri prvom odfotenom skutočnom stroji v danej kategórii a stroj ostáva voľný aj pre čaty.'
+                : 'Strieborné (2 stroje) a zlaté (3 stroje) karty čiat sa odomknú automaticky po nafotení potrebných strojov do garáže. Zlaté čaty majú vždy prednosť.'}
             </p>
             <button
               type="button"
@@ -237,8 +309,7 @@ export default function CardsView({
               const isPreviewBonus =
                 previewAllUnlocked &&
                 !item.hasBrandBonus &&
-                (item.card.id === 'tazka-stavbarska-trojka' ||
-                  item.card.rarity === 'diamond');
+                item.card.id === 'heavy_trio';
 
               return (
                 <CollectibleCard
@@ -259,7 +330,7 @@ export default function CardsView({
         )}
       </div>
 
-      {/* Detail zväčšenej karty s výpisom zamknutých strojov */}
+      {/* Detail zväčšenej karty */}
       {selectedItem && (
         <div
           role="dialog"
@@ -279,8 +350,8 @@ export default function CardsView({
                   {selectedItem.card.name}
                 </h3>
                 <p className="m-0 text-[0.74rem] font-bold text-muted">
-                  {RARITY_LABELS[selectedItem.card.rarity] || 'Karta čaty'}
-                  {activeCrew ? ' • Aktívna karta' : ' • Náhľad'}
+                  {RARITY_LABELS[selectedItem.card.rarity] || 'Karta'}
+                  {selectedItem.unlocked ? ' • Odomknutá' : ' • Náhľad'}
                 </p>
               </div>
               <button
@@ -300,9 +371,7 @@ export default function CardsView({
                 count={selectedItem.count}
                 brandBonus={
                   selectedItem.hasBrandBonus ||
-                  (previewAllUnlocked &&
-                    (selectedItem.card.id === 'tazka-stavbarska-trojka' ||
-                      selectedItem.card.rarity === 'diamond'))
+                  (previewAllUnlocked && selectedItem.card.id === 'heavy_trio')
                 }
                 brandName={selectedItem.brandName}
                 slotStates={selectedItem.slotStates}
@@ -331,8 +400,85 @@ export default function CardsView({
               </div>
             )}
 
-            {/* Zamknuté stroje v tejto aktívnej karte */}
-            {activeCrew ? (
+            {/* Bronzová karta stroja (Prvý úlovok — NEZAMYKÁ stroj) */}
+            {selectedItem.kind === 'machine' ? (
+              <div className="flex flex-col gap-2">
+                <div className="px-3 py-1.5 rounded-[12px] bg-emerald-500/12 border border-emerald-500/35 text-emerald-300 text-[0.72rem] font-bold text-center">
+                  ★ Prvý úlovok — tento stroj sa nezamyká a ostáva voľný pre strieborné aj zlaté čaty.
+                </div>
+
+                {selectedItem.matchedMachines?.length > 0 ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[0.72rem] font-black uppercase tracking-[0.04em] text-muted">
+                      Tvoje stroje v tejto karte ({selectedItem.matchedMachines.length})
+                    </span>
+                    {selectedItem.matchedMachines.slice(0, 3).map((m) => {
+                      const thumb = m.thumbUrl || m.imageUrl || m.photo || '';
+                      return (
+                        <div
+                          key={m.id}
+                          className="rounded-[14px] bg-app/90 border border-highest/75 p-2 flex items-center gap-2.5"
+                        >
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={m.exactName || m.name || 'Stroj'}
+                              className="w-11 h-11 rounded-[9px] object-cover shrink-0 bg-elevated"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-[9px] bg-elevated flex items-center justify-center text-[1.1rem] shrink-0">
+                              🚜
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[0.8rem] font-black text-ink truncate">
+                              {m.exactName || m.name || 'Stroj'}
+                            </div>
+                            <div className="text-[0.68rem] font-semibold text-muted truncate">
+                              {m.category}
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[0.64rem] font-black shrink-0">
+                            Voľný pre čaty
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-[14px] bg-elevated/85 border border-highest/70 px-2.5 py-2 flex items-center gap-2.5">
+                    <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
+                      <img
+                        src={MEDALLION_RING_PATH}
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-contain"
+                      />
+                      <img
+                        src={selectedItem.card.slots[0]?.medallion}
+                        alt={selectedItem.card.slots[0]?.label}
+                        className="relative z-[1] w-[74%] h-[74%] object-contain"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[0.82rem] font-black text-ink truncate">
+                        {selectedItem.card.slots[0]?.label}
+                      </div>
+                      <div className="text-[0.7rem] font-semibold text-muted truncate">
+                        Kategória:{' '}
+                        {(selectedItem.card.slots[0]?.subcategoryIds || [])
+                          .map((id) => getSubcategoryMeta(id)?.name || id)
+                          .join(' alebo ')}
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 text-[0.68rem] font-black shrink-0">
+                      Náhľad
+                    </span>
+                  </div>
+                )}
+              </div>
+            ) : activeCrew ? (
+              /* Strieborná / zlatá aktívna čata so zamknutými strojmi */
               <div
                 data-locked-machines-section="true"
                 className="flex flex-col gap-2"
@@ -408,7 +554,7 @@ export default function CardsView({
                 </div>
               </div>
             ) : (
-              /* Vývojársky náhľad neodomknutej karty: zoznam požadovaných kategórií strojov */
+              /* Vývojársky náhľad neodomknutej karty čaty */
               <div className="flex flex-col gap-2">
                 <span className="text-[0.72rem] font-black uppercase tracking-[0.04em] text-muted">
                   Potrebné stroje pre odomknutie ({selectedItem.card.slots.length})

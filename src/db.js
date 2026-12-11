@@ -35,6 +35,7 @@ import {
 import {
   CREW_CARD_BY_ID,
   isToyOrLegoMachine,
+  resolveCrewCardId,
   validateStrictCrews,
 } from './cards.js';
 import { BUILDING_BY_ID } from './buildings.js';
@@ -3161,7 +3162,8 @@ function sanitizeStoredCrewsWithoutMachines(rawCrews) {
   for (let i = 0; i < rawCrews.length; i += 1) {
     const c = rawCrews[i];
     if (!c || typeof c !== 'object') continue;
-    const card = CREW_CARD_BY_ID.get(c.cardId);
+    const resolvedCardId = resolveCrewCardId(c.cardId);
+    const card = CREW_CARD_BY_ID.get(resolvedCardId);
     if (!card) continue;
     if (seenCardIds.has(card.id)) continue;
     const machineIds = Array.isArray(c.machineIds)

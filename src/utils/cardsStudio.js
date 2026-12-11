@@ -1,13 +1,14 @@
 /**
- * Čistý modul pre „Štúdio kariet a promptov“ (admin/dev obrazovka).
+ * Čistý modul pre „Štúdio kariet a promptov“ (admin/dev obrazovka) — 58-kartový systém.
  * Bez priamej závislosti na `virtual:cards-manifest`, aby bol 100 % testovateľný aj v Node unit testoch.
  *
  * Zlučuje:
- * - definície kariet čiat a trofejí (`src/cards.js`),
- * - stavby (`src/buildings.js`),
- * - kategórie (`src/categories.js`),
+ * - 18 bronzových kariet strojov (`MACHINE_CARDS` v `src/cards.js`),
+ * - 40 zamykacích kariet čiat (25 strieborných + 15 zlatých `CREW_CARDS` v `src/cards.js`),
+ * - 5 trofejných pečatí (`TROPHY_CARDS` v `src/cards.js`),
+ * - 9 stavieb (`BUILDINGS` v `src/buildings.js`),
  * - živý manifest súborov z `public/cards/` (`virtual:cards-manifest`),
- * - vlastné návrhy a úpravy promptov používateľa z `localStorage` (`garaz_cards_studio_v1`).
+ * - vlastné návrhy a úpravy promptov z `localStorage` (`garaz_cards_studio_v1`).
  */
 
 import { CARD_FRAME_BY_RARITY, MEDALLION_RING_PATH } from '../cards.js';
@@ -48,141 +49,315 @@ export const ANTIGRAVITY_ACTION_TYPES = Object.freeze([
   }),
 ]);
 
+function makePreset(shortScene, englishScene) {
+  return Object.freeze({
+    shortScene,
+    fullPrompt: `${englishScene} ${WATERCOLOR_STYLE_ANCHOR}`,
+  });
+}
+
 /**
- * Predvolené krátke scény (Google Flow) a plné Nano Banana 3 prompty pre všetky známe ID
- * čiat (11), trofejí (5) a stavieb (9).
+ * Predvolené krátke scény (Google Flow) a plné Nano Banana 3 prompty pre všetkých
+ * 58 kariet (18 bronzových + 25 strieborných + 15 zlatých) + 5 trofejí + 9 stavieb.
  */
 export const DEFAULT_STUDIO_PROMPTS = Object.freeze({
-  // === 11 KARIET ČIAT ===
-  'vykopova-dvojka': Object.freeze({
-    shortScene:
-      'Žltý pásový bager naberá hlinu zo stavebnej jamy a nakladá ju do oranžového sklápača na slnečnom stavenisku.',
-    fullPrompt: `Yellow tracked hydraulic excavator scooping rich brown earth from a construction trench and loading it into a sturdy orange tipper dump truck parked beside it, sunny hillside construction site, small wooden stakes and gravel piles. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'nakladacia-cata': Object.freeze({
-    shortScene:
-      'Kolesový čelný nakladač naberá kopu štrku a sype ho na korbu čakaného sklápača v lome.',
-    fullPrompt: `Yellow articulated wheel loader lifting a full bucket of river gravel and pouring it into the bed of a heavy dump truck in a sunlit quarry yard, stacked stone hills and warm dust glow in the background. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  betonari: Object.freeze({
-    shortScene:
-      'Domiešavač s pruhovaným bubnom vylieva čerstvý betón do základov, vedľa stojí sklápač s pieskom.',
-    fullPrompt: `Classic concrete mixer truck with blue-and-white striped rotating drum pouring fresh concrete down a chute into wooden foundation forms, accompanied by a tipper truck delivering sand nearby on a tidy sunny building plot. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'doprava-materialu': Object.freeze({
-    shortScene:
-      'Valníkový kamión s paletami tehál a kompaktný vysokozdvižný vozík pri vykládke v sklade.',
-    fullPrompt: `Modern flatbed cargo truck loaded with neatly strapped red brick pallets while an orange forklift carefully lifts a wooden pallet off the side deck at a bright timber-and-brick supply yard. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  cestari: Object.freeze({
-    shortScene:
-      'Asfaltový finišer kladie čerstvý tmavý pás cesty a za ním ide žltý cestný valec.',
-    fullPrompt: `Road construction crew in warm morning light: an asphalt paver laying a smooth dark fresh roadway strip while a bright yellow twin-drum road roller compacts the asphalt behind it, green rolling hills and red-white road cones along the verge. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'vyskove-prace': Object.freeze({
-    shortScene:
-      'Autožeriav s vysunutým ramenom dvíha drevený nosník a vedľa pracuje zdvíhacia plošina.',
-    fullPrompt: `Mobile telescopic crane with extended boom hoisting a timber roof beam high into the sky while an articulated blue aerial work platform rises alongside a bright new building frame, soft fluffy clouds in pastel sky. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'zimna-hliadka': Object.freeze({
-    shortScene:
-      'Oranžový snežný pluh odhŕňa zasneženú horskú cestu a červený pásový ratrak upravuje biely svah.',
-    fullPrompt: `Bright orange municipal snowplow truck clearing a winding alpine road with a spray of powdery snow while a red tracked snowcat groomer smooths corduroy ski slopes in the snowy pine forest behind, crisp winter sunshine. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'ciste-mesto': Object.freeze({
-    shortScene:
-      'Zelené smetiarske auto a kompaktné zametacie auto s rotujúcimi kefami na čistej rannej ulici.',
-    fullPrompt: `Cheerful green municipal garbage collection truck and a compact white-and-orange street sweeper with spinning front brushes cleaning a sunny European cobblestone town square lined with pastel townhouses and flower pots. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'polna-cata': Object.freeze({
-    shortScene:
-      'Zelený traktor s vlečkou ide popri veľkom žltom kombajne na zlatom obilnom poli pri žatve.',
-    fullPrompt: `Vibrant green agricultural tractor pulling a grain trailer alongside a large golden-red combine harvester cutting ripe wheat in a sunlit summer field, distant village church steeple and gentle hills. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'lesna-cata': Object.freeze({
-    shortScene:
-      'Lesný traktor so žeriavovým ramenom nakladá guľatinu na nákladné auto s drevom na lesnej čistinke.',
-    fullPrompt: `Rugged forestry forwarder tractor using its articulated grapple crane to stack freshly cut spruce logs onto a timber logging truck in a sunlit mountain pine clearing with wildflowers and wooden log piles. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'tazka-stavbarska-trojka': Object.freeze({
-    shortScene:
-      'Mohutný pásový bager, silný buldozér s radlicou a vysoký autožeriav spolu na veľkej stavbe mosta.',
-    fullPrompt: `Heroic heavy construction trio working together on a grand bridge site: a massive yellow tracked excavator on the left, a powerful crawler bulldozer pushing earth in the center, and a towering red-and-yellow mobile crane lifting a steel girder on the right, dramatic warm golden-hour sunlight. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
+  // === 18 BRONZOVÝCH KARIET STROJOV (Prvé úlovky ★) ===
+  first_bager: makePreset(
+    'Žltý pásový bager naberá mokrú hlinu a kamene pri čistom lesnom potoku v rannom slnku.',
+    'Heroic yellow tracked hydraulic excavator dipping its bucket into a shallow pebble creek at a sunlit pine forest edge, sparkling water droplets and warm morning rays.'
+  ),
+  first_sklapac: makePreset(
+    'Silný oranžovo-žltý stavebný sklápač vysýpa náklad štrku na slnečnom stavenisku.',
+    'Sturdy heavy construction tipper dump truck with raised bed tipping golden gravel on a sunlit hillside work site with soft clouds above.'
+  ),
+  first_nakladac: makePreset(
+    'Žltý kolesový čelný nakladač s plnou lyžicou štrku prechádza cez slnečný stavebný dvor.',
+    'Powerful yellow articulated front wheel loader carrying a heaped bucket of quarry gravel across a bright sunlit yard with pine hills behind.'
+  ),
+  first_domiesavac: makePreset(
+    'Domiešavač betónu s pruhovaným bubnom vylieva čerstvý betón do dreveného debnenia.',
+    'Friendly classic concrete mixer truck with blue-and-white striped rotating drum pouring fresh concrete down a metal chute at a neat sunny construction site.'
+  ),
+  first_kamion: makePreset(
+    'Valníkový kamión s hydraulickou rukou vykladá palety dreva na slnečnom dvore.',
+    'European flatbed truck equipped with a red hydraulic knuckle-boom crane lifting strapped timber pallets in a sunlit country supply yard.'
+  ),
+  first_vozik: makePreset(
+    'Kompaktný oranžový vysokozdvižný vozík dvíha drevenú paletu s tehlami pred skladom.',
+    'Cheerful orange counterbalance forklift carefully lifting a wooden pallet of bricks outside a bright sunlit timber warehouse.'
+  ),
+  first_valec: makePreset(
+    'Žltý cestný valec s hladkým oceľovým bubnom valcuje čerstvý tmavý asfalt na dedinskej ceste.',
+    'Bright yellow vibratory road roller compacting fresh smooth dark asphalt along a scenic European country lane lined with wildflowers.'
+  ),
+  first_finiser: makePreset(
+    'Asfaltový finišer kladie rovný čerstvý pás cesty obklopený jemným ranným oparom.',
+    'Modern tracked asphalt paver laying a crisp dark fresh roadway ribbon with gentle warm steam rising in sunlit morning air.'
+  ),
+  first_zeriav: makePreset(
+    'Vysoký autožeriav s vysunutým teleskopickým ramenom dvíha nosník k modrej oblohe.',
+    'Tall yellow-and-red mobile telescopic crane extending its boom gracefully into a bright pastel sky while hoisting a wooden roof truss.'
+  ),
+  first_plosina: makePreset(
+    'Modrá vysokozdvižná pracovná plošina s ramenom siaha k vrcholu pouličnej lampy.',
+    'Articulated blue aerial boom lift extending its basket toward a charming European street lamp beside pastel townhouses in warm morning sun.'
+  ),
+  first_pluh: makePreset(
+    'Oranžový snežný pluh rozhŕňa čerstvý biely sneh na horskej ceste medzi smrekmi.',
+    'Bright orange municipal snowplow truck pushing a sparkling wave of powdery snow off a winding alpine forest road on a sunny winter morning.'
+  ),
+  first_ratrak: makePreset(
+    'Červený pásový ratrak upravuje menčestrovú zjazdovku vysoko v zasnežených horách.',
+    'Bold red tracked snowcat groomer smoothing crisp corduroy ski tracks up a sunlit snowy mountain slope surrounded by frosted spruces.'
+  ),
+  first_smetiarske: makePreset(
+    'Zelené smetiarske auto na čistej rannej ulici obklopené farebnými domčekmi.',
+    'Cheerful green municipal refuse collection truck parked along a tidy sunny European cobblestone street with flower boxes and colorful facades.'
+  ),
+  first_zametacie: makePreset(
+    'Kompaktné bielo-oranžové zametacie auto s rotujúcimi kefami čistí mestské námestie.',
+    'Compact white-and-orange street sweeper with spinning round front brushes polishing a sunlit European town square.'
+  ),
+  first_traktor: makePreset(
+    'Zelený poľnohospodársky traktor s veľkými kolesami ide po poľnej ceste medzi lúkami.',
+    'Classic vibrant green farm tractor with big treaded tires driving along a sunlit country lane bordered by golden meadows and rolling hills.'
+  ),
+  first_kombajn: makePreset(
+    'Veľký žltý kombajn žne zlaté obilie na širokom letnom poli pod jasnou oblohou.',
+    'Impressive golden-yellow combine harvester reaping ripe wheat across a sweeping sunlit summer field with distant village hills.'
+  ),
+  first_lesny_traktor: makePreset(
+    'Robustný lesný traktor s drapákom nakladá čerstvú guľatinu na lesnej čistinke.',
+    'Rugged green-and-yellow forestry forwarder tractor using its grapple crane to lift spruce logs in a sunlit mountain pine clearing.'
+  ),
+  first_zvoz_dreva: makePreset(
+    'Nákladné auto na zvoz dreva s klanicami a naloženými kmeňmi ide po horskej ceste.',
+    'Heavy timber logging truck with red stakes carrying neatly stacked pine logs along a sunlit forested mountain road.'
+  ),
+
+  // === 25 STRIEBORNÝCH KARIET ČIAT (★★, 2 stroje) ===
+  excavation_duo: makePreset(
+    'Žltý pásový bager naberá hlinu zo stavebnej jamy a nakladá ju do oranžového sklápača.',
+    'Yellow tracked excavator scooping rich earth from a foundation trench and loading it into an orange tipper dump truck on a sunny hillside site.'
+  ),
+  loading_crew: makePreset(
+    'Čelný nakladač naberá kopu štrku a sype ho na korbu čakaného sklápača v lome.',
+    'Yellow articulated wheel loader lifting a bucket of gravel into a heavy tipper dump truck in a bright sunlit quarry yard.'
+  ),
+  material_transport: makePreset(
+    'Valníkový kamión s paletami tehál a vysokozdvižný vozík pri vykládke v sklade.',
+    'Flatbed cargo truck loaded with brick pallets while an orange forklift carefully lifts a pallet off the side deck at a sunny supply yard.'
+  ),
+  concrete_crew: makePreset(
+    'Domiešavač vylieva čerstvý betón do základov a vedľa stojí sklápač s pieskom.',
+    'Striped concrete mixer truck pouring fresh concrete into wooden forms alongside a dump truck delivering sand on a tidy sunny plot.'
+  ),
+  road_crew: makePreset(
+    'Asfaltový finišer kladie tmavý pás cesty a za ním ide žltý cestný valec.',
+    'Asphalt paver laying a fresh dark roadway strip while a bright yellow twin-drum road roller compacts it behind along green hills.'
+  ),
+  height_work: makePreset(
+    'Autožeriav s vysunutým ramenom dvíha nosník a vedľa pracuje zdvíhacia plošina.',
+    'Mobile telescopic crane hoisting a timber beam while a blue articulated aerial work platform rises beside a new sunlit building frame.'
+  ),
+  winter_patrol: makePreset(
+    'Oranžový snežný pluh čistí horskú cestu a červený ratrak upravuje biely svah za ním.',
+    'Orange snowplow clearing an alpine road while a red tracked snowcat grooms snowy ski slopes in the sunlit pine forest behind.'
+  ),
+  clean_city: makePreset(
+    'Zelené smetiarske auto a kompaktné zametacie auto na čistej slnečnej ulici.',
+    'Cheerful green garbage truck and compact orange-white street sweeper cleaning a sunny European cobblestone town square.'
+  ),
+  field_crew: makePreset(
+    'Veľký kombajn žne obilie a vedľa neho ide zelený traktor s vlečkou.',
+    'Golden combine harvester cutting ripe wheat alongside a bright green farm tractor pulling a grain trailer in a sunlit summer field.'
+  ),
+  forest_crew: makePreset(
+    'Lesný traktor nakladá guľatinu na nákladné auto na zvoz dreva na horskej čistinke.',
+    'Forestry forwarder tractor loading fresh spruce logs onto a timber logging truck in a sunlit mountain pine clearing.'
+  ),
+  earthworks_duo: makePreset(
+    'Bager vykopáva svah a čelný nakladač rozhŕňa zeminu na veľkom stavenisku.',
+    'Tracked excavator shaping a terraced earth bank while a yellow wheel loader grades loose soil across a sunlit construction site.'
+  ),
+  road_prep: makePreset(
+    'Čelný nakladač rozhŕňa štrkový podklad a cestný valec ho utláča pred asfaltovaním.',
+    'Wheel loader spreading crushed stone road base while a yellow vibratory roller compacts the gravel track beneath a bright sky.'
+  ),
+  asphalt_haul: makePreset(
+    'Sklápač vysýpa horúcu asfaltovú zmes priamo do zásobníka cestného finišera.',
+    'Tipper dump truck backing up smoothly to feed warm asphalt into the hopper of a tracked road paver on a sunlit country highway.'
+  ),
+  concrete_lift: makePreset(
+    'Domiešavač plní betónovú nádobu a vysoký žeriav ju dvíha nad rozostavanú budovu.',
+    'Concrete mixer truck filling a suspended concrete skip bucket while a tall mobile crane hoists it above a sunlit concrete structure.'
+  ),
+  site_convoy: makePreset(
+    'Kamión s paletami a stavebný sklápač idú za sebou po príjazdovej ceste na stavbu.',
+    'Sturdy flatbed supply truck and orange tipper dump truck rolling in convoy along a sunlit gravel construction access road.'
+  ),
+  pothole_repair: makePreset(
+    'Zametacie auto vymetá prach z cesty a cestný valec utláča čerstvú opravu výtlku.',
+    'Compact street sweeper brushing a neighborhood lane clean while a yellow road roller smooths a neat fresh asphalt patch nearby.'
+  ),
+  street_maintenance: makePreset(
+    'Vysokozdvižná plošina opravuje pouličnú lampu a pod ňou zametacie auto čistí ulicu.',
+    'Blue aerial boom lift servicing an ornate street lamp while a neat street sweeper brushes autumn leaves along the sunny boulevard below.'
+  ),
+  recycling_yard: makePreset(
+    'Smetiarske auto pri kontajneroch a vysokozdvižný vozík ukladá balíky triedeného papiera.',
+    'Green municipal recycling truck beside color-coded bins while an orange forklift neatly stacks bound cardboard bales in a tidy yard.'
+  ),
+  winter_roads: makePreset(
+    'Snežný pluh odhŕňa hlboký závej a sklápač odváža naložený sneh z horského priesmyku.',
+    'Orange municipal snowplow clearing snowbanks while a sturdy dump truck hauls heaped snow away along a bright winter village road.'
+  ),
+  village_work: makePreset(
+    'Zelený traktor s vlečkou a malý žltý bager spolu kopú záhradný rybník na dedine.',
+    'Friendly green village tractor with trailer partnering with a compact yellow excavator digging a sunny farmyard ditch beside wooden fences.'
+  ),
+  farm_yard: makePreset(
+    'Traktor a čelný nakladač nakladajú zlaté balíky sena na slnečnom gazdovskom dvore.',
+    'Green agricultural tractor and nimble wheel loader moving golden hay bales across a sunlit cobblestone farmhouse courtyard.'
+  ),
+  harvest_haul: makePreset(
+    'Kombajn sype prúd zlatého zrna z výložníka priamo do veľkého sklápača na poli.',
+    'Combine harvester unloading a golden stream of grain from its auger straight into a waiting tipper truck on a sunlit harvest field.'
+  ),
+  forest_edge: makePreset(
+    'Lesný traktor a poľný traktor spolu vyťahujú popadané kmene z okraja lesa.',
+    'Forestry tractor and green farm tractor working together at a sunny woodland meadow edge moving neatly cut timber logs.'
+  ),
+  sawmill_crew: makePreset(
+    'Auto na zvoz dreva priváža kmene na pílu a vysokozdvižný vozík ukladá narezané dosky.',
+    'Timber logging truck delivering pine logs to a sunlit wooden sawmill while an orange forklift stacks fresh pale lumber boards.'
+  ),
+  foundation_pour: makePreset(
+    'Bager dokončuje výkop základových pásov a domiešavač do nich vylieva prvý betón.',
+    'Yellow excavator finishing clean foundation trenches while a striped concrete mixer truck pours fresh concrete into the forms beside it.'
+  ),
+
+  // === 15 ZLATÝCH KARIET ČIAT (★★★, 3 stroje) ===
+  heavy_trio: makePreset(
+    'Mohutný pásový bager, čelný nakladač a veľký sklápač spolu pracujú na veľkom stavenisku.',
+    'Heroic heavy construction trio on a grand sunlit site: tracked yellow excavator, articulated wheel loader, and big orange tipper dump truck working in harmony.'
+  ),
+  foundation_team: makePreset(
+    'Domiešavač, sklápač a pásový bager spoločne budujú pevné základy veľkej stavby.',
+    'Complete foundation crew in golden sunlight: concrete mixer truck pouring footings, tipper truck hauling gravel, and tracked excavator digging beside timber forms.'
+  ),
+  highway_pavers: makePreset(
+    'Finišer kladie široký asfalt, sklápač ho zásobuje a cestný valec uhládza novú diaľnicu.',
+    'Grand highway paving trio: dump truck feeding an asphalt paver laying wide fresh pavement while a yellow road roller compacts the lane across green valleys.'
+  ),
+  tower_assembly: makePreset(
+    'Autožeriav dvíha oceľový diel z kamiónu a vysokozdvižná plošina pomáha pri montáži vo výške.',
+    'Tall mobile crane lifting a beam off a flatbed truck while a blue aerial boom lift assists workers high on a sunlit timber-and-steel tower frame.'
+  ),
+  alpine_rescue: makePreset(
+    'Snežný pluh, červený ratrak a sklápač spolu otvárajú zasneženú horskú cestu v Alpách.',
+    'Alpine winter service trio in crisp sunshine: orange snowplow clearing the pass, red snowcat grooming the slope above, and dump truck hauling snow along pine ridges.'
+  ),
+  urban_care: makePreset(
+    'Smetiarske auto, zametacie auto a zdvíhacia plošina spolu skrášľujú slnečné mestské námestie.',
+    'Cheerful municipal care trio in a bright European town square: green garbage truck, orange-white street sweeper, and blue aerial lift decorating street lamps.'
+  ),
+  grain_harvest: makePreset(
+    'Kombajn, zelený traktor a veľký sklápač v plnom nasadení na rozľahlom zlatom poli.',
+    'Grand summer harvest campaign: combine harvester reaping golden wheat, green farm tractor towing a trailer, and tipper truck loading grain beneath warm sunny skies.'
+  ),
+  deep_forest: makePreset(
+    'Lesný traktor, auto na zvoz dreva a poľný traktor na horskej ceste v hlbokom smrekovom lese.',
+    'Deep alpine forestry expedition: forwarder tractor loading logs onto a timber logging truck with a sturdy green tractor assisting along a sunlit pine mountain trail.'
+  ),
+  structural_build: makePreset(
+    'Žeriav, domiešavač a vysokozdvižný vozík spolu stavajú poschodia novej modernej budovy.',
+    'Bustling structural building trio: tall mobile crane hoisting steel, striped concrete mixer truck pouring concrete, and orange forklift moving brick pallets in sunny light.'
+  ),
+  highway_base: makePreset(
+    'Bager, čelný nakladač a cestný valec budujú vysoký štrkový násyp novej diaľnice.',
+    'Earthworks highway base trio: tracked excavator cutting the embankment, wheel loader spreading gravel layers, and yellow roller compacting the wide sunlit roadbed.'
+  ),
+  logistics_yard: makePreset(
+    'Kamión s rukou, vysokozdvižný vozík a čelný nakladač organizujú rušný stavebný dvor.',
+    'Busy sunny logistics yard trio: flatbed crane truck unloading pallets, orange forklift stacking crates, and yellow wheel loader scooping sand piles.'
+  ),
+  spring_roads: makePreset(
+    'Pluh s radlicou, zametacie auto a cestný valec na jar čistia a opravujú cesty po zime.',
+    'Spring road renewal trio in bright morning sun: municipal plow truck clearing gravel, compact street sweeper brushing the curb, and road roller smoothing fresh tarmac.'
+  ),
+  modern_sawmill: makePreset(
+    'Auto na zvoz dreva, vysokozdvižný vozík a čelný nakladač na slnečnej modernej píle.',
+    'Modern sunlit timber sawmill trio: logging truck arriving with pine trunks, orange forklift stacking cut boards, and wheel loader moving woodchips.'
+  ),
+  sorting_center: makePreset(
+    'Smetiarske auto, vysokozdvižný vozík a valníkový kamión v čistom recyklačnom centre.',
+    'Clean modern sorting center trio: green refuse truck unloading recyclables, forklift organizing neat bales, and flatbed truck ready for transport in bright daylight.'
+  ),
+  farm_estate: makePreset(
+    'Kombajn, traktor a čelný nakladač pracujú spolu na veľkom slnečnom hospodárskom dvore.',
+    'Bustling countryside farm estate trio: golden combine harvester in the field edge, green tractor with wagon, and wheel loader stacking hay bales by a red timber barn.'
+  ),
 
   // === 5 TROFEJNÝCH PEČATÍ ===
-  'prvy-ulovok': Object.freeze({
-    shortScene:
-      'Zlatý fotoaparát a prvý malý žltý bager stojaci na slnečnom podstavci s vavrínovým vencom.',
-    fullPrompt: `Charming emblem scene of a proud gleaming yellow mini excavator parked on a sunlit cobblestone pedestal surrounded by golden laurel leaves and warm sparkles, joyful first-discovery badge composition. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'flotila-znacky': Object.freeze({
-    shortScene:
-      'Štyri zladené pracovné stroje rovnakej značky zaparkované v úhľadnom polkruhu pred drevenou garážou.',
-    fullPrompt: `Proud matching fleet of four coordinated yellow construction machines (excavator, loader, dump truck, roller) parked neatly in a sunny semicircle in front of a wooden timber garage with fluttering pennants. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'kral-jednej-znacky': Object.freeze({
-    shortScene:
-      'Zlatá koruna nad veľkou prehliadkou ôsmich zladených ťažkých strojov v slnečnom depe.',
-    fullPrompt: `Majestic sunlit equipment yard showcasing a grand lineup of eight matching heavy machinery vehicles arranged in formation beneath a glowing golden crown motif in the clouds, celebratory watercolor scene. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'prieskumnik-okolia': Object.freeze({
-    shortScene:
-      'Akvarelová mapa krajiny s cestami, kopcami, zlatým kompasom a drobnými strojmi na rôznych miestach.',
-    fullPrompt: `Whimsical illustrated explorer map of rolling Slovak hills, winding country roads, meadows, and villages with a gleaming brass compass rose in the foreground and tiny construction vehicles spotted across scenic locations. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'velky-sef-garaze': Object.freeze({
-    shortScene:
-      'Veľká slnečná garáž plná rôznorodých stavebných, poľnohospodárskych a lesných strojov so zlatou prilbou.',
-    fullPrompt: `Grand bustling storybook machine garage courtyard with open wooden barn doors showcasing a diverse collection of construction, agricultural, forestry, and municipal vehicles together beneath a shining golden builder's helmet crest. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
+  'prvy-ulovok': makePreset(
+    'Zlatý fotoaparát a prvý malý žltý bager stojaci na slnečnom podstavci s vavrínovým vencom.',
+    'Charming emblem scene of a gleaming yellow mini excavator parked on a sunlit cobblestone pedestal surrounded by golden laurel leaves and warm sparkles.'
+  ),
+  'flotila-znacky': makePreset(
+    'Štyri zladené pracovné stroje rovnakej značky zaparkované v úhľadnom polkruhu pred drevenou garážou.',
+    'Proud matching fleet of four coordinated yellow construction machines parked neatly in a sunny semicircle in front of a wooden timber garage with pennants.'
+  ),
+  'kral-jednej-znacky': makePreset(
+    'Zlatá koruna nad veľkou prehliadkou ôsmich zladených ťažkých strojov v slnečnom depe.',
+    'Majestic sunlit equipment yard showcasing a grand lineup of eight matching heavy machinery vehicles arranged in formation beneath a glowing golden crown motif.'
+  ),
+  'prieskumnik-okolia': makePreset(
+    'Akvarelová mapa krajiny s cestami, kopcami, zlatým kompasom a drobnými strojmi na rôznych miestach.',
+    'Whimsical illustrated explorer map of rolling hills, winding country roads, meadows, and villages with a gleaming brass compass rose and tiny construction vehicles.'
+  ),
+  'velky-sef-garaze': makePreset(
+    'Veľká slnečná garáž plná rôznorodých stavebných, poľnohospodárskych a lesných strojov so zlatou prilbou.',
+    'Grand bustling storybook machine garage courtyard with open wooden barn doors showcasing construction, agricultural, forestry, and municipal vehicles beneath a golden helmet crest.'
+  ),
 
   // === 9 STAVIEB ===
-  'detske-ihrisko': Object.freeze({
-    shortScene:
-      'Slnečné drevené detské ihrisko s pieskoviskom, šmykľavkou, hojdačkami a malým bagrom dokončujúcim chodník.',
-    fullPrompt: `Joyful sunny neighborhood children's playground with a bright wooden slide, swing set, sandbox with toy bucket, freshly planted trees, and friendly construction crew finishing the garden path. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'rodinny-dom': Object.freeze({
-    shortScene:
-      'Útulný rodinný domček s červenou škridlovou strechou, novou príjazdovou cestou a záhradou.',
-    fullPrompt: `Cozy newly built European family house with warm cream walls, terracotta tiled roof, wooden pergola, freshly poured concrete driveway, blooming garden beds, and sunny blue sky. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'dedinska-farma': Object.freeze({
-    shortScene:
-      'Veľká drevená stodola, slnečné obilné polia, balíky slamy a lesný okraj za farmou.',
-    fullPrompt: `Idyllic countryside family farm with a big red-and-timber barn, stone courtyard, golden hay bales in the sunlit fields, wooden fence, orchard trees, and forested hills behind. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'mestska-ulica': Object.freeze({
-    shortScene:
-      'Čistá farebná mestská ulica s novým asfaltom, lampami, stromoradím a farebnými domčekmi.',
-    fullPrompt: `Lively freshly paved European town street lined with pastel storybook facades, clean sidewalks, ornate street lamps, young green avenue trees, and crisp white crosswalk markings in warm morning sun. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'nova-dialnica': Object.freeze({
-    shortScene:
-      'Široká moderná štvorprúdová diaľnica s elegantným mostom ponad zelené údolie.',
-    fullPrompt: `Sweeping brand-new four-lane highway curving gracefully across a picturesque green valley on a clean concrete viaduct bridge, fresh white lane markings, guardrails, and distant blue mountain peaks. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'horske-stredisko': Object.freeze({
-    shortScene:
-      'Zasnežené alpské stredisko s drevenými chatami, lanovkou a upravenými zjazdovkami.',
-    fullPrompt: `Enchanting sunny alpine ski resort with cozy timber chalets, glowing warm windows, gondola cable car rising up snowy pine-covered slopes, and freshly groomed ski trails under crisp winter sky. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  mrakodrap: Object.freeze({
-    shortScene:
-      'Vysoký moderný presklený mrakodrap s architektonickými terasami a záhradami v centre mesta.',
-    fullPrompt: `Soaring sunlit contemporary skyscraper with warm sandstone-and-glass facade, lush rooftop sky gardens, wide pedestrian plaza with fountains below, and soft golden clouds floating past its crown. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'horsky-tunel-a-priehrada': Object.freeze({
-    shortScene:
-      'Impozantná klenutá priehrada s tyrkysovou vodou a kamenný portál horského tunela v skalách.',
-    fullPrompt: `Monumental arched hydroelectric dam holding back a sparkling turquoise alpine reservoir alongside a grand arched mountain highway tunnel carved into rugged sunlit granite cliffs surrounded by evergreens. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
-  'velka-metropola': Object.freeze({
-    shortScene:
-      'Panoráma žiarivého mesta budúcnosti s mostami, zelenými parkami, vežami a čistými bulvármi.',
-    fullPrompt: `Breathtaking panoramic storybook metropolis of the future bathed in golden sunrise light: graceful suspension bridges, green riverside parks, gleaming towers, bustling tidy boulevards, and mountains on the horizon. ${WATERCOLOR_STYLE_ANCHOR}`,
-  }),
+  'detske-ihrisko': makePreset(
+    'Slnečné drevené detské ihrisko s pieskoviskom, šmykľavkou, hojdačkami a malým bagrom dokončujúcim chodník.',
+    "Joyful sunny neighborhood children's playground with a bright wooden slide, swing set, sandbox, freshly planted trees, and friendly construction crew finishing the garden path."
+  ),
+  'rodinny-dom': makePreset(
+    'Útulný rodinný domček s červenou škridlovou strechou, novou príjazdovou cestou a záhradou.',
+    'Cozy newly built European family house with warm cream walls, terracotta tiled roof, wooden pergola, freshly poured driveway, blooming garden beds, and sunny blue sky.'
+  ),
+  'dedinska-farma': makePreset(
+    'Veľká drevená stodola, slnečné obilné polia, balíky slamy a lesný okraj za farmou.',
+    'Idyllic countryside family farm with a big red-and-timber barn, stone courtyard, golden hay bales in sunlit fields, wooden fence, orchard trees, and forested hills.'
+  ),
+  'mestska-ulica': makePreset(
+    'Čistá farebná mestská ulica s novým asfaltom, lampami, stromoradím a farebnými domčekmi.',
+    'Lively freshly paved European town street lined with pastel storybook facades, clean sidewalks, ornate street lamps, young green avenue trees, and white crosswalk markings.'
+  ),
+  'nova-dialnica': makePreset(
+    'Široká moderná štvorprúdová diaľnica s elegantným mostom ponad zelené údolie.',
+    'Sweeping brand-new four-lane highway curving gracefully across a picturesque green valley on a clean concrete viaduct bridge with distant blue mountain peaks.'
+  ),
+  'horske-stredisko': makePreset(
+    'Zasnežené alpské stredisko s drevenými chatami, lanovkou a upravenými zjazdovkami.',
+    'Enchanting sunny alpine ski resort with cozy timber chalets, glowing warm windows, gondola cable car rising up snowy pine-covered slopes, and freshly groomed ski trails.'
+  ),
+  mrakodrap: makePreset(
+    'Vysoký moderný presklený mrakodrap s architektonickými terasami a záhradami v centre mesta.',
+    'Soaring sunlit contemporary skyscraper with warm sandstone-and-glass facade, lush rooftop sky gardens, wide pedestrian plaza with fountains below, and soft golden clouds.'
+  ),
+  'horsky-tunel-a-priehrada': makePreset(
+    'Impozantná klenutá priehrada s tyrkysovou vodou a kamenný portál horského tunela v skalách.',
+    'Monumental arched hydroelectric dam holding back a sparkling turquoise alpine reservoir alongside a grand arched mountain highway tunnel carved into sunlit granite cliffs.'
+  ),
+  'velka-metropola': makePreset(
+    'Panoráma žiarivého mesta budúcnosti s mostami, zelenými parkami, vežami a čistými bulvármi.',
+    'Breathtaking panoramic storybook metropolis of the future bathed in golden sunrise light: suspension bridges, green riverside parks, gleaming towers, and tidy boulevards.'
+  ),
 });
 
 function normalizePathKey(rawPath) {
@@ -198,9 +373,9 @@ export function slugifyStudioId(rawText) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return base || 'novy-navrh';
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return base || 'novy_navrh';
 }
 
 export function getExpectedArtFolderForKind(kind) {
@@ -233,6 +408,14 @@ export function buildDefaultPromptsForDraft(draft = {}) {
       fullPrompt: `Celebratory collectible trophy emblem scene for "${name}" (${shortScene}), golden laurel accents and glowing warm highlights. ${WATERCOLOR_STYLE_ANCHOR}`,
     };
   }
+  if (kind === 'machine') {
+    const shortScene =
+      desc || `Hrdinský portrét stroja „${name}“ v akcii na slnečnom pracovisku.`;
+    return {
+      shortScene,
+      fullPrompt: `Heroic single working machine portrait for "${name}": ${shortScene} Clear silhouette in warm morning light. ${WATERCOLOR_STYLE_ANCHOR}`,
+    };
+  }
   const shortScene =
     desc ||
     (slotLabels
@@ -249,7 +432,7 @@ export function normalizeCustomDraft(raw, categories = []) {
   const name = String(raw.name || '').trim();
   if (!name) return null;
 
-  const allowedKinds = new Set(['crew', 'trophy', 'building']);
+  const allowedKinds = new Set(['machine', 'crew', 'trophy', 'building']);
   const draftKind = allowedKinds.has(raw.draftKind)
     ? raw.draftKind
     : allowedKinds.has(raw.kind) && raw.kind !== 'draft'
@@ -258,21 +441,23 @@ export function normalizeCustomDraft(raw, categories = []) {
 
   const id =
     typeof raw.id === 'string' && raw.id.trim()
-      ? slugifyStudioId(raw.id)
-      : `draft-${slugifyStudioId(name)}`;
+      ? raw.id.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_')
+      : `draft_${slugifyStudioId(name)}`;
 
   const rarity = ['bronze', 'silver', 'gold', 'diamond'].includes(
     String(raw.rarity || '').toLowerCase()
   )
     ? String(raw.rarity).toLowerCase()
-    : 'bronze';
+    : draftKind === 'machine'
+    ? 'bronze'
+    : 'silver';
 
   const folder = getExpectedArtFolderForKind(draftKind);
   const rawArt = normalizePathKey(raw.expectedArtPath || raw.art || '');
   const expectedArtPath =
     rawArt && rawArt.startsWith('/cards/')
       ? rawArt
-      : `/cards/${folder}/${id.replace(/^draft-/, '').replace(/-/g, '_')}.webp`;
+      : `/cards/${folder}/${id.replace(/^draft[_-]/, '').replace(/-/g, '_')}.webp`;
 
   const catById = new Map(
     (Array.isArray(categories) ? categories : []).map((c) => [c.icon, c])
@@ -284,10 +469,10 @@ export function normalizeCustomDraft(raw, categories = []) {
       if (typeof slot === 'string') {
         const subMeta = catById.get(slot);
         return {
-          id: subMeta ? slugifyStudioId(subMeta.name) : `slot-${idx + 1}`,
+          id: subMeta ? slugifyStudioId(subMeta.name) : `slot_${idx + 1}`,
           label: subMeta?.name || slot,
           subcategoryIds: [slot],
-          medallion: `/cards/medallions/${slugifyStudioId(subMeta?.name || slot)}.png`,
+          medallion: `/cards/medallions/${slugifyStudioId(subMeta?.name || slot).replace(/_/g, '-')}.png`,
         };
       }
       if (!slot || typeof slot !== 'object') return null;
@@ -299,7 +484,7 @@ export function normalizeCustomDraft(raw, categories = []) {
         String(slot.label || '').trim() || firstMeta?.name || `Slot ${idx + 1}`;
       const medPath =
         normalizePathKey(slot.medallion || '') ||
-        `/cards/medallions/${slugifyStudioId(label)}.png`;
+        `/cards/medallions/${slugifyStudioId(label).replace(/_/g, '-')}.png`;
       return {
         id: String(slot.id || '').trim() || slugifyStudioId(label),
         label,
@@ -313,7 +498,15 @@ export function normalizeCustomDraft(raw, categories = []) {
     id,
     name,
     draftKind,
-    emoji: String(raw.emoji || '').trim() || (draftKind === 'building' ? '🏗️' : draftKind === 'trophy' ? '🏅' : '🃏'),
+    emoji:
+      String(raw.emoji || '').trim() ||
+      (draftKind === 'building'
+        ? '🏗️'
+        : draftKind === 'trophy'
+        ? '🏅'
+        : draftKind === 'machine'
+        ? '🚜'
+        : '🃏'),
     rarity,
     description: String(raw.description || '').trim(),
     expectedArtPath,
@@ -350,13 +543,11 @@ function normalizeManifestFiles(fileManifest) {
 }
 
 /**
- * Spojí existujúce karty čiat, trofeje, stavby a vlastné návrhy so živým manifestom
- * súborov v `public/cards/` a vyhodnotí:
- * - `inCode`, `artExists`, `artFileInfo`, `missingMedallions`,
- * - `orphanFiles` (súbory v `public/cards/`, ktoré nie sú namapované na žiadnu kartu ani rámik),
- * - súhrnné štatistiky pre horný panel Štúdia.
+ * Spojí všetkých 58 kariet (18 bronzových kariet strojov + 40 strieborných/zlatých čiat),
+ * trofeje, stavby a vlastné návrhy so živým manifestom súborov v `public/cards/`.
  */
 export function buildStudioItems({
+  machineCards = [],
   crewCards = [],
   trophyCards = [],
   buildings = [],
@@ -370,7 +561,6 @@ export function buildStudioItems({
   const overrides =
     promptOverrides && typeof promptOverrides === 'object' ? promptOverrides : {};
 
-  // Všetky cesty súborov skutočne referencované v kóde (karty, medailóny, rámiky)
   const referencedInCodePaths = new Set([
     ...Object.values(CARD_FRAME_BY_RARITY).map(normalizePathKey),
     normalizePathKey(MEDALLION_RING_PATH),
@@ -406,10 +596,10 @@ export function buildStudioItems({
     };
   };
 
-  // 1. Karty čiat z src/cards.js
-  for (const card of Array.isArray(crewCards) ? crewCards : []) {
-    if (!card?.id) continue;
+  const pushCardRecord = (card, explicitKind) => {
+    if (!card?.id || existingCodeIds.has(card.id)) return;
     existingCodeIds.add(card.id);
+    const kind = explicitKind || (card.kind === 'machine' ? 'machine' : 'crew');
     const expectedArtPath = normalizePathKey(
       card.art || `/cards/art/${card.id.replace(/-/g, '_')}.webp`
     );
@@ -437,16 +627,17 @@ export function buildStudioItems({
 
     const prompts = resolvePrompts(
       card.id,
-      buildDefaultPromptsForDraft({ ...card, kind: 'crew' })
+      buildDefaultPromptsForDraft({ ...card, kind })
     );
 
     items.push({
       id: card.id,
-      kind: 'crew',
-      draftKind: 'crew',
+      kind,
+      draftKind: kind,
       name: card.name,
-      emoji: card.emoji || '🃏',
-      rarity: card.rarity || 'bronze',
+      emoji: card.emoji || (kind === 'machine' ? '🚜' : '🃏'),
+      rarity: card.rarity || (kind === 'machine' ? 'bronze' : 'silver'),
+      locksMachines: kind === 'machine' ? false : card.locksMachines !== false,
       description: card.description || '',
       inCode: true,
       expectedArtPath,
@@ -459,11 +650,21 @@ export function buildStudioItems({
       status: artExists && missingMedallions.length === 0 ? 'ready' : 'missing_art',
       ...prompts,
     });
+  };
+
+  // 1. 18 bronzových kariet strojov (Prvé úlovky ★)
+  for (const card of Array.isArray(machineCards) ? machineCards : []) {
+    pushCardRecord(card, 'machine');
   }
 
-  // 2. Trofejné pečate z src/cards.js
+  // 2. 40 strieborných & zlatých kariet čiat (★★ / ★★★)
+  for (const card of Array.isArray(crewCards) ? crewCards : []) {
+    pushCardRecord(card, card.kind === 'machine' ? 'machine' : 'crew');
+  }
+
+  // 3. 5 trofejných pečatí
   for (const trophy of Array.isArray(trophyCards) ? trophyCards : []) {
-    if (!trophy?.id) continue;
+    if (!trophy?.id || existingCodeIds.has(trophy.id)) continue;
     existingCodeIds.add(trophy.id);
     const expectedArtPath = normalizePathKey(
       trophy.art || `/cards/trophies/${trophy.id.replace(/-/g, '_')}.webp`
@@ -484,6 +685,7 @@ export function buildStudioItems({
       name: trophy.name,
       emoji: trophy.emoji || '🏅',
       rarity: trophy.rarity || 'diamond',
+      locksMachines: false,
       description: trophy.description || '',
       target: trophy.target || null,
       inCode: true,
@@ -499,9 +701,9 @@ export function buildStudioItems({
     });
   }
 
-  // 3. Stavby z src/buildings.js
+  // 4. 9 stavieb
   for (const building of Array.isArray(buildings) ? buildings : []) {
-    if (!building?.id) continue;
+    if (!building?.id || existingCodeIds.has(building.id)) continue;
     existingCodeIds.add(building.id);
     const expectedArtPath = normalizePathKey(
       building.art || `/cards/buildings/${building.id.replace(/-/g, '_')}.webp`
@@ -524,6 +726,7 @@ export function buildStudioItems({
       rarity: building.tier >= 7 ? 'gold' : building.tier >= 4 ? 'silver' : 'bronze',
       tier: building.tier || 1,
       freeSlotsBonus: building.freeSlotsBonus || 0,
+      locksMachines: false,
       description: building.description || '',
       inCode: true,
       expectedArtPath,
@@ -540,7 +743,7 @@ export function buildStudioItems({
     });
   }
 
-  // 4. Vlastné nezaradené návrhy z localStorage (preskočíme len ak už rovnaké ID existuje v kóde)
+  // 5. Vlastné nezaradené návrhy z localStorage
   for (const rawDraft of Array.isArray(customDrafts) ? customDrafts : []) {
     const draft = normalizeCustomDraft(rawDraft, categories);
     if (!draft || existingCodeIds.has(draft.id)) continue;
@@ -576,6 +779,7 @@ export function buildStudioItems({
       name: draft.name,
       emoji: draft.emoji,
       rarity: draft.rarity,
+      locksMachines: draft.draftKind === 'crew',
       description: draft.description,
       inCode: false,
       expectedArtPath: draft.expectedArtPath,
@@ -592,10 +796,8 @@ export function buildStudioItems({
     });
   }
 
-  // Nepoužité (orphan) súbory v public/cards/, ktoré nie sú namapované na žiadnu kartu ani rámik v kóde
   const orphanFiles = manifestFiles.filter((f) => !referencedInCodePaths.has(f.path));
 
-  // Prehľad rámikov
   const frames = [
     ...Object.entries(CARD_FRAME_BY_RARITY).map(([rarity, framePath]) => {
       const clean = normalizePathKey(framePath);
@@ -641,6 +843,7 @@ export function buildStudioItems({
     missingMedallionsList: [...missingMedallionsSet],
     orphanCount: orphanFiles.length,
     countsByKind: {
+      machine: items.filter((i) => i.kind === 'machine').length,
       crew: items.filter((i) => i.kind === 'crew').length,
       trophy: items.filter((i) => i.kind === 'trophy').length,
       building: items.filter((i) => i.kind === 'building').length,
@@ -656,10 +859,6 @@ export function buildStudioItems({
   };
 }
 
-/**
- * Vygeneruje presný technický prompt pre Antigravity na základe vybraných kariet a typu akcie.
- * Vždy obsahuje záväznú poznámku o ochrane `api/identify.js` a povinnom spustení testov + buildu.
- */
 export function generateAntigravityPrompt(
   selectedItems = [],
   actionType = 'add_drafts_to_code',
@@ -670,7 +869,7 @@ export function generateAntigravityPrompt(
 
   const actionHeaders = {
     add_drafts_to_code:
-      'Pridaj nasledujúce nové návrhy kariet do projektu Garáž strojov (`src/cards.js`, prípadne `src/buildings.js`) v modeli unikátnych kariet 1× bez duplikátov:',
+      'Pridaj nasledujúce nové návrhy kariet do projektu Garáž strojov (`src/cards.js`, prípadne `src/buildings.js`) v 58-kartovom systéme (bronzové bez zamykania, strieborné/zlaté s prísnym 1:1 zamykaním a prioritou gold → silver):',
     audit_missing_assets:
       'Skontroluj chýbajúce grafické podklady a nepoužité súbory v `public/cards/` pre projekt Garáž strojov a navrhni / vykonaj ich čisté zosúladenie s kódom:',
     prepare_phase_2b:
@@ -687,8 +886,10 @@ export function generateAntigravityPrompt(
   } else {
     list.forEach((item, idx) => {
       const kindLabel =
-        item.kind === 'crew'
-          ? 'Čata'
+        item.kind === 'machine'
+          ? 'Karta stroja (Bronz ★)'
+          : item.kind === 'crew'
+          ? 'Čata (★★/★★★)'
           : item.kind === 'trophy'
           ? 'Trofej'
           : item.kind === 'building'
@@ -736,8 +937,8 @@ export function generateAntigravityPrompt(
 
   lines.push('');
   lines.push('**Povinné pravidlá projektu (NIKDY neporušiť):**');
-  lines.push('- Nijako neupravuj `api/identify.js` (zachovaj zákaz `firebase-admin`, iba REST API + `jose`, pri `gemini-4-neon` povinne `thinkingConfig: { thinkingLevel: \'low\' }` a `maxOutputTokens >= 4096`).');
-  lines.push('- Zachovaj všetky texty v UI v slovenčine a model unikátnych kariet čiat (max. 1× na `cardId`, striktné zamykanie strojov 1:1).');
+  lines.push("- Nijako neupravuj `api/identify.js` (zachovaj zákaz `firebase-admin`, iba REST API + `jose`, pri `gemini-4-neon` povinne `thinkingConfig: { thinkingLevel: 'low' }` a `maxOutputTokens >= 4096`).");
+  lines.push('- Zachovaj všetky texty v UI v slovenčine, bronzové karty strojov bez zamykania a strieborné/zlaté čaty s prísnym 1:1 zamykaním v poradí `gold` → `silver`.');
   lines.push('- Doplň/aktualizuj unit testy v `tests/garage.test.js`, spusti `npm test` a `npm run build` a oprav prípadné chyby.');
 
   return lines.join('\n');
@@ -839,9 +1040,9 @@ export function parseStudioImportJson(rawText, categories = []) {
 
 export function exportStudioItemsMarkdown({ items = [], orphanFiles = [], summary = {} } = {}) {
   const lines = [
-    '# Štúdio kariet a promptov – Garáž strojov',
+    '# Štúdio kariet a promptov – Garáž strojov (58 kariet)',
     '',
-    `- **Karty v kóde:** ${summary.totalInCode ?? 0}`,
+    `- **Položky v kóde:** ${summary.totalInCode ?? 0}`,
     `- **Hotová grafika na disku:** ${summary.readyCount ?? 0} / ${summary.totalInCode ?? 0}`,
     `- **Chýbajúce obrázky:** ${summary.missingArtCount ?? 0}`,
     `- **Chýbajúce medailóny:** ${summary.missingMedallionsCount ?? 0}`,

@@ -113,11 +113,11 @@ import MachineGrid from './components/MachineGrid.jsx';
 import ParkingView from './components/ParkingView.jsx';
 import CardsView from './components/CardsView.jsx';
 import {
-  CREW_CARDS,
+  ALL_CARDS,
   autoPairFreeMachines,
   dissolveCrew,
   assignOrMoveMachineToCard,
-  summarizeCrewCardsForGarage,
+  summarizeAllCardsForGarage,
 } from './cards.js';
 import MachineDetailModal, {
   PhotoLightboxModal,
@@ -3792,9 +3792,9 @@ export default function App() {
 
   const unlockedCrewCardsCount = useMemo(
     () =>
-      summarizeCrewCardsForGarage(garageMachines, effectiveCrews, [], {
+      summarizeAllCardsForGarage(garageMachines, effectiveCrews, [], {
         autoPair: false,
-      }).filter((item) => item.count > 0).length,
+      }).unlockedTotalCount,
     [garageMachines, effectiveCrews]
   );
 
@@ -4131,7 +4131,7 @@ export default function App() {
         machines={garageMachines}
         parkedCount={parkedPhotos.length + yellowMachines.length}
         cardsCount={unlockedCrewCardsCount}
-        cardsTotal={CREW_CARDS.length}
+        cardsTotal={ALL_CARDS.length}
         isOnline={isOnline}
         onOpenGroup={handleOpenGroup}
         onOpenCards={handleOpenCards}
