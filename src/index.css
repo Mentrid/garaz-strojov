@@ -712,64 +712,327 @@
   height: 12.5cqw;
 }
 
-/* Náučná sekcia bronzovej karty („AKO POMÁHA A ČO DOKÁŽE“) — svetlý aj tmavý režim */
-.bronze-info-banner {
-  background-color: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(52, 211, 153, 0.35);
-  color: #6ee7b7;
+/* =========================================================
+   DETAIL KARTY — BENTO PÓDIUM, STAVOVÉ PILULKY A SCHOPNOSTI
+   ========================================================= */
+.card-status-pill--bronze-unlocked {
+  background-color: rgba(180, 118, 46, 0.24);
+  border: 1px solid rgba(217, 155, 76, 0.45);
+  color: #f5d098;
 }
 
-[data-theme='light'] .bronze-info-banner {
-  background-color: #ecfdf5;
-  border-color: #a7f3d0;
-  color: #065f46;
+[data-theme='light'] .card-status-pill--bronze-unlocked {
+  background-color: #f7e6cb;
+  border-color: rgba(180, 118, 46, 0.42);
+  color: #6e4114;
 }
 
-.bronze-help-card {
-  background: linear-gradient(180deg, rgba(58, 48, 34, 0.72) 0%, rgba(44, 37, 28, 0.78) 100%);
-  border: 1px solid rgba(217, 170, 82, 0.28);
-  color: #f6efe2;
+.card-status-pill--silver-unlocked {
+  background-color: rgba(148, 163, 184, 0.22);
+  border: 1px solid rgba(203, 213, 225, 0.4);
+  color: #e2e8f0;
 }
 
-[data-theme='light'] .bronze-help-card {
-  background: linear-gradient(180deg, #fdf8ec 0%, #f6ebd5 100%);
-  border-color: rgba(186, 141, 61, 0.36);
-  color: #2c241c;
+[data-theme='light'] .card-status-pill--silver-unlocked {
+  background-color: #eef2f7;
+  border-color: rgba(100, 116, 139, 0.35);
+  color: #334155;
 }
 
-.bronze-capability-row {
-  background-color: rgba(30, 41, 59, 0.68);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  color: #f1f5f9;
+.card-status-pill--gold-unlocked {
+  background-color: rgba(234, 179, 8, 0.22);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fde68a;
 }
 
-[data-theme='light'] .bronze-capability-row {
-  background-color: #fffdf8;
-  border-color: rgba(186, 141, 61, 0.26);
-  color: #1e293b;
-}
-
-.bronze-capability-badge {
-  background-color: rgba(217, 119, 6, 0.22);
-  border: 1px solid rgba(251, 191, 36, 0.42);
-  color: #fcd34d;
-}
-
-[data-theme='light'] .bronze-capability-badge {
+[data-theme='light'] .card-status-pill--gold-unlocked {
   background-color: #fef3c7;
-  border-color: #f59e0b;
+  border-color: rgba(217, 119, 6, 0.4);
   color: #92400e;
+}
+
+.card-status-pill--locked {
+  background-color: rgba(51, 65, 85, 0.52);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+}
+
+[data-theme='light'] .card-status-pill--locked {
+  background-color: #f0ece4;
+  border-color: rgba(148, 163, 184, 0.36);
+  color: #64748b;
 }
 
 .bronze-garage-count-pill {
   background-color: rgba(148, 163, 184, 0.14);
   border: 1px solid rgba(148, 163, 184, 0.28);
-  color: #cbd5e1;
+  color: #e2e8f0;
 }
 
 [data-theme='light'] .bronze-garage-count-pill {
-  background-color: #f5efe2;
-  border-color: rgba(168, 146, 114, 0.34);
+  background-color: #f6f0e4;
+  border-color: rgba(168, 146, 114, 0.36);
   color: #475569;
 }
 
+/* Pódium pre zberateľskú kartu (Hero Showcase) */
+.card-detail-podium {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 0 8px;
+}
+
+.card-podium-glow {
+  position: absolute;
+  inset: -6px 8px;
+  border-radius: 9999px;
+  pointer-events: none;
+  filter: blur(18px);
+  opacity: 0.78;
+}
+
+.card-podium-glow--bronze {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(235, 168, 72, 0.44) 0%,
+    rgba(196, 120, 44, 0.22) 45%,
+    transparent 74%
+  );
+}
+
+.card-podium-glow--silver {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(186, 212, 240, 0.38) 0%,
+    rgba(125, 152, 186, 0.18) 48%,
+    transparent 74%
+  );
+}
+
+.card-podium-glow--gold {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(250, 204, 21, 0.44) 0%,
+    rgba(217, 119, 6, 0.22) 46%,
+    transparent 74%
+  );
+}
+
+.card-podium-glow--locked {
+  opacity: 0.3;
+  filter: blur(18px) saturate(0.35);
+}
+
+.card-podium-rays {
+  position: absolute;
+  width: 260px;
+  height: 260px;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(251, 191, 36, 0.16) 0deg 12deg,
+    transparent 12deg 30deg
+  );
+  -webkit-mask-image: radial-gradient(circle, rgba(0, 0, 0, 0.85) 16%, transparent 70%);
+  mask-image: radial-gradient(circle, rgba(0, 0, 0, 0.85) 16%, transparent 70%);
+}
+
+.card-podium-rays--silver {
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(203, 213, 225, 0.16) 0deg 12deg,
+    transparent 12deg 30deg
+  );
+}
+
+.card-podium-rays--locked {
+  opacity: 0.28;
+}
+
+@keyframes cardPodiumReveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94) rotate(-3deg);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(-1.5deg);
+  }
+}
+
+.card-podium-tilt {
+  position: relative;
+  z-index: 1;
+  transform: rotate(-1.5deg);
+  animation: cardPodiumReveal 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.card-podium-tilt:hover,
+.card-podium-tilt:active {
+  transform: rotate(0deg) scale(1.02);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-podium-tilt {
+    animation: none;
+  }
+}
+
+/* Mätovo-zelená kompaktná pilulka nezamykania */
+.bronze-unlock-pill {
+  background-color: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  color: #6ee7b7;
+}
+
+[data-theme='light'] .bronze-unlock-pill {
+  background-color: #e8f8f0;
+  border-color: #86efac;
+  color: #047857;
+}
+
+/* Príbehová Bento karta s hrubším ľavým farebným lemom */
+.bronze-story-card {
+  background: linear-gradient(135deg, rgba(64, 49, 30, 0.82) 0%, rgba(45, 36, 26, 0.86) 100%);
+  border: 1px solid rgba(217, 170, 82, 0.26);
+  border-left: 4px solid #d99b4c;
+  color: #f7f1e6;
+}
+
+[data-theme='light'] .bronze-story-card {
+  background: linear-gradient(135deg, #fdf7ea 0%, #f6ead2 100%);
+  border-color: rgba(196, 148, 68, 0.32);
+  border-left: 4px solid #c27824;
+  color: #2b2118;
+}
+
+.bronze-story-icon-badge {
+  background-color: rgba(217, 155, 76, 0.2);
+  border: 1px solid rgba(245, 198, 124, 0.36);
+  color: #f8d294;
+}
+
+[data-theme='light'] .bronze-story-icon-badge {
+  background-color: #fffaf0;
+  border-color: rgba(194, 120, 36, 0.3);
+  color: #9a5514;
+}
+
+/* 3 farebné taktilné mini-karty schopností (jantárová, modrá, zelená) */
+.bronze-cap-card {
+  border-width: 1px;
+  border-style: solid;
+  border-bottom-width: 2.5px;
+  transition: transform 0.14s ease;
+}
+
+.bronze-cap-card-0 {
+  background-color: rgba(68, 48, 18, 0.72);
+  border-color: rgba(251, 191, 36, 0.26);
+  border-bottom-color: #b45309;
+  color: #fef3c7;
+}
+
+.bronze-cap-icon-0 {
+  background-color: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  color: #fcd34d;
+}
+
+[data-theme='light'] .bronze-cap-card-0 {
+  background-color: #fef7e6;
+  border-color: rgba(217, 119, 6, 0.24);
+  border-bottom-color: #e2a41f;
+  color: #1e293b;
+}
+
+[data-theme='light'] .bronze-cap-icon-0 {
+  background-color: #fde68a;
+  border-color: rgba(217, 119, 6, 0.28);
+  color: #92400e;
+}
+
+.bronze-cap-card-1 {
+  background-color: rgba(18, 48, 76, 0.74);
+  border-color: rgba(56, 189, 248, 0.26);
+  border-bottom-color: #0284c7;
+  color: #e0f2fe;
+}
+
+.bronze-cap-icon-1 {
+  background-color: rgba(56, 189, 248, 0.2);
+  border: 1px solid rgba(125, 211, 252, 0.36);
+  color: #7dd3fc;
+}
+
+[data-theme='light'] .bronze-cap-card-1 {
+  background-color: #edf7fe;
+  border-color: rgba(2, 132, 199, 0.22);
+  border-bottom-color: #46a3df;
+  color: #1e293b;
+}
+
+[data-theme='light'] .bronze-cap-icon-1 {
+  background-color: #bae6fd;
+  border-color: rgba(2, 132, 199, 0.26);
+  color: #0369a1;
+}
+
+.bronze-cap-card-2 {
+  background-color: rgba(18, 56, 39, 0.74);
+  border-color: rgba(74, 222, 128, 0.24);
+  border-bottom-color: #15803d;
+  color: #dcfce7;
+}
+
+.bronze-cap-icon-2 {
+  background-color: rgba(74, 222, 128, 0.18);
+  border: 1px solid rgba(134, 239, 172, 0.36);
+  color: #86efac;
+}
+
+[data-theme='light'] .bronze-cap-card-2 {
+  background-color: #ecf9f0;
+  border-color: rgba(22, 163, 74, 0.22);
+  border-bottom-color: #42ad6a;
+  color: #1e293b;
+}
+
+[data-theme='light'] .bronze-cap-icon-2 {
+  background-color: #bbf7d0;
+  border-color: rgba(22, 163, 74, 0.26);
+  color: #15803d;
+}
+
+/* Taktilné spodné pilulkové tlačidlo Zavrieť */
+.bento-modal-close-pill {
+  background-color: rgba(51, 65, 85, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-bottom: 2.5px solid rgba(15, 23, 42, 0.78);
+  color: #f8fafc;
+  transition: transform 0.12s ease, background-color 0.15s ease, border-bottom-width 0.12s ease;
+}
+
+.bento-modal-close-pill:hover {
+  background-color: rgba(71, 85, 105, 0.85);
+}
+
+.bento-modal-close-pill:active:not(:disabled) {
+  transform: translateY(1px);
+  border-bottom-width: 1px;
+}
+
+[data-theme='light'] .bento-modal-close-pill {
+  background-color: #f6f0e4;
+  border-color: rgba(168, 146, 114, 0.38);
+  border-bottom-color: rgba(146, 118, 78, 0.5);
+  color: #1e293b;
+}
+
+[data-theme='light'] .bento-modal-close-pill:hover {
+  background-color: #efe6d5;
+}

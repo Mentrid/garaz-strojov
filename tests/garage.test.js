@@ -10760,7 +10760,7 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live di
   assert.match(appSrc, /<CardsStudioView/);
 });
 
-test('71. Bronze card detail educational section: all 18 bronze MACHINE_CARDS have howItHelps and 3 capabilities, CardsView renders AKO POMÁHA A ČO DOKÁŽE for bronze while preserving silver/gold crew list', () => {
+test('71. Bronze card detail Bento showcase: all 18 bronze MACHINE_CARDS have howItHelps, 3 capabilities, storyIcon & 3 capabilityIcons backed by CardCapabilityIcons.jsx, and CardsView renders Bento modal while preserving silver/gold crew list', () => {
   assert.equal(MACHINE_CARDS.length, 18);
 
   const expectedIds = [
@@ -10788,6 +10788,19 @@ test('71. Bronze card detail educational section: all 18 bronze MACHINE_CARDS ha
     MACHINE_CARDS.map((c) => c.id),
     expectedIds
   );
+
+  // Extract all icon keys defined in src/components/CardCapabilityIcons.jsx
+  const iconsCompSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardCapabilityIcons.jsx'),
+    'utf8'
+  );
+  const definedIconKeys = new Set();
+  for (const match of iconsCompSrc.matchAll(
+    /^\s*(?:'([a-z0-9-]+)'|([a-z0-9]+)):\s*\(\)\s*=>/gm
+  )) {
+    definedIconKeys.add(match[1] || match[2]);
+  }
+  assert.ok(definedIconKeys.has('unlock'), 'CardCapabilityIcons.jsx must define unlock icon');
 
   for (const card of MACHINE_CARDS) {
     assert.equal(card.tier, 'bronze', `${card.id} must have tier === 'bronze'`);
@@ -10817,18 +10830,59 @@ test('71. Bronze card detail educational section: all 18 bronze MACHINE_CARDS ha
       uniqueCaps.add(cap.trim());
     }
     assert.equal(uniqueCaps.size, 3, `${card.id} capabilities must be distinct`);
+
+    // storyIcon & capabilityIcons validation
+    assert.equal(
+      typeof card.storyIcon,
+      'string',
+      `${card.id} must have string storyIcon`
+    );
+    assert.ok(
+      card.storyIcon.trim().length > 0,
+      `${card.id} must have non-empty storyIcon`
+    );
+    assert.ok(
+      definedIconKeys.has(card.storyIcon),
+      `${card.id} storyIcon "${card.storyIcon}" must exist in CardCapabilityIcons.jsx`
+    );
+    assert.ok(
+      Array.isArray(card.capabilityIcons),
+      `${card.id} must have capabilityIcons array`
+    );
+    assert.equal(
+      card.capabilityIcons.length,
+      3,
+      `${card.id} must have exactly 3 capabilityIcons`
+    );
+    for (const iconKey of card.capabilityIcons) {
+      assert.equal(
+        typeof iconKey,
+        'string',
+        `${card.id} capabilityIcon must be string`
+      );
+      assert.ok(
+        definedIconKeys.has(iconKey),
+        `${card.id} capabilityIcon "${iconKey}" must exist in CardCapabilityIcons.jsx`
+      );
+    }
   }
 
-  // Spot-check verbatim texts
+  // Spot-check verbatim texts & icon mappings
   const bagerCard = MACHINE_CARDS.find((c) => c.id === 'first_bager');
   assert.ok(bagerCard.howItHelps.includes('prvým pomocníkom pri každom výkope'));
   assert.ok(bagerCard.capabilities[1].includes('360°'));
+  assert.equal(bagerCard.storyIcon, 'hardhat');
+  assert.deepEqual([...bagerCard.capabilityIcons], ['bucket-dig', 'rotate-360', 'breaker-tool']);
 
   const ratrakCard = MACHINE_CARDS.find((c) => c.id === 'first_ratrak');
   assert.ok(ratrakCard.capabilities[2].includes('„menčester“'));
+  assert.equal(ratrakCard.storyIcon, 'snowflake');
+  assert.deepEqual([...ratrakCard.capabilityIcons], ['steep-tracks', 'snow-blade', 'corduroy-lines']);
 
   const zvozCard = MACHINE_CARDS.find((c) => c.id === 'first_zvoz_dreva');
   assert.ok(zvozCard.capabilities[1].includes('klanicami v tvare U'));
+  assert.equal(zvozCard.storyIcon, 'pine-tree');
+  assert.deepEqual([...zvozCard.capabilityIcons], ['crane-arm', 'u-stakes', 'forest-bridge']);
 
   // Silver and gold crew cards expose matching tier and remain intact
   for (const card of SILVER_CREW_CARDS) {
@@ -10838,20 +10892,29 @@ test('71. Bronze card detail educational section: all 18 bronze MACHINE_CARDS ha
     assert.equal(card.tier, 'gold');
   }
 
-  // Verify CardsView.jsx renders educational section for bronze and keeps crew locked machines for silver/gold
+  // Verify CardsView.jsx renders Bento bronze detail modal and preserves silver/gold crew list
   const cardsViewSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CardsView.jsx'),
     'utf8'
   );
-  assert.match(cardsViewSrc, /data-bronze-edu-section="true"/);
-  assert.match(cardsViewSrc, /Ako pomáha a čo dokáže/);
+  assert.match(cardsViewSrc, /import CardDetailIcon from '\.\/CardCapabilityIcons\.jsx'/);
+  assert.match(cardsViewSrc, /data-card-status-pill="true"/);
+  assert.match(cardsViewSrc, /data-card-detail-podium="true"/);
+  assert.match(cardsViewSrc, /card-podium-tilt/);
+  assert.match(cardsViewSrc, /V garáži:\s*\$\{matchedGarageCount\}×/);
+  assert.match(cardsViewSrc, /Zatiaľ 0×/);
+  assert.match(cardsViewSrc, /Voľný pre čaty • nezamyká sa/);
+  assert.match(cardsViewSrc, /bronze-story-card/);
+  assert.match(cardsViewSrc, /selectedItem\.card\.storyIcon/);
   assert.match(cardsViewSrc, /selectedItem\.card\.howItHelps/);
-  assert.match(cardsViewSrc, /selectedItem\.card\.capabilities/);
-  assert.match(cardsViewSrc, /V garáži:\s*\{selectedItem\.matchedMachines\.length\}×/);
-  assert.match(cardsViewSrc, /Prvý úlovok — tento stroj sa nezamyká/);
+  assert.match(cardsViewSrc, /Čo dokáže/);
+  assert.match(cardsViewSrc, /bronze-cap-card-\$\{colorIdx\}/);
+  assert.match(cardsViewSrc, /selectedItem\.card\.capabilityIcons/);
+  assert.match(cardsViewSrc, /bento-modal-close-pill/);
   assert.ok(
     !cardsViewSrc.includes('Tvoje stroje v tejto karte'),
     'Bronze cards must no longer show "Tvoje stroje v tejto karte"'
   );
   assert.match(cardsViewSrc, /Zamknuté stroje v tejto karte/);
 });
+

@@ -8,12 +8,13 @@ import {
 import { getBuildingById } from '../buildings.js';
 import { getSubcategoryMeta } from '../categories.js';
 import CollectibleCard from './CollectibleCard.jsx';
+import CardDetailIcon from './CardCapabilityIcons.jsx';
 
 const RARITY_LABELS = {
-  bronze: 'Bronzová karta stroja ★',
-  silver: 'Strieborná čata ★★',
-  gold: 'Zlatá čata ★★★',
-  diamond: 'Diamantová karta',
+  bronze: '★ Bronzová',
+  silver: '★★ Strieborná',
+  gold: '★★★ Zlatá',
+  diamond: '★★★★ Diamantová',
 };
 
 function formatBuildingLockLabel(assignedBuildingId) {
@@ -125,6 +126,27 @@ export default function CardsView({
   const activeCrewBuildingLabel = activeCrewLockedOnBuilding
     ? formatBuildingLockLabel(activeCrew.assignedBuildingId)
     : null;
+
+  const selectedTier = selectedItem
+    ? selectedItem.card.tier || selectedItem.card.rarity || 'bronze'
+    : 'bronze';
+  const isBronzeSelected = Boolean(
+    selectedItem && (selectedTier === 'bronze' || selectedItem.kind === 'machine')
+  );
+  const matchedGarageCount = selectedItem?.matchedMachines?.length || 0;
+  const selectedStatusPillClass = !selectedItem?.unlocked
+    ? 'card-status-pill--locked'
+    : selectedTier === 'gold'
+      ? 'card-status-pill--gold-unlocked'
+      : selectedTier === 'silver'
+        ? 'card-status-pill--silver-unlocked'
+        : 'card-status-pill--bronze-unlocked';
+  const selectedPodiumGlowClass =
+    selectedTier === 'gold'
+      ? 'card-podium-glow--gold'
+      : selectedTier === 'silver'
+        ? 'card-podium-glow--silver'
+        : 'card-podium-glow--bronze';
 
   return (
     <main
@@ -338,51 +360,103 @@ export default function CardsView({
           aria-label={`Detail karty ${selectedItem.card.name}`}
           data-card-detail-modal="true"
           onClick={closeCardModal}
-          className="absolute inset-0 z-50 bg-black/75 backdrop-blur-[3px] p-4 flex items-center justify-center"
+          className="absolute inset-0 z-50 bg-black/75 backdrop-blur-[4px] p-4 flex items-center justify-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[380px] max-h-[90dvh] overflow-y-auto no-scrollbar rounded-[24px] bg-surface border border-highest/90 p-4 shadow-2xl flex flex-col gap-3.5"
+            className="w-full max-w-[388px] max-h-[90dvh] overflow-y-auto no-scrollbar rounded-[26px] bg-surface border border-highest/90 p-4 shadow-2xl flex flex-col gap-3.5"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="m-0 text-[1.05rem] font-black text-heading truncate">
+            {/* Hlavička modalu: názov + 2 kompaktné pilulky + okrúhle tlačidlo × */}
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <h3 className="m-0 text-[1.12rem] font-black tracking-[-0.02em] text-heading leading-tight truncate">
                   {selectedItem.card.name}
                 </h3>
-                <p className="m-0 text-[0.74rem] font-bold text-muted">
-                  {RARITY_LABELS[selectedItem.card.rarity] || 'Karta'}
-                  {selectedItem.unlocked ? ' • Odomknutá' : ' • Náhľad'}
-                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span
+                    data-card-status-pill="true"
+                    className={`${selectedStatusPillClass} px-2.5 py-0.5 rounded-full text-[0.68rem] font-extrabold tracking-[0.01em] inline-flex items-center shrink-0`}
+                  >
+                    {RARITY_LABELS[selectedTier] || '★ Bronzová'} •{' '}
+                    {selectedItem.unlocked ? 'Odomknutá' : 'Zamknutá'}
+                  </span>
+
+                  {isBronzeSelected ? (
+                    <span
+                      data-bronze-garage-count="true"
+                      className="bronze-garage-count-pill px-2.5 py-0.5 rounded-full text-[0.68rem] font-extrabold tabular-nums inline-flex items-center shrink-0"
+                    >
+                      {matchedGarageCount > 0
+                        ? `V garáži: ${matchedGarageCount}×`
+                        : 'Zatiaľ 0×'}
+                    </span>
+                  ) : (
+                    <span className="bronze-garage-count-pill px-2.5 py-0.5 rounded-full text-[0.68rem] font-extrabold tabular-nums inline-flex items-center shrink-0">
+                      {selectedItem.card.slots.length} stroje
+                    </span>
+                  )}
+                </div>
               </div>
+
               <button
                 type="button"
                 onClick={closeCardModal}
                 aria-label="Zavrieť detail karty"
-                className="w-8 h-8 rounded-full bg-elevated border border-highest text-ink font-black text-[0.95rem] inline-flex items-center justify-center cursor-pointer shrink-0"
+                className="bento-header-btn w-8 h-8 rounded-full font-black text-[1.05rem] leading-none inline-flex items-center justify-center cursor-pointer shrink-0"
               >
-                ✕
+                ×
               </button>
             </div>
 
-            {/* Zväčšená karta */}
-            <div className="w-full max-w-[228px] mx-auto">
-              <CollectibleCard
-                card={selectedItem.card}
-                count={selectedItem.count}
-                brandBonus={
-                  selectedItem.hasBrandBonus ||
-                  (previewAllUnlocked && selectedItem.card.id === 'heavy_trio')
-                }
-                brandName={selectedItem.brandName}
-                slotStates={selectedItem.slotStates}
-                previewUnlocked={previewAllUnlocked}
-                interactive={false}
+            {/* Pódium pre zberateľskú kartu (Hero Showcase) */}
+            <div
+              data-card-detail-podium="true"
+              className="card-detail-podium overflow-hidden rounded-[20px]"
+            >
+              <span
+                aria-hidden="true"
+                className={`card-podium-glow ${selectedPodiumGlowClass} ${
+                  selectedItem.unlocked ? '' : 'card-podium-glow--locked'
+                }`}
               />
+              <span
+                aria-hidden="true"
+                className={`card-podium-rays ${
+                  selectedTier === 'silver' ? 'card-podium-rays--silver' : ''
+                } ${selectedItem.unlocked ? '' : 'card-podium-rays--locked'}`}
+              />
+              <div className="card-podium-tilt w-full max-w-[214px] mx-auto">
+                <CollectibleCard
+                  card={selectedItem.card}
+                  count={selectedItem.count}
+                  brandBonus={
+                    selectedItem.hasBrandBonus ||
+                    (previewAllUnlocked && selectedItem.card.id === 'heavy_trio')
+                  }
+                  brandName={selectedItem.brandName}
+                  slotStates={selectedItem.slotStates}
+                  previewUnlocked={previewAllUnlocked}
+                  interactive={false}
+                />
+              </div>
             </div>
 
-            <p className="m-0 text-[0.8rem] font-semibold text-ink/90 text-center leading-[1.35]">
-              {selectedItem.card.description}
-            </p>
+            {/* Podnadpis a kompaktný štítok nezamykania */}
+            <div className="flex flex-col items-center gap-2 text-center">
+              <p className="m-0 text-[0.82rem] font-semibold text-ink/90 leading-[1.38] max-w-[320px]">
+                {selectedItem.card.description}
+              </p>
+
+              {isBronzeSelected && (
+                <span
+                  data-bronze-nonlocking-banner="true"
+                  className="bronze-unlock-pill px-3 py-1 rounded-full text-[0.71rem] font-extrabold inline-flex items-center gap-1.5"
+                >
+                  <CardDetailIcon name="unlock" className="w-3.5 h-3.5 shrink-0" />
+                  <span>Voľný pre čaty • nezamyká sa</span>
+                </span>
+              )}
+            </div>
 
             {modalNotice && (
               <div
@@ -400,69 +474,68 @@ export default function CardsView({
               </div>
             )}
 
-            {/* Bronzová karta stroja (tier === 'bronze'): náučná sekcia AKO POMÁHA A ČO DOKÁŽE */}
-            {(selectedItem.card.tier || selectedItem.card.rarity) === 'bronze' ||
-            selectedItem.kind === 'machine' ? (
+            {/* Bronzová karta stroja (tier === 'bronze'): príbehová Bento karta + 3 farebné mini-karty ČO DOKÁŽE */}
+            {isBronzeSelected ? (
               <div
                 data-bronze-edu-section="true"
-                className="flex flex-col gap-2.5"
+                className="flex flex-col gap-3"
               >
-                {selectedItem.unlocked && (
-                  <div
-                    data-bronze-nonlocking-banner="true"
-                    className="bronze-info-banner px-3 py-1.5 rounded-[12px] text-[0.72rem] font-bold text-center leading-[1.35]"
-                  >
-                    ★ Prvý úlovok — tento stroj sa nezamyká a ostáva voľný pre strieborné aj zlaté čaty.
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[0.72rem] font-black uppercase tracking-[0.04em] text-muted">
-                    Ako pomáha a čo dokáže
-                  </span>
-                  {selectedItem.unlocked &&
-                    selectedItem.matchedMachines?.length > 0 && (
-                      <span
-                        data-bronze-garage-count="true"
-                        className="bronze-garage-count-pill px-2 py-0.5 rounded-full text-[0.66rem] font-extrabold tabular-nums shrink-0"
-                      >
-                        V garáži: {selectedItem.matchedMachines.length}×
-                      </span>
-                    )}
-                </div>
-
                 {selectedItem.card.howItHelps && (
                   <div
                     data-bronze-how-it-helps="true"
-                    className="bronze-help-card rounded-2xl px-3.5 py-3 text-[0.83rem] font-semibold leading-[1.5]"
+                    className="bronze-story-card rounded-2xl px-3.5 py-3 flex items-start gap-3"
                   >
-                    {selectedItem.card.howItHelps}
+                    <span
+                      aria-hidden="true"
+                      className="bronze-story-icon-badge w-10 h-10 rounded-full flex items-center justify-center shrink-0 mt-0.5"
+                    >
+                      <CardDetailIcon
+                        name={selectedItem.card.storyIcon}
+                        className="w-5 h-5"
+                      />
+                    </span>
+                    <p className="m-0 text-[0.82rem] font-semibold leading-[1.48] flex-1">
+                      {selectedItem.card.howItHelps}
+                    </p>
                   </div>
                 )}
 
                 {Array.isArray(selectedItem.card.capabilities) &&
                   selectedItem.card.capabilities.length > 0 && (
-                    <ol
-                      data-bronze-capabilities="true"
-                      className="m-0 p-0 list-none flex flex-col gap-2"
-                    >
-                      {selectedItem.card.capabilities.map((capability, idx) => (
-                        <li
-                          key={`${selectedItem.card.id}-cap-${idx}`}
-                          className="bronze-capability-row rounded-xl px-3 py-2.5 flex items-start gap-2.5"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="bronze-capability-badge w-5 h-5 mt-[1px] rounded-full text-[0.68rem] font-black tabular-nums inline-flex items-center justify-center shrink-0"
-                          >
-                            {idx + 1}
-                          </span>
-                          <span className="text-[0.79rem] font-bold leading-[1.38]">
-                            {capability}
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[0.72rem] font-black uppercase tracking-[0.05em] text-muted px-0.5">
+                        Čo dokáže
+                      </span>
+                      <ul
+                        data-bronze-capabilities="true"
+                        className="m-0 p-0 list-none flex flex-col gap-2"
+                      >
+                        {selectedItem.card.capabilities.map((capability, idx) => {
+                          const colorIdx = idx % 3;
+                          const iconName = selectedItem.card.capabilityIcons?.[idx];
+                          return (
+                            <li
+                              key={`${selectedItem.card.id}-cap-${idx}`}
+                              data-bronze-capability-card={idx}
+                              className={`bronze-cap-card bronze-cap-card-${colorIdx} rounded-2xl px-3 py-2.5 flex items-center gap-3`}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`bronze-cap-icon-${colorIdx} w-9 h-9 rounded-full flex items-center justify-center shrink-0`}
+                              >
+                                <CardDetailIcon
+                                  name={iconName}
+                                  className="w-[18px] h-[18px]"
+                                />
+                              </span>
+                              <span className="text-[0.79rem] font-bold leading-[1.36] flex-1">
+                                {capability}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
                   )}
               </div>
             ) : activeCrew ? (
@@ -591,7 +664,7 @@ export default function CardsView({
             <button
               type="button"
               onClick={closeCardModal}
-              className="w-full py-2.5 rounded-[14px] bg-elevated border border-highest text-[0.85rem] font-black text-ink cursor-pointer"
+              className="bento-modal-close-pill w-full py-2.5 rounded-full text-[0.88rem] font-black cursor-pointer"
             >
               Zavrieť
             </button>

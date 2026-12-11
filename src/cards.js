@@ -175,7 +175,9 @@ function makeMachineCard(
   archetypeKey,
   description,
   howItHelps,
-  capabilities
+  capabilities,
+  storyIcon,
+  capabilityIcons
 ) {
   return Object.freeze({
     id,
@@ -189,6 +191,8 @@ function makeMachineCard(
     description,
     howItHelps,
     capabilities: Object.freeze([...capabilities]),
+    storyIcon,
+    capabilityIcons: Object.freeze([...capabilityIcons]),
     repeatable: false,
     maxCount: 1,
     slots: Object.freeze([makeSlot(archetypeKey)]),
@@ -227,7 +231,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Vykope hlboké jamy, základy domov a rovné ryhy',
       'Otočí hornú kabínu s ramenom o celých 360° na jednom mieste',
       'Vymení lyžicu za búracie kladivo alebo drapák na balvany',
-    ]
+    ],
+    'hardhat',
+    ['bucket-dig', 'rotate-360', 'breaker-tool']
   ),
   makeMachineCard(
     'first_sklapac',
@@ -240,7 +246,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Vyklopí celú korbu dozadu alebo do boku pomocou silného piestu',
       'Zvládne strmé rampy v lome aj rozbité staveniskové cesty',
       'Odváža vykopanú hlinu od bagra a priváža čerstvý štrk',
-    ]
+    ],
+    'hardhat',
+    ['tilt-dump', 'mountain-slope', 'gravel-haul']
   ),
   makeMachineCard(
     'first_nakladac',
@@ -253,7 +261,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Naberie veľké množstvo sypkého materiálu jediným záberom',
       'Zlomí sa v strede kĺbového podvozku a otočí na malom priestore',
       'Rozhrnie a zarovná zeminu alebo naloží palety so špeciálnymi vidlami',
-    ]
+    ],
+    'hardhat',
+    ['wide-scoop', 'articulated-turn', 'level-ground']
   ),
   makeMachineCard(
     'first_domiesavac',
@@ -266,7 +276,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Nepretržite mieša betón v otáčajúcom sa bubne vnútornými špirálami',
       'Vyleje betón presne do základov po kovovom výsypnom žľabe',
       'Priamo na stavbe pridá vodu zo svojej nádrže a po práci opláchne žľab',
-    ]
+    ],
+    'hardhat',
+    ['mixer-spin', 'pour-chute', 'water-drop']
   ),
   makeMachineCard(
     'first_kamion',
@@ -279,7 +291,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Vysunie pevné podperné nohy, aby sa auto pri zdvíhaní neprevrátilo',
       'Zdvíha ťažké palety cez plot alebo na poschodie pomocou kĺbovej ruky',
       'Sklopí bočnice korby a bezpečne prevezie rozmerný stavebný materiál',
-    ]
+    ],
+    'cargo-box',
+    ['stabilizer-legs', 'crane-arm', 'pallet-cargo']
   ),
   makeMachineCard(
     'first_vozik',
@@ -292,7 +306,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Zdvíha ťažký náklad vysoko po zvislom stožiari s reťazami',
       'Otočí sa zadnými riadenými kolesami takmer na mieste v úzkej uličke',
       'Vyváži ťažkú paletu vpredu vďaka masívnemu zadnému protizávažiu',
-    ]
+    ],
+    'warehouse',
+    ['fork-lift-up', 'tight-turn', 'balance-weight']
   ),
   makeMachineCard(
     'first_valec',
@@ -305,7 +321,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Hutní štrk, zeminu aj čerstvý asfalt ťažkým oceľovým bubnom',
       'Zapína vibrácie bubna, aby sa vrstvy kameňa a asfaltu pevne spojili',
       'Kropí bubon vodou zo zabudovanej nádrže, aby sa naň asfalt nelepil',
-    ]
+    ],
+    'road-cone',
+    ['roller-drum', 'vibration-wave', 'water-spray']
   ),
   makeMachineCard(
     'first_finiser',
@@ -318,7 +336,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Prijíma horúci asfalt od cúvajúceho sklápača aj za pomalej jazdy',
       'Rovnomerne rozkladá a predhutňuje pás asfaltu na presnú šírku a hrúbku',
       'Plynulo kopíruje sklon cesty, aby na nej nestála dažďová voda',
-    ]
+    ],
+    'road-cone',
+    ['heat-steam', 'asphalt-layer', 'road-slope']
   ),
   makeMachineCard(
     'first_zeriav',
@@ -331,7 +351,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Vysúva dlhočizné teleskopické rameno desiatky metrov do výšky',
       'Rozkladá masívne podpery s podložkami pre dokonalú stabilitu',
       'Presne zavesí a prenesie mnohotonový náklad na oceľových lanách s hákom',
-    ]
+    ],
+    'hardhat',
+    ['boom-extend', 'stabilizer-legs', 'crane-hook']
   ),
   makeMachineCard(
     'first_plosina',
@@ -344,7 +366,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Vyzdvihne pracovníka v bezpečnom koši so zábradlím vysoko nad zem',
       'Natiahne sa ponad prekážky vďaka kĺbovo-teleskopickému ramenu',
       'Ovláda každý pohyb plynulo priamo z ovládacieho pultu v koši',
-    ]
+    ],
+    'hardhat',
+    ['safety-basket', 'knuckle-reach', 'joystick-control']
   ),
   makeMachineCard(
     'first_pluh',
@@ -357,7 +381,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Natáča prednú radlicu doľava alebo doprava podľa smeru odhŕňania',
       'Prerazí aj vysoké naviate záveje na horských cestách',
       'Rovnomerne posýpa vozovku zmesou zo zadnej násypky s rozmetadlom',
-    ]
+    ],
+    'snowflake',
+    ['plow-angle', 'snow-drift', 'salt-spread']
   ),
   makeMachineCard(
     'first_ratrak',
@@ -370,7 +396,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Vyšplhá sa po strmom svahu vďaka extra širokým zubatým pásom',
       'Zhrnie a rozhrnie kopy snehu polohovateľnou prednou radlicou',
       'Vytvorí za sebou typický vrúbkovaný „menčester“ zadnou hydraulickou frézou',
-    ]
+    ],
+    'snowflake',
+    ['steep-tracks', 'snow-blade', 'corduroy-lines']
   ),
   makeMachineCard(
     'first_smetiarske',
@@ -383,7 +411,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Zdvíha a vysýpa popolnice aj veľké kontajnery hydraulickými ramenami',
       'Silným lisovacím štítom stláča odpad hlboko do uzavretej nadstavby',
       'Bezpečne odvezie veľké množstvo odpadu na zberný dvor či recykláciu',
-    ]
+    ],
+    'recycle',
+    ['bin-lift', 'compress-press', 'recycle']
   ),
   makeMachineCard(
     'first_zametacie',
@@ -396,7 +426,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Vymetie špinu z rohov a obrubníkov dvoma kruhovými kotúčovými kefami',
       'Kropí cestu jemnou vodnou hmlou, aby sa pri zametaní neprášilo',
       'Nasaje lístie a nečistoty širokou sacou hubicou do zbernej nádrže',
-    ]
+    ],
+    'sparkles',
+    ['rotary-brush', 'water-spray', 'vacuum-suction']
   ),
   makeMachineCard(
     'first_traktor',
@@ -409,7 +441,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Ťahá ťažké vlečky plné úrody, dreva alebo hliny',
       'Pripája pluh, sejačku, kosačku či obracačku na zadný trojbodový záves',
       'Poháňa prídavné stroje výkonom motora cez zadný kardanový hriadeľ',
-    ]
+    ],
+    'wheat',
+    ['tow-trailer', 'three-point-hitch', 'pto-gear']
   ),
   makeMachineCard(
     'first_kombajn',
@@ -422,7 +456,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Širokou prednou lištou s prihŕňačom pokosí široký pás obilia',
       'Vnútri oddelí čisté zrno od pliev a slamy za nepretržitej jazdy',
       'Vysype plný zásobník zrna cez dlhú rúru priamo do idúcej vlečky',
-    ]
+    ],
+    'wheat',
+    ['cutter-reel', 'grain-separate', 'unload-spout']
   ),
   makeMachineCard(
     'first_lesny_traktor',
@@ -435,7 +471,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Vytiahne ťažkú guľatinu silnými zadnými kliešťami alebo navijakom',
       'Prekoná blato, korene a sneh s reťazami na obrovských lesných kolesách',
       'Odhrnie polámané konáre a zrovná lesnú zvážnicu prednou radlicou',
-    ]
+    ],
+    'pine-tree',
+    ['log-grapple', 'chain-wheel', 'front-blade']
   ),
   makeMachineCard(
     'first_zvoz_dreva',
@@ -448,7 +486,9 @@ export const MACHINE_CARDS = Object.freeze([
       'Naloží ťažkú guľatinu bez cudzej pomoci vlastnou rukou s drapákom',
       'Bezpečne udrží vysokú hromadu dreva medzi oceľovými klanicami v tvare U',
       'Prejde naložený aj úzkymi horskými cestami a lesnými mostíkmi',
-    ]
+    ],
+    'pine-tree',
+    ['crane-arm', 'u-stakes', 'forest-bridge']
   ),
 ]);
 
