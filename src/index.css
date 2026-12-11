@@ -686,7 +686,6 @@
   aspect-ratio: 2 / 3;
   flex-shrink: 0;
   container-type: inline-size;
-  border-radius: 6.2cqw;
   box-shadow:
     0 8px 18px rgba(0, 0, 0, 0.34),
     0 2px 4px rgba(0, 0, 0, 0.22);
@@ -695,7 +694,7 @@
 .collectible-card-title {
   font-size: clamp(8.5px, 6.1cqw, 44px);
   padding-top: 0.35cqw;
-  text-shadow: 0 0.45cqw 0 rgba(255, 250, 235, 0.72);
+  text-shadow: 0 1px 0 rgba(255, 250, 235, 0.72);
 }
 
 .collectible-card-title--long {

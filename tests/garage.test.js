@@ -10930,7 +10930,7 @@ test('71. Bronze card detail Bento showcase: all 18 bronze MACHINE_CARDS have ho
   assert.match(cardsViewSrc, /Zamknuté stroje v tejto karte/);
 });
 
-test('72. Fullscreen Card Lightbox: podium zoom trigger & hint, fixed inset-0 z-[100] 2:3 lightbox portal, Escape/click stopPropagation, scroll lock, 3D tilt, and proportional cqw scaling', () => {
+test('72. Fullscreen Card Lightbox & rectangular card integrity: podium zoom trigger & hint, fixed inset-0 z-[100] 2:3 lightbox portal, Escape/click stopPropagation, scroll lock, rectangular rounded-[14px] shell (no cqw/oval border-radius), and proportional inner cqw scaling', () => {
   const cardsViewSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CardsView.jsx'),
     'utf8'
@@ -10942,30 +10942,37 @@ test('72. Fullscreen Card Lightbox: podium zoom trigger & hint, fixed inset-0 z-
   const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
 
   // 1. Podium zoom trigger button & subtle zoom hint icon
-  assert.match(cardsViewSrc, /aria-label="Zobraziť kartu na celý displej"/);
+  assert.match(cardsViewSrc, /aria-label="Zobraziť kartu na celé okno"/);
   assert.match(cardsViewSrc, /data-open-card-fullscreen="true"/);
   assert.match(cardsViewSrc, /cursor-zoom-in/);
   assert.match(cardsViewSrc, /data-podium-zoom-hint="true"/);
 
-  // 2. Fullscreen Lightbox layer (fixed inset-0 z-[100], 2:3 sizing, close button, stopPropagation, scroll lock, 3D tilt)
+  // 2. Fullscreen Lightbox layer (fixed inset-0 z-[100], 2:3 sizing, close button, stopPropagation, scroll lock)
   assert.match(cardsViewSrc, /createPortal/);
   assert.match(cardsViewSrc, /data-card-fullscreen-lightbox="true"/);
   assert.match(cardsViewSrc, /fixed inset-0 z-\[100\]/);
   assert.match(cardsViewSrc, /bg-slate-950\/95 backdrop-blur-md/);
-  assert.match(cardsViewSrc, /w-\[min\(94vw,calc\(88dvh\*2\/3\)\)\] aspect-\[2\/3\]/);
+  assert.match(cardsViewSrc, /w-\[min\(92vw,calc\(88dvh\*2\/3\)\)\] aspect-\[2\/3\]/);
   assert.match(cardsViewSrc, /data-card-fullscreen-close="true"/);
   assert.match(cardsViewSrc, /data-card-fullscreen-card="true"/);
   assert.match(cardsViewSrc, /cursor-zoom-out/);
   assert.match(cardsViewSrc, /closeCardFullscreen[\s\S]{0,120}e\.stopPropagation\(\)/);
   assert.match(cardsViewSrc, /if \(isCardFullscreen\)[\s\S]{0,120}e\.stopPropagation\(\)/);
   assert.match(cardsViewSrc, /document\.body\.style\.overflow = 'hidden'/);
-  assert.match(cardsViewSrc, /rotateX\(/);
-  assert.match(cardsViewSrc, /rotateY\(/);
 
-  // 3. Proportional cqw scaling in CollectibleCard.jsx and index.css (no tiny 16px/20px caps at fullscreen)
-  assert.match(cssSrc, /border-radius:\s*6\.2cqw/);
+  // 3. Card shell MUST remain rectangular (rounded-[14px], NEVER cqw or rounded-full on shell) while inner text scales with cqw
+  const shellRuleMatch = cssSrc.match(/\.collectible-card-shell\s*\{[\s\S]*?\}/);
+  assert.ok(shellRuleMatch, '.collectible-card-shell rule must exist');
+  assert.ok(
+    !/border-radius:\s*[^;]*cqw/i.test(shellRuleMatch[0]),
+    '.collectible-card-shell must NEVER set border-radius in cqw (cqw on query container itself resolves to viewport vw and turns cards oval!)'
+  );
+  assert.match(collectibleCardSrc, /collectible-card-shell[^`]*rounded-\[14px\]/);
+  assert.ok(
+    !/collectible-card-shell[^`]*rounded-full/.test(collectibleCardSrc),
+    'CollectibleCard shell must never use rounded-full'
+  );
   assert.match(cssSrc, /\.collectible-card-title\s*\{[\s\S]*?clamp\(8\.5px,\s*6\.1cqw,\s*44px\)/);
   assert.match(cssSrc, /\.collectible-card-brand-badge\s*\{[\s\S]*?clamp\(9px,\s*6cqw,\s*42px\)/);
-  assert.match(collectibleCardSrc, /borderRadius:\s*'3cqw'/);
   assert.match(collectibleCardSrc, /clamp\(22px,\s*22cqw,\s*140px\)/);
 });

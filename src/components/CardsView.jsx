@@ -515,7 +515,7 @@ export default function CardsView({
                 <button
                   type="button"
                   onClick={openCardFullscreen}
-                  aria-label="Zobraziť kartu na celý displej"
+                  aria-label="Zobraziť kartu na celé okno"
                   data-open-card-fullscreen="true"
                   data-card-detail-frame-wrap="true"
                   className="card-podium-tilt block p-0 border-0 bg-transparent cursor-zoom-in w-[min(56vw,210px)] sm:w-[230px] aspect-[2/3] h-auto shrink-0 mx-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-[14px]"
@@ -797,7 +797,7 @@ export default function CardsView({
             aria-label={`Celoobrazovkový náhľad karty ${selectedItem.card.name}`}
             data-card-fullscreen-lightbox="true"
             onClick={closeCardFullscreen}
-            className="card-lightbox-overlay fixed inset-0 z-[100] w-screen h-[100dvh] bg-slate-950/95 backdrop-blur-md flex items-center justify-center px-3 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] overflow-hidden"
+            className="card-lightbox-overlay fixed inset-0 z-[100] h-[100dvh] w-screen bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] overflow-hidden"
           >
             {/* Okrúhle tlačidlo × v pravom hornom rohu (rešpektuje top-safe) */}
             <button
@@ -813,7 +813,7 @@ export default function CardsView({
             {/* Vycentrovaná karta v presnom pomere 2:3 bez orezania + jemné 3D nakláňanie */}
             <div
               data-card-fullscreen-stage="true"
-              className="card-lightbox-stage w-[min(94vw,calc(88dvh*2/3))] aspect-[2/3] h-auto shrink-0 flex items-center justify-center"
+              className="card-lightbox-stage w-[min(92vw,calc(88dvh*2/3))] aspect-[2/3] h-auto shrink-0 flex items-center justify-center"
             >
               <div
                 role="button"

@@ -69,7 +69,7 @@ export default function CollectibleCard({
       data-card-rarity={rarity}
       data-card-frame={frameSrc}
       data-card-unlocked={isUnlocked ? 'true' : 'false'}
-      className={`collectible-card-shell relative block w-full aspect-[2/3] shrink-0 text-left overflow-hidden select-none bg-[#f5ecd9] ${
+      className={`collectible-card-shell relative block w-full aspect-[2/3] shrink-0 text-left rounded-[14px] overflow-hidden select-none bg-[#f5ecd9] ${
         interactive && typeof onClick === 'function'
           ? 'cursor-pointer transition-transform duration-150 active:scale-[0.97] hover:brightness-[1.02]'
           : ''
@@ -79,9 +79,8 @@ export default function CollectibleCard({
       {showArtPlaceholder ? (
         <div
           data-card-art-fallback="true"
-          className="absolute inset-[3.4%] w-[93.2%] h-[93.2%] pointer-events-none flex flex-col items-center justify-center text-center px-[8cqw] py-[22cqw]"
+          className="absolute inset-[3.4%] w-[93.2%] h-[93.2%] rounded-[6px] pointer-events-none flex flex-col items-center justify-center text-center px-[8cqw] py-[22cqw]"
           style={{
-            borderRadius: '3cqw',
             background:
               rarity === 'gold'
                 ? 'radial-gradient(circle at 50% 38%, #fff8dc 0%, #f5dfb0 58%, #dfc07b 100%)'
@@ -127,13 +126,12 @@ export default function CollectibleCard({
           decoding="async"
           draggable={false}
           onError={() => setArtFailed(true)}
-          style={{
-            borderRadius: '3cqw',
-            ...(isUnlocked
-              ? {}
-              : { filter: 'grayscale(0.8) brightness(0.84) contrast(0.92)' }),
-          }}
-          className="absolute inset-[3.4%] w-[93.2%] h-[93.2%] object-cover pointer-events-none transition-[filter] duration-200"
+          style={
+            isUnlocked
+              ? undefined
+              : { filter: 'grayscale(0.8) brightness(0.84) contrast(0.92)' }
+          }
+          className="absolute inset-[3.4%] w-[93.2%] h-[93.2%] object-cover rounded-[6px] pointer-events-none transition-[filter] duration-200"
         />
       )}
 
