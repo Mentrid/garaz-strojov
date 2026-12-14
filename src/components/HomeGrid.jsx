@@ -131,7 +131,7 @@ export default function HomeGrid({
   machines,
   parkedCount,
   cardsCount = 0,
-  cardsTotal = 58,
+  cardsTotal = 54,
   isOnline,
   onOpenGroup,
   onOpenCards,

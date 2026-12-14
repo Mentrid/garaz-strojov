@@ -1,14 +1,11 @@
 /**
- * 58-kartový systém zberateľských kariet pre aplikáciu Garáž strojov (3 úrovne, bez 4-strojových kariet):
- * - Bronzová ★ (`bronze`, 18 kariet) — Karty strojov (Prvé úlovky, 1 stroj):
- *   Odomykajú sa nezávisle po 1. stroji v kategórii a NEZAMYKAJÚ stroj pre čaty.
- * - Strieborná ★★ (`silver`, 25 kariet) — Dvojčlenné čaty (2 rôzne stroje):
- *   Prísne 1:1 zamykanie použitých strojov, každá karta maximálne 1×.
- * - Zlatá ★★★ (`gold`, 15 kariet) — Trojčlenné čaty (3 rôzne stroje):
- *   Prísne 1:1 zamykanie použitých strojov, každá karta maximálne 1×.
- *
- * Priorita vyhodnocovania čiat: `gold` (3 stroje) → `silver` (2 stroje).
- * Hračky, LEGO a zaparkované stroje (`Parkovisko` / `garage_full`) sú z kariet aj trofejí vylúčené.
+ * 54-kartový systém zberateľských kariet v štýle Warframe Mod pre aplikáciu Garáž strojov:
+ * - 18 druhov pracovných strojov × 3 veľkostné triedy (`small` 1★ bronz / `medium` 2★ striebro / `large` 3★ zlato).
+ * - Každá karta má `categoryTitle`, `specBadge`, pracovnú doménu `domain` (9 domén polarity),
+ *   úroveň hviezdičiek `stars` (1–3), súpravu `setId` / `setName` (7 súprav) a náučný obsah
+ *   (`howItHelps`, `capabilities`, `storyIcon`, `capabilityIcons`).
+ * - Hračky, LEGO a zaparkované stroje (`Parkovisko` / `garage_full`) sú z kariet aj trofejí vylúčené.
+ * - Zachováva aj exporty čiat (`CREW_CARDS`) a trofejí (`TROPHY_CARDS`) pre kompatibilitu so stavbami (`src/buildings.js`) a DB (`src/db.js`).
  */
 
 import {
@@ -168,34 +165,676 @@ function makeSlot(archetypeKey) {
   });
 }
 
-function makeMachineCard(
-  id,
-  name,
-  emoji,
-  archetypeKey,
-  description,
-  howItHelps,
-  capabilities,
-  storyIcon,
-  capabilityIcons
-) {
+export const CARD_DOMAINS = Object.freeze({
+  earthworks: Object.freeze({ id: 'earthworks', label: 'Zemné práce' }),
+  transport: Object.freeze({ id: 'transport', label: 'Doprava a logistika' }),
+  concrete: Object.freeze({ id: 'concrete', label: 'Betón a stavba' }),
+  road: Object.freeze({ id: 'road', label: 'Cestné stavby' }),
+  lifting: Object.freeze({ id: 'lifting', label: 'Zdvíhanie a výšky' }),
+  winter: Object.freeze({ id: 'winter', label: 'Zimná údržba' }),
+  municipal: Object.freeze({ id: 'municipal', label: 'Mesto a čistota' }),
+  agriculture: Object.freeze({ id: 'agriculture', label: 'Poľnohospodárstvo' }),
+  forestry: Object.freeze({ id: 'forestry', label: 'Lesníctvo' }),
+});
+
+export const CARD_SETS = Object.freeze({
+  excavation_set: Object.freeze({ id: 'excavation_set', name: 'Súprava: Výkop' }),
+  heavy_lift_set: Object.freeze({ id: 'heavy_lift_set', name: 'Súprava: Výšky' }),
+  road_set: Object.freeze({ id: 'road_set', name: 'Súprava: Cesty' }),
+  winter_set: Object.freeze({ id: 'winter_set', name: 'Súprava: Zima' }),
+  city_set: Object.freeze({ id: 'city_set', name: 'Súprava: Mesto' }),
+  harvest_set: Object.freeze({ id: 'harvest_set', name: 'Súprava: Žatva' }),
+  forest_set: Object.freeze({ id: 'forest_set', name: 'Súprava: Les' }),
+});
+
+export const SIZE_CLASS_META = Object.freeze({
+  small: Object.freeze({
+    id: 'small',
+    stars: 1,
+    rarity: 'bronze',
+    tier: 'bronze',
+    label: 'Malý / Kompaktný',
+    shortLabel: 'Malý',
+  }),
+  medium: Object.freeze({
+    id: 'medium',
+    stars: 2,
+    rarity: 'silver',
+    tier: 'silver',
+    label: 'Stredný / Štandardný',
+    shortLabel: 'Stredný',
+  }),
+  large: Object.freeze({
+    id: 'large',
+    stars: 3,
+    rarity: 'gold',
+    tier: 'gold',
+    label: 'Veľký / Ťažký',
+    shortLabel: 'Veľký',
+  }),
+});
+
+export const SIZE_CLASS_ORDER = Object.freeze(['small', 'medium', 'large']);
+
+/**
+ * 18 druhov pracovných strojov s Warframe Mod metadátami a 3 veľkostnými triedami
+ * (18 × 3 = 54 zberateľských kariet).
+ */
+export const MACHINE_TYPE_SPECS = Object.freeze([
+  Object.freeze({
+    archetypeKey: 'bager',
+    categoryTitle: 'Bager',
+    emoji: '⛏️',
+    domain: 'earthworks',
+    setId: 'excavation_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([6, 20]),
+    storyIcon: 'hardhat',
+    capabilityIcons: Object.freeze(['bucket-dig', 'rotate-360', 'breaker-tool']),
+    howItHelps:
+      'Na stavbe je prvým pomocníkom pri každom výkope. Svojím dlhým ramenom a silnou lyžicou so zubami ľahko rozryje tvrdú zeminu, vyberie ťažké kamene a pripraví priestor pre základy domu či nové potrubie.',
+    capabilities: Object.freeze([
+      'Vykope hlboké jamy, základy domov a rovné ryhy',
+      'Otočí hornú kabínu s ramenom o celých 360° na jednom mieste',
+      'Vymení lyžicu za búracie kladivo alebo drapák na balvany',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 6 t • Minibager',
+        description: 'Obratný minibager pre úzke dvory, záhrady a prípojky.',
+      }),
+      medium: Object.freeze({
+        specBadge: '6 – 20 t • Stavbársky',
+        description: 'Univerzálny stavebný bager na základy domov a cesty.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 20 t • Lomový',
+        description: 'Mohutný pásový obor do kameňolomov a veľkých výkopov.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'sklapac',
+    categoryTitle: 'Sklápač',
+    emoji: '🚛',
+    domain: 'transport',
+    setId: 'excavation_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([12, 26]),
+    storyIcon: 'hardhat',
+    capabilityIcons: Object.freeze(['tilt-dump', 'mountain-slope', 'gravel-haul']),
+    howItHelps:
+      'Je neúnavný nosič sypkého nákladu medzi lomom a stavbou. Odvezie tony zeminy, štrku, piesku či kameňa aj po rozbahnenom teréne a na mieste všetko vyloží za pár sekúnd.',
+    capabilities: Object.freeze([
+      'Vyklopí celú korbu dozadu alebo do boku pomocou silného piestu',
+      'Zvládne strmé rampy v lome aj rozbité staveniskové cesty',
+      'Odváža vykopanú hlinu od bagra a priváža čerstvý štrk',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 12 t • Kompaktný',
+        description: 'Šikovný menší sklápač do úzkych uličiek a menších stavieb.',
+      }),
+      medium: Object.freeze({
+        specBadge: '12 – 26 t • 6×6 Stavba',
+        description: 'Klasický stavebný sklápač na každodenný odvoz zeminy a štrku.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 26 t • Lomový 8×8',
+        description: 'Ťažký štvornápravový alebo kĺbový sklápač pre najväčšie lomy.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'nakladac',
+    categoryTitle: 'Čelný nakladač',
+    emoji: '🪨',
+    domain: 'earthworks',
+    setId: 'excavation_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([6, 16]),
+    storyIcon: 'hardhat',
+    capabilityIcons: Object.freeze(['wide-scoop', 'articulated-turn', 'level-ground']),
+    howItHelps:
+      'Udržiava na stavbe poriadok a bleskovo presúva veľké kopy materiálu. Jeho široká predná lyžica naberie naraz kopu piesku či štrku a vysype ju priamo do korby sklápača.',
+    capabilities: Object.freeze([
+      'Naberie veľké množstvo sypkého materiálu jediným záberom',
+      'Zlomí sa v strede kĺbového podvozku a otočí na malom priestore',
+      'Rozhrnie a zarovná zeminu alebo naloží palety so špeciálnymi vidlami',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 6 t • Kompaktný',
+        description: 'Obratný kompaktný nakladač pre dvory, sklady a menšie stavby.',
+      }),
+      medium: Object.freeze({
+        specBadge: '6 – 16 t • Stavebný',
+        description: 'Stredný kĺbový nakladač na rýchle nakladanie štrku a piesku.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 16 t • Lomový obor',
+        description: 'Obrovský kolesový nakladač s veľkokapacitnou lyžicou do lomu.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'domiesavac',
+    categoryTitle: 'Domiešavač',
+    emoji: '🧱',
+    domain: 'concrete',
+    setId: 'excavation_set',
+    metricUnit: 'm3',
+    thresholds: Object.freeze([6, 9]),
+    storyIcon: 'hardhat',
+    capabilityIcons: Object.freeze(['mixer-spin', 'pour-chute', 'water-drop']),
+    howItHelps:
+      'Funguje ako pojazdná miešačka, ktorá privezie tekutý betón čerstvý priamo z betonárne. Počas celej jazdy sa jeho veľký bubon pomaly krúti, aby betón po ceste nestuhol.',
+    capabilities: Object.freeze([
+      'Nepretržite mieša betón v otáčajúcom sa bubne vnútornými špirálami',
+      'Vyleje betón presne do základov po kovovom výsypnom žľabe',
+      'Priamo na stavbe pridá vodu zo svojej nádrže a po práci opláchne žľab',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 6 m³ • Mestský',
+        description: 'Kompaktný domiešavač pre úzke ulice a rodinné domy.',
+      }),
+      medium: Object.freeze({
+        specBadge: '6 – 9 m³ • Stavbársky',
+        description: 'Štandardný stavebný domiešavač na základy a dosky.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 9 m³ • Veľkoobjemový',
+        description: 'Veľký 4-nápravový domiešavač alebo betonpumpa pre mosty a haly.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'kamion',
+    categoryTitle: 'Kamión s rukou',
+    emoji: '🚚',
+    domain: 'transport',
+    setId: 'heavy_lift_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([12, 26]),
+    storyIcon: 'cargo-box',
+    capabilityIcons: Object.freeze(['stabilizer-legs', 'crane-arm', 'pallet-cargo']),
+    howItHelps:
+      'Spája nákladné auto a malý žeriav do jedného šikovného stroja. Privezie palety s tehlami, dlažbou alebo drevom a vlastnou hydraulickou rukou ich hneď vyloží presne tam, kde ich murári potrebujú.',
+    capabilities: Object.freeze([
+      'Vysunie pevné podperné nohy, aby sa auto pri zdvíhaní neprevrátilo',
+      'Zdvíha ťažké palety cez plot alebo na poschodie pomocou kĺbovej ruky',
+      'Sklopí bočnice korby a bezpečne prevezie rozmerný stavebný materiál',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 12 t • Valník',
+        description: 'Menší valník s hydraulickou rukou pre rýchle rozvozy paliet.',
+      }),
+      medium: Object.freeze({
+        specBadge: '12 – 26 t • Stavebný',
+        description: 'Stavebný kamión s rukou na tehly, krytinu a rezivo.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 26 t • Ťažká ruka',
+        description: 'Ťažký kamión s dlhou rukou na kontajnery a oceľové nosníky.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'vozik',
+    categoryTitle: 'Vysokozdvižný vozík',
+    emoji: '📦',
+    domain: 'transport',
+    setId: 'heavy_lift_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([2.5, 5]),
+    storyIcon: 'warehouse',
+    capabilityIcons: Object.freeze(['fork-lift-up', 'tight-turn', 'balance-weight']),
+    howItHelps:
+      'Šikovný pomocník v skladoch, stavebninách aj na pevných plochách stavieb. Svojimi oceľovými vidlami naberie ťažké palety, bezpečne ich prevezie a presne uloží aj vysoko do regálov.',
+    capabilities: Object.freeze([
+      'Zdvíha ťažký náklad vysoko po zvislom stožiari s reťazami',
+      'Otočí sa zadnými riadenými kolesami takmer na mieste v úzkej uličke',
+      'Vyváži ťažkú paletu vpredu vďaka masívnemu zadnému protizávažiu',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 2,5 t • Skladový',
+        description: 'Obratný elektrický alebo plynový vozík do hál a skladov.',
+      }),
+      medium: Object.freeze({
+        specBadge: '2,5 – 5 t • Dvorový',
+        description: 'Robustný vozík do stavebnin a otvorených logistických dvorov.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 5 t • Ťažkotonážny',
+        description: 'Ťažký terénny alebo prístavný vozík pre nadrozmerné náklady.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'valec',
+    categoryTitle: 'Cestný valec',
+    emoji: '🛞',
+    domain: 'road',
+    setId: 'road_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([4, 12]),
+    storyIcon: 'road-cone',
+    capabilityIcons: Object.freeze(['roller-drum', 'vibration-wave', 'water-spray']),
+    howItHelps:
+      'Keď treba spevniť podklad pod novú cestu, chodník alebo cyklotrasu, nastúpi cestný valec. Svojou hmotnosťou a vibráciami utlačí štrk aj horúci asfalt do dokonale rovného a pevného povrchu.',
+    capabilities: Object.freeze([
+      'Hutní štrk, zeminu aj čerstvý asfalt ťažkým oceľovým bubnom',
+      'Zapína vibrácie bubna, aby sa vrstvy kameňa a asfaltu pevne spojili',
+      'Kropí bubon vodou zo zabudovanej nádrže, aby sa naň asfalt nelepil',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 4 t • Chodníkový',
+        description: 'Kompaktný tandemový valec na chodníky, dvory a cyklotrasy.',
+      }),
+      medium: Object.freeze({
+        specBadge: '4 – 12 t • Cestný',
+        description: 'Klasický cestný valec pre obecné komunikácie a parkoviská.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 12 t • Diaľničný',
+        description: 'Ťažký vibračný zemný a asfaltový valec pre diaľnice.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'finiser',
+    categoryTitle: 'Finišer',
+    emoji: '🛣️',
+    domain: 'road',
+    setId: 'road_set',
+    metricUnit: 'm',
+    thresholds: Object.freeze([2.5, 5]),
+    storyIcon: 'road-cone',
+    capabilityIcons: Object.freeze(['heat-steam', 'asphalt-layer', 'road-slope']),
+    howItHelps:
+      'Hlavný majster pokládky nových ciest a diaľnic. Do prednej násypky preberie horúcu asfaltovú zmes zo sklápača a za sebou rovnomerne rozprestrie hladký koberec novej vozovky.',
+    capabilities: Object.freeze([
+      'Prijíma horúci asfalt od cúvajúceho sklápača aj za pomalej jazdy',
+      'Rovnomerne rozkladá a predhutňuje pás asfaltu na presnú šírku a hrúbku',
+      'Plynulo kopíruje sklon cesty, aby na nej nestála dažďová voda',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 2,5 m • Chodníkový',
+        description: 'Úzky kompaktný finišer pre cyklotrasy a mestské chodníky.',
+      }),
+      medium: Object.freeze({
+        specBadge: '2,5 – 5 m • Cestný',
+        description: 'Univerzálny cestný finišer na okresné cesty a ulice.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 5 m • Diaľničný',
+        description: 'Širokozáberový pásový finišer pre viacprúdové diaľnice.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'zeriav',
+    categoryTitle: 'Žeriav',
+    emoji: '🏗️',
+    domain: 'lifting',
+    setId: 'heavy_lift_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([35, 100]),
+    storyIcon: 'hardhat',
+    capabilityIcons: Object.freeze(['boom-extend', 'stabilizer-legs', 'crane-hook']),
+    howItHelps:
+      'Silák na kolesách, ktorý dosiahne vysoko nad strechy a stromy. Dvíha ťažké oceľové nosníky, drevené krovy, panely aj menšie stroje na miesta, kam sa žiadne iné auto nedostane.',
+    capabilities: Object.freeze([
+      'Vysúva dlhočizné teleskopické rameno desiatky metrov do výšky',
+      'Rozkladá masívne podpery s podložkami pre dokonalú stabilitu',
+      'Presne zavesí a prenesie mnohotonový náklad na oceľových lanách s hákom',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 35 t • Mestský',
+        description: 'Kompaktný mobilný žeriav na krovy, bazény a mestské stavby.',
+      }),
+      medium: Object.freeze({
+        specBadge: '35 – 100 t • Stavebný',
+        description: 'Viacnápravový autožeriav pre priemyselné haly a bytovky.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 100 t • Megažeriav',
+        description: 'Obrovský teleskopický alebo vežový žeriav pre mosty a elektrárne.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'plosina',
+    categoryTitle: 'Plošina',
+    emoji: '🪜',
+    domain: 'lifting',
+    setId: 'heavy_lift_set',
+    metricUnit: 'm',
+    thresholds: Object.freeze([12, 25]),
+    storyIcon: 'hardhat',
+    capabilityIcons: Object.freeze(['safety-basket', 'knuckle-reach', 'joystick-control']),
+    howItHelps:
+      'Bezpečne vyvezie pracovníkov do výšky pri oprave lámp, strihaní stromov v parku či montáži na fasádach. Pracovník v koši má náradie poruke a pohyb si ovláda priamo zhora.',
+    capabilities: Object.freeze([
+      'Vyzdvihne pracovníka v bezpečnom koši so zábradlím vysoko nad zem',
+      'Natiahne sa ponad prekážky vďaka kĺbovo-teleskopickému ramenu',
+      'Ovláda každý pohyb plynulo priamo z ovládacieho pultu v koši',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 12 m • Kompaktná',
+        description: 'Nožnicová alebo malá montážna plošina do hál a ulíc.',
+      }),
+      medium: Object.freeze({
+        specBadge: '12 – 25 m • Kĺbová',
+        description: 'Kĺbovo-teleskopická plošina na lampy, stromy a fasády.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 25 m • Výšková',
+        description: 'Vysokodosahová automobilová plošina pre vysoké budovy.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'pluh',
+    categoryTitle: 'Snežný pluh',
+    emoji: '❄️',
+    domain: 'winter',
+    setId: 'winter_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([7.5, 18]),
+    storyIcon: 'snowflake',
+    capabilityIcons: Object.freeze(['plow-angle', 'snow-drift', 'salt-spread']),
+    howItHelps:
+      'V zime udržiava cesty a horské priechody bezpečné a prejazdné. Širokou prednou radlicou odhŕňa hrubú vrstvu snehu na kraj cesty a zo zadného sypača rozhadzuje soľ či štrk proti poľadovici.',
+    capabilities: Object.freeze([
+      'Natáča prednú radlicu doľava alebo doprava podľa smeru odhŕňania',
+      'Prerazí aj vysoké naviate záveje na horských cestách',
+      'Rovnomerne posýpa vozovku zmesou zo zadnej násypky s rozmetadlom',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 7,5 t • Chodníkový',
+        description: 'Kompaktný komunálny nosič na zasnežené chodníky a námestia.',
+      }),
+      medium: Object.freeze({
+        specBadge: '7,5 – 18 t • Cestný',
+        description: 'Klasický cestný sypač s prednou radlicou pre mestá a obce.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 18 t • Horský 6×6',
+        description: 'Ťažký horský a diaľničný pluh pre silné snehové kalamity.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'ratrak',
+    categoryTitle: 'Ratrak',
+    emoji: '🏔️',
+    domain: 'winter',
+    setId: 'winter_set',
+    metricUnit: 'hp',
+    thresholds: Object.freeze([250, 420]),
+    storyIcon: 'snowflake',
+    capabilityIcons: Object.freeze(['steep-tracks', 'snow-blade', 'corduroy-lines']),
+    howItHelps:
+      'Pracuje vysoko v horách na strmých zasnežených svahoch, kam bežné autá nevyjdú. Po celom dni lyžovania vyrovná zjazdovky, rozbije ľadové hrudy a pripraví hladký povrch na ďalšie ráno.',
+    capabilities: Object.freeze([
+      'Vyšplhá sa po strmom svahu vďaka extra širokým zubatým pásom',
+      'Zhrnie a rozhrnie kopy snehu polohovateľnou prednou radlicou',
+      'Vytvorí za sebou typický vrúbkovaný „menčester“ zadnou hydraulickou frézou',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 250 k • Bežkársky',
+        description: 'Obratný horský ratrak na bežecké trate a menšie svahy.',
+      }),
+      medium: Object.freeze({
+        specBadge: '250 – 420 k • Zjazdovkový',
+        description: 'Výkonný zjazdovkový ratrak pre celodennú úpravu tratí.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 420 k • Navijakový',
+        description: 'Špičkový alpský ratrak s navijakom na najstrmšie zjazdovky.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'smetiarske',
+    categoryTitle: 'Smetiarske auto',
+    emoji: '♻️',
+    domain: 'municipal',
+    setId: 'city_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([12, 26]),
+    storyIcon: 'recycle',
+    capabilityIcons: Object.freeze(['bin-lift', 'compress-press', 'recycle']),
+    howItHelps:
+      'Každý týždeň udržiava ulice čisté a odváža odpad aj triedené suroviny na spracovanie. Automaticky vysype ťažké kontajnery a odpad vnútri stlačí, aby sa ho do nadstavby zmestilo čo najviac.',
+    capabilities: Object.freeze([
+      'Zdvíha a vysýpa popolnice aj veľké kontajnery hydraulickými ramenami',
+      'Silným lisovacím štítom stláča odpad hlboko do uzavretej nadstavby',
+      'Bezpečne odvezie veľké množstvo odpadu na zberný dvor či recykláciu',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 12 t • Uličné',
+        description: 'Úzke smetiarske auto pre historické centrá a úzke uličky.',
+      }),
+      medium: Object.freeze({
+        specBadge: '12 – 26 t • Mestské',
+        description: 'Klasické mestské zvozové vozidlo so zadným vyklápačom.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 26 t • Veľkokapacitné',
+        description: 'Veľké trojnápravové vozidlo s vysokoúčinným lisom na sídliská.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'zametacie',
+    categoryTitle: 'Zametacie auto',
+    emoji: '🧹',
+    domain: 'municipal',
+    setId: 'city_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([4, 12]),
+    storyIcon: 'sparkles',
+    capabilityIcons: Object.freeze(['rotary-brush', 'water-spray', 'vacuum-suction']),
+    howItHelps:
+      'Stará sa o čisté chodníky, námestia a okraje ciest po zime, daždi aj na jeseň. Prednými rotujúcimi kefami vymetie prach, kamienky aj opadané lístie spod obrubníkov a rovno ich povysáva.',
+    capabilities: Object.freeze([
+      'Vymetie špinu z rohov a obrubníkov dvoma kruhovými kotúčovými kefami',
+      'Kropí cestu jemnou vodnou hmlou, aby sa pri zametaní neprášilo',
+      'Nasaje lístie a nečistoty širokou sacou hubicou do zbernej nádrže',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 4 t • Chodníkové',
+        description: 'Obratný kompaktný zametač pre parky, chodníky a pešie zóny.',
+      }),
+      medium: Object.freeze({
+        specBadge: '4 – 12 t • Mestské',
+        description: 'Mestské zametacie vozidlo s vodnou nádržou na čistenie ulíc.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 12 t • Diaľničné',
+        description: 'Veľkokapacitný cestný a diaľničný zametač na rýchlostné ťahy.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'traktor',
+    categoryTitle: 'Traktor',
+    emoji: '🚜',
+    domain: 'agriculture',
+    setId: 'harvest_set',
+    metricUnit: 'hp',
+    thresholds: Object.freeze([90, 200]),
+    storyIcon: 'wheat',
+    capabilityIcons: Object.freeze(['tow-trailer', 'three-point-hitch', 'pto-gear']),
+    howItHelps:
+      'Všestranný ťahúň na poli, vo vinohrade aj na dedine. Vďaka obrovským zadným kolesám s hlbokým vzorom sa nezaborí v blate a utiahne ťažkú vlečku aj desiatky rôznych poľnohospodárskych strojov.',
+    capabilities: Object.freeze([
+      'Ťahá ťažké vlečky plné úrody, dreva alebo hliny',
+      'Pripája pluh, sejačku, kosačku či obracačku na zadný trojbodový záves',
+      'Poháňa prídavné stroje výkonom motora cez zadný kardanový hriadeľ',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 90 k • Sadový',
+        description: 'Kompaktný traktor do sadov, vinohradov a menších fariem.',
+      }),
+      medium: Object.freeze({
+        specBadge: '90 – 200 k • Poľný',
+        description: 'Univerzálny poľný traktor na orbu, sejbu aj ťahanie vlečiek.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 200 k • Ťažký ťahúň',
+        description: 'Výkonný veľký poľnohospodársky alebo pásový traktor pre šíre lány.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'kombajn',
+    categoryTitle: 'Kombajn',
+    emoji: '🌾',
+    domain: 'agriculture',
+    setId: 'harvest_set',
+    metricUnit: 'm',
+    thresholds: Object.freeze([5, 8]),
+    storyIcon: 'wheat',
+    capabilityIcons: Object.freeze(['cutter-reel', 'grain-separate', 'unload-spout']),
+    howItHelps:
+      'Kráľ letnej žatvy, ktorý zvládne prácu celého tímu strojov naraz. Pokosí dozreté obilie, vymláti z klasov čisté zrno a slamu úhľadne uloží za sebou do riadku.',
+    capabilities: Object.freeze([
+      'Širokou prednou lištou s prihŕňačom pokosí široký pás obilia',
+      'Vnútri oddelí čisté zrno od pliev a slamy za nepretržitej jazdy',
+      'Vysype plný zásobník zrna cez dlhú rúru priamo do idúcej vlečky',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 5 m • Menší žací',
+        description: 'Obratný menší kombajn pre členité a svahovité políčka.',
+      }),
+      medium: Object.freeze({
+        specBadge: '5 – 8 m • Stredný',
+        description: 'Výkonný klasický kombajn pre letnú žatvu obilia a repky.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 8 m • Veľkoplošný',
+        description: 'Gigantický rotorový kombajn s obrovskou lištou a zásobníkom.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'lesny_traktor',
+    categoryTitle: 'Lesný traktor',
+    emoji: '🌲',
+    domain: 'forestry',
+    setId: 'forest_set',
+    metricUnit: 'hp',
+    thresholds: Object.freeze([110, 190]),
+    storyIcon: 'pine-tree',
+    capabilityIcons: Object.freeze(['log-grapple', 'chain-wheel', 'front-blade']),
+    howItHelps:
+      'Silný lesný špecialista, ktorý sa prepletie medzi stromami v strmom a blatistom teréne. Hydraulickými kliešťami alebo navijakom vytiahne spílené kmene z hlbokého lesa až na cestu.',
+    capabilities: Object.freeze([
+      'Vytiahne ťažkú guľatinu silnými zadnými kliešťami alebo navijakom',
+      'Prekoná blato, korene a sneh s reťazami na obrovských lesných kolesách',
+      'Odhrnie polámané konáre a zrovná lesnú zvážnicu prednou radlicou',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 110 k • Prebierkový',
+        description: 'Obratný lesný traktor pre prebierku v mladých a hustých lesoch.',
+      }),
+      medium: Object.freeze({
+        specBadge: '110 – 190 k • Ťažobný',
+        description: 'Silný kĺbový LKT alebo vyvážačka do náročného horského terénu.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 190 k • 8-kolesový',
+        description: 'Ťažký 8-kolesový harvestor alebo veľká lesná vyvážačka.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'zvoz_dreva',
+    categoryTitle: 'Auto na zvoz dreva',
+    emoji: '🪵',
+    domain: 'forestry',
+    setId: 'forest_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([18, 26]),
+    storyIcon: 'pine-tree',
+    capabilityIcons: Object.freeze(['crane-arm', 'u-stakes', 'forest-bridge']),
+    howItHelps:
+      'Odváža vyťažené drevo z lesa až na pílu. Nad dlhou korbou s oceľovými klanicami má vlastnú silnú hydraulickú ruku s drapákom, ktorou si naloží aj vyloží celé kmene stromov.',
+    capabilities: Object.freeze([
+      'Naloží ťažkú guľatinu bez cudzej pomoci vlastnou rukou s drapákom',
+      'Bezpečne udrží vysokú hromadu dreva medzi oceľovými klanicami v tvare U',
+      'Prejde naložený aj úzkymi horskými cestami a lesnými mostíkmi',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 18 t • Krátke drevo',
+        description: 'Obratný lesovoz na kratšie kmene a úzke lesné zvážnice.',
+      }),
+      medium: Object.freeze({
+        specBadge: '18 – 26 t • 6×6 Lesovoz',
+        description: 'Klasické 6×6 auto na zvoz dreva s hydraulickou rukou.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 26 t • Súprava',
+        description: 'Ťažká dlhá lesná súprava s prívesom na desiatky kubíkov guľatiny.',
+      }),
+    }),
+  }),
+]);
+
+export const MACHINE_TYPE_SPEC_BY_KEY = new Map(
+  MACHINE_TYPE_SPECS.map((spec) => [spec.archetypeKey, spec])
+);
+
+function buildSizeTierCard(spec, sizeClass) {
+  const sizeMeta = SIZE_CLASS_META[sizeClass];
+  const tierSpec = spec.tiers[sizeClass];
+  const setMeta = CARD_SETS[spec.setId];
+  const id = `${spec.archetypeKey}_${sizeClass}`;
+  const shortTierSuffix = tierSpec.specBadge.split('•')[1]?.trim() || sizeMeta.shortLabel;
+
   return Object.freeze({
     id,
-    name,
-    emoji,
+    archetypeId: spec.archetypeKey,
+    sizeClass,
+    stars: sizeMeta.stars,
+    tier: sizeMeta.tier,
+    rarity: sizeMeta.rarity,
     kind: 'machine',
-    tier: 'bronze',
-    rarity: 'bronze',
     locksMachines: false,
-    art: `/cards/art/${id}.webp`,
-    description,
-    howItHelps,
-    capabilities: Object.freeze([...capabilities]),
-    storyIcon,
-    capabilityIcons: Object.freeze([...capabilityIcons]),
+    name: `${spec.categoryTitle} • ${shortTierSuffix}`,
+    categoryTitle: spec.categoryTitle,
+    specBadge: tierSpec.specBadge,
+    domain: spec.domain,
+    setId: spec.setId,
+    setName: setMeta?.name || '',
+    emoji: spec.emoji,
+    art: `/cards/art/first_${spec.archetypeKey}.webp`,
+    description: tierSpec.description,
+    howItHelps: spec.howItHelps,
+    capabilities: spec.capabilities,
+    storyIcon: spec.storyIcon,
+    capabilityIcons: spec.capabilityIcons,
     repeatable: false,
     maxCount: 1,
-    slots: Object.freeze([makeSlot(archetypeKey)]),
+    slots: Object.freeze([makeSlot(spec.archetypeKey)]),
   });
 }
 
@@ -203,6 +842,12 @@ function makeCrewCard(id, name, emoji, rarity, archetypeKeys, description) {
   return Object.freeze({
     id,
     name,
+    categoryTitle: name,
+    specBadge: rarity === 'gold' ? '3 stroje • Čata' : '2 stroje • Čata',
+    domain: 'earthworks',
+    stars: rarity === 'gold' ? 3 : 2,
+    setId: 'excavation_set',
+    setName: CARD_SETS.excavation_set.name,
     emoji,
     kind: 'crew',
     tier: rarity,
@@ -217,283 +862,18 @@ function makeCrewCard(id, name, emoji, rarity, archetypeKeys, description) {
 }
 
 /**
- * 18 bronzových kariet strojov („Prvé úlovky“, 1 stroj, NEZAMYKAJÚ stroj pre čaty).
+ * 54 zberateľských kariet strojov vo Warframe Mod systéme:
+ * 18 druhov strojov × 3 veľkostné triedy (`small` ★ / `medium` ★★ / `large` ★★★).
  */
-export const MACHINE_CARDS = Object.freeze([
-  makeMachineCard(
-    'first_bager',
-    'Prvý bager',
-    '⛏️',
-    'bager',
-    'Tvoj prvý bager v garáži — základ každého výkopu.',
-    'Na stavbe je prvým pomocníkom pri každom výkope. Svojím dlhým ramenom a silnou lyžicou so zubami ľahko rozryje tvrdú zeminu, vyberie ťažké kamene a pripraví priestor pre základy domu či nové potrubie.',
-    [
-      'Vykope hlboké jamy, základy domov a rovné ryhy',
-      'Otočí hornú kabínu s ramenom o celých 360° na jednom mieste',
-      'Vymení lyžicu za búracie kladivo alebo drapák na balvany',
-    ],
-    'hardhat',
-    ['bucket-dig', 'rotate-360', 'breaker-tool']
-  ),
-  makeMachineCard(
-    'first_sklapac',
-    'Prvý sklápač',
-    '🚛',
-    'sklapac',
-    'Tvoj prvý sklápač pripravený odviezť hlinu a štrk.',
-    'Je neúnavný nosič sypkého nákladu medzi lomom a stavbou. Odvezie tony zeminy, štrku, piesku či kameňa aj po rozbahnenom teréne a na mieste všetko vyloží za pár sekúnd.',
-    [
-      'Vyklopí celú korbu dozadu alebo do boku pomocou silného piestu',
-      'Zvládne strmé rampy v lome aj rozbité staveniskové cesty',
-      'Odváža vykopanú hlinu od bagra a priváža čerstvý štrk',
-    ],
-    'hardhat',
-    ['tilt-dump', 'mountain-slope', 'gravel-haul']
-  ),
-  makeMachineCard(
-    'first_nakladac',
-    'Prvý čelný nakladač',
-    '🪨',
-    'nakladac',
-    'Tvoj prvý čelný nakladač na naberanie materiálu.',
-    'Udržiava na stavbe poriadok a bleskovo presúva veľké kopy materiálu. Jeho široká predná lyžica naberie naraz kopu piesku či štrku a vysype ju priamo do korby sklápača.',
-    [
-      'Naberie veľké množstvo sypkého materiálu jediným záberom',
-      'Zlomí sa v strede kĺbového podvozku a otočí na malom priestore',
-      'Rozhrnie a zarovná zeminu alebo naloží palety so špeciálnymi vidlami',
-    ],
-    'hardhat',
-    ['wide-scoop', 'articulated-turn', 'level-ground']
-  ),
-  makeMachineCard(
-    'first_domiesavac',
-    'Prvý domiešavač',
-    '🧱',
-    'domiesavac',
-    'Tvoj prvý domiešavač s čerstvým betónom.',
-    'Funguje ako pojazdná miešačka, ktorá privezie tekutý betón čerstvý priamo z betonárne. Počas celej jazdy sa jeho veľký bubon pomaly krúti, aby betón po ceste nestuhol.',
-    [
-      'Nepretržite mieša betón v otáčajúcom sa bubne vnútornými špirálami',
-      'Vyleje betón presne do základov po kovovom výsypnom žľabe',
-      'Priamo na stavbe pridá vodu zo svojej nádrže a po práci opláchne žľab',
-    ],
-    'hardhat',
-    ['mixer-spin', 'pour-chute', 'water-drop']
-  ),
-  makeMachineCard(
-    'first_kamion',
-    'Prvý kamión s rukou',
-    '🚚',
-    'kamion',
-    'Tvoj prvý kamión alebo valník s hydraulickou rukou.',
-    'Spája nákladné auto a malý žeriav do jedného šikovného stroja. Privezie palety s tehlami, dlažbou alebo drevom a vlastnou hydraulickou rukou ich hneď vyloží presne tam, kde ich murári potrebujú.',
-    [
-      'Vysunie pevné podperné nohy, aby sa auto pri zdvíhaní neprevrátilo',
-      'Zdvíha ťažké palety cez plot alebo na poschodie pomocou kĺbovej ruky',
-      'Sklopí bočnice korby a bezpečne prevezie rozmerný stavebný materiál',
-    ],
-    'cargo-box',
-    ['stabilizer-legs', 'crane-arm', 'pallet-cargo']
-  ),
-  makeMachineCard(
-    'first_vozik',
-    'Prvý vysokozdvižný vozík',
-    '📦',
-    'vozik',
-    'Tvoj prvý vysokozdvižný vozík do skladu a dvora.',
-    'Šikovný pomocník v skladoch, stavebninách aj na pevných plochách stavieb. Svojimi oceľovými vidlami naberie ťažké palety, bezpečne ich prevezie a presne uloží aj vysoko do regálov.',
-    [
-      'Zdvíha ťažký náklad vysoko po zvislom stožiari s reťazami',
-      'Otočí sa zadnými riadenými kolesami takmer na mieste v úzkej uličke',
-      'Vyváži ťažkú paletu vpredu vďaka masívnemu zadnému protizávažiu',
-    ],
-    'warehouse',
-    ['fork-lift-up', 'tight-turn', 'balance-weight']
-  ),
-  makeMachineCard(
-    'first_valec',
-    'Prvý cestný valec',
-    '🛞',
-    'valec',
-    'Tvoj prvý cestný valec na uhladenie asfaltu.',
-    'Keď treba spevniť podklad pod novú cestu, chodník alebo cyklotrasu, nastúpi cestný valec. Svojou hmotnosťou a vibráciami utlačí štrk aj horúci asfalt do dokonale rovného a pevného povrchu.',
-    [
-      'Hutní štrk, zeminu aj čerstvý asfalt ťažkým oceľovým bubnom',
-      'Zapína vibrácie bubna, aby sa vrstvy kameňa a asfaltu pevne spojili',
-      'Kropí bubon vodou zo zabudovanej nádrže, aby sa naň asfalt nelepil',
-    ],
-    'road-cone',
-    ['roller-drum', 'vibration-wave', 'water-spray']
-  ),
-  makeMachineCard(
-    'first_finiser',
-    'Prvý finišer',
-    '🛣️',
-    'finiser',
-    'Tvoj prvý cestný finišer na pokládku asfaltu.',
-    'Hlavný majster pokládky nových ciest a diaľnic. Do prednej násypky preberie horúcu asfaltovú zmes zo sklápača a za sebou rovnomerne rozprestrie hladký koberec novej vozovky.',
-    [
-      'Prijíma horúci asfalt od cúvajúceho sklápača aj za pomalej jazdy',
-      'Rovnomerne rozkladá a predhutňuje pás asfaltu na presnú šírku a hrúbku',
-      'Plynulo kopíruje sklon cesty, aby na nej nestála dažďová voda',
-    ],
-    'road-cone',
-    ['heat-steam', 'asphalt-layer', 'road-slope']
-  ),
-  makeMachineCard(
-    'first_zeriav',
-    'Prvý žeriav',
-    '🏗️',
-    'zeriav',
-    'Tvoj prvý žeriav na dvíhanie ťažkých nosníkov.',
-    'Silák na kolesách, ktorý dosiahne vysoko nad strechy a stromy. Dvíha ťažké oceľové nosníky, drevené krovy, panely aj menšie stroje na miesta, kam sa žiadne iné auto nedostane.',
-    [
-      'Vysúva dlhočizné teleskopické rameno desiatky metrov do výšky',
-      'Rozkladá masívne podpery s podložkami pre dokonalú stabilitu',
-      'Presne zavesí a prenesie mnohotonový náklad na oceľových lanách s hákom',
-    ],
-    'hardhat',
-    ['boom-extend', 'stabilizer-legs', 'crane-hook']
-  ),
-  makeMachineCard(
-    'first_plosina',
-    'Prvá vysokozdvižná plošina',
-    '🪜',
-    'plosina',
-    'Tvoja prvá pracovná plošina pre prácu vo výškach.',
-    'Bezpečne vyvezie pracovníkov do výšky pri oprave lámp, strihaní stromov v parku či montáži na fasádach. Pracovník v koši má náradie poruke a pohyb si ovláda priamo zhora.',
-    [
-      'Vyzdvihne pracovníka v bezpečnom koši so zábradlím vysoko nad zem',
-      'Natiahne sa ponad prekážky vďaka kĺbovo-teleskopickému ramenu',
-      'Ovláda každý pohyb plynulo priamo z ovládacieho pultu v koši',
-    ],
-    'hardhat',
-    ['safety-basket', 'knuckle-reach', 'joystick-control']
-  ),
-  makeMachineCard(
-    'first_pluh',
-    'Prvý snežný pluh',
-    '❄️',
-    'pluh',
-    'Tvoj prvý snežný pluh alebo sypač na zimné cesty.',
-    'V zime udržiava cesty a horské priechody bezpečné a prejazdné. Širokou prednou radlicou odhŕňa hrubú vrstvu snehu na kraj cesty a zo zadného sypača rozhadzuje soľ či štrk proti poľadovici.',
-    [
-      'Natáča prednú radlicu doľava alebo doprava podľa smeru odhŕňania',
-      'Prerazí aj vysoké naviate záveje na horských cestách',
-      'Rovnomerne posýpa vozovku zmesou zo zadnej násypky s rozmetadlom',
-    ],
-    'snowflake',
-    ['plow-angle', 'snow-drift', 'salt-spread']
-  ),
-  makeMachineCard(
-    'first_ratrak',
-    'Prvý ratrak',
-    '🏔️',
-    'ratrak',
-    'Tvoj prvý horský ratrak na zasnežené svahy.',
-    'Pracuje vysoko v horách na strmých zasnežených svahoch, kam bežné autá nevyjdú. Po celom dni lyžovania vyrovná zjazdovky, rozbije ľadové hrudy a pripraví hladký povrch na ďalšie ráno.',
-    [
-      'Vyšplhá sa po strmom svahu vďaka extra širokým zubatým pásom',
-      'Zhrnie a rozhrnie kopy snehu polohovateľnou prednou radlicou',
-      'Vytvorí za sebou typický vrúbkovaný „menčester“ zadnou hydraulickou frézou',
-    ],
-    'snowflake',
-    ['steep-tracks', 'snow-blade', 'corduroy-lines']
-  ),
-  makeMachineCard(
-    'first_smetiarske',
-    'Prvé smetiarske auto',
-    '♻️',
-    'smetiarske',
-    'Tvoje prvé smetiarske auto pre čisté ulice.',
-    'Každý týždeň udržiava ulice čisté a odváža odpad aj triedené suroviny na spracovanie. Automaticky vysype ťažké kontajnery a odpad vnútri stlačí, aby sa ho do nadstavby zmestilo čo najviac.',
-    [
-      'Zdvíha a vysýpa popolnice aj veľké kontajnery hydraulickými ramenami',
-      'Silným lisovacím štítom stláča odpad hlboko do uzavretej nadstavby',
-      'Bezpečne odvezie veľké množstvo odpadu na zberný dvor či recykláciu',
-    ],
-    'recycle',
-    ['bin-lift', 'compress-press', 'recycle']
-  ),
-  makeMachineCard(
-    'first_zametacie',
-    'Prvé zametacie auto',
-    '🧹',
-    'zametacie',
-    'Tvoje prvé zametacie a čistiace auto.',
-    'Stará sa o čisté chodníky, námestia a okraje ciest po zime, daždi aj na jeseň. Prednými rotujúcimi kefami vymetie prach, kamienky aj opadané lístie spod obrubníkov a rovno ich povysáva.',
-    [
-      'Vymetie špinu z rohov a obrubníkov dvoma kruhovými kotúčovými kefami',
-      'Kropí cestu jemnou vodnou hmlou, aby sa pri zametaní neprášilo',
-      'Nasaje lístie a nečistoty širokou sacou hubicou do zbernej nádrže',
-    ],
-    'sparkles',
-    ['rotary-brush', 'water-spray', 'vacuum-suction']
-  ),
-  makeMachineCard(
-    'first_traktor',
-    'Prvý traktor',
-    '🚜',
-    'traktor',
-    'Tvoj prvý poľnohospodársky traktor.',
-    'Všestranný ťahúň na poli, vo vinohrade aj na dedine. Vďaka obrovským zadným kolesám s hlbokým vzorom sa nezaborí v blate a utiahne ťažkú vlečku aj desiatky rôznych poľnohospodárskych strojov.',
-    [
-      'Ťahá ťažké vlečky plné úrody, dreva alebo hliny',
-      'Pripája pluh, sejačku, kosačku či obracačku na zadný trojbodový záves',
-      'Poháňa prídavné stroje výkonom motora cez zadný kardanový hriadeľ',
-    ],
-    'wheat',
-    ['tow-trailer', 'three-point-hitch', 'pto-gear']
-  ),
-  makeMachineCard(
-    'first_kombajn',
-    'Prvý kombajn',
-    '🌾',
-    'kombajn',
-    'Tvoj prvý kombajn na letnú žatvu.',
-    'Kráľ letnej žatvy, ktorý zvládne prácu celého tímu strojov naraz. Pokosí dozreté obilie, vymláti z klasov čisté zrno a slamu úhľadne uloží za sebou do riadku.',
-    [
-      'Širokou prednou lištou s prihŕňačom pokosí široký pás obilia',
-      'Vnútri oddelí čisté zrno od pliev a slamy za nepretržitej jazdy',
-      'Vysype plný zásobník zrna cez dlhú rúru priamo do idúcej vlečky',
-    ],
-    'wheat',
-    ['cutter-reel', 'grain-separate', 'unload-spout']
-  ),
-  makeMachineCard(
-    'first_lesny_traktor',
-    'Prvý lesný traktor',
-    '🌲',
-    'lesny_traktor',
-    'Tvoj prvý lesný traktor alebo vyvážačka do lesa.',
-    'Silný lesný špecialista, ktorý sa prepletie medzi stromami v strmom a blatistom teréne. Hydraulickými kliešťami alebo navijakom vytiahne spílené kmene z hlbokého lesa až na cestu.',
-    [
-      'Vytiahne ťažkú guľatinu silnými zadnými kliešťami alebo navijakom',
-      'Prekoná blato, korene a sneh s reťazami na obrovských lesných kolesách',
-      'Odhrnie polámané konáre a zrovná lesnú zvážnicu prednou radlicou',
-    ],
-    'pine-tree',
-    ['log-grapple', 'chain-wheel', 'front-blade']
-  ),
-  makeMachineCard(
-    'first_zvoz_dreva',
-    'Prvé auto na zvoz dreva',
-    '🪵',
-    'zvoz_dreva',
-    'Tvoje prvé auto na zvoz guľatiny a dreva.',
-    'Odváža vyťažené drevo z lesa až na pílu. Nad dlhou korbou s oceľovými klanicami má vlastnú silnú hydraulickú ruku s drapákom, ktorou si naloží aj vyloží celé kmene stromov.',
-    [
-      'Naloží ťažkú guľatinu bez cudzej pomoci vlastnou rukou s drapákom',
-      'Bezpečne udrží vysokú hromadu dreva medzi oceľovými klanicami v tvare U',
-      'Prejde naložený aj úzkymi horskými cestami a lesnými mostíkmi',
-    ],
-    'pine-tree',
-    ['crane-arm', 'u-stakes', 'forest-bridge']
-  ),
-]);
+export const MACHINE_CARDS = Object.freeze(
+  MACHINE_TYPE_SPECS.flatMap((spec) =>
+    SIZE_CLASS_ORDER.map((sizeClass) => buildSizeTierCard(spec, sizeClass))
+  )
+);
 
 /**
- * 25 strieborných kariet čiat (2 rôzne stroje, prísne 1:1 zamykanie).
+ * Zachované definície čiat (25 strieborných + 15 zlatých) pre spätnú kompatibilitu
+ * s `src/buildings.js` a perzistenciou v `src/db.js`.
  */
 export const SILVER_CREW_CARDS = Object.freeze([
   makeCrewCard('excavation_duo', 'Výkopová dvojka', '⛏️', 'silver', ['bager', 'sklapac'], 'Bager vykope jamu a sklápač odvezie zeminu.'),
@@ -523,9 +903,6 @@ export const SILVER_CREW_CARDS = Object.freeze([
   makeCrewCard('foundation_pour', 'Základové pásy', '🧱', 'silver', ['bager', 'domiesavac'], 'Bager vykope základové pásy a domiešavač ich hneď zaleje betónom.'),
 ]);
 
-/**
- * 15 zlatých kariet čiat (3 rôzne stroje, prísne 1:1 zamykanie, vyhodnocované PRED striebornými).
- */
 export const GOLD_CREW_CARDS = Object.freeze([
   makeCrewCard('heavy_trio', 'Ťažká stavbárska trojka', '🚧', 'gold', ['bager', 'nakladac', 'sklapac'], 'Bager, čelný nakladač a sklápač rozbehnú každú veľkú stavbu.'),
   makeCrewCard('foundation_team', 'Základy a betón', '🧱', 'gold', ['domiesavac', 'sklapac', 'bager'], 'Kompletná zostava pre výkop aj zaliatie pevných základov.'),
@@ -544,23 +921,15 @@ export const GOLD_CREW_CARDS = Object.freeze([
   makeCrewCard('farm_estate', 'Hospodársky dvor', '🚜', 'gold', ['kombajn', 'traktor', 'nakladac'], 'Kombajn, traktor a čelný nakladač tvoria srdce veľkej farmy.'),
 ]);
 
-/**
- * 40 zamykacích kariet čiat (25 strieborných + 15 zlatých).
- * (Zachováva export `CREW_CARDS` pre kompatibilitu so zvyškom aplikácie.)
- */
 export const CREW_CARDS = Object.freeze([
   ...SILVER_CREW_CARDS,
   ...GOLD_CREW_CARDS,
 ]);
 
 /**
- * Kompletný 58-kartový katalóg: 18 bronzových + 25 strieborných + 15 zlatých kariet.
+ * Hlavný 54-kartový katalóg (18 druhov strojov × 3 veľkostné triedy: small, medium, large).
  */
-export const ALL_CARDS = Object.freeze([
-  ...MACHINE_CARDS,
-  ...SILVER_CREW_CARDS,
-  ...GOLD_CREW_CARDS,
-]);
+export const ALL_CARDS = Object.freeze([...MACHINE_CARDS]);
 
 export const MACHINE_CARD_BY_ID = new Map(MACHINE_CARDS.map((card) => [card.id, card]));
 export const CREW_CARD_BY_ID = new Map(CREW_CARDS.map((card) => [card.id, card]));
@@ -910,9 +1279,140 @@ export function isCrewLockedOnBuilding(crew) {
   );
 }
 
+const SMALL_SIZE_KEYWORDS =
+  /\b(mini\w*|mikro\w*|kompakt\w*|chodnik\w*|sadov\w*|maly|mala|male|skladov\w*|uzk\w*|bezkarsk\w*)\b/;
+const LARGE_SIZE_KEYWORDS =
+  /\b(lomov\w*|mega\w*|tazk\w*|obor|obrovsk\w*|8x8|8-koles\w*|dialnic\w*|velkokapacit\w*|velkoplos\w*|velkoobjem\w*|navijakov\w*|suprav\w*|vyskov\w*|klbov\w*\s+sklapac\w*|dump\s*truck|mining)\b/;
+
+function extractMetricNumber(rawText, unit = 't') {
+  if (!rawText || typeof rawText !== 'string') return null;
+  const text = rawText.replace(/\u00A0/g, ' ');
+
+  if (unit === 't') {
+    const tonMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:t\b|ton\w*)/i);
+    if (tonMatch) {
+      const val = Number.parseFloat(tonMatch[1].replace(',', '.'));
+      if (Number.isFinite(val) && val > 0) return val;
+    }
+    const kgMatch = text.match(/(\d[\d\s]{2,})\s*kg\b/i);
+    if (kgMatch) {
+      const val = Number.parseFloat(kgMatch[1].replace(/\s+/g, '')) / 1000;
+      if (Number.isFinite(val) && val > 0) return val;
+    }
+    return null;
+  }
+
+  if (unit === 'm3') {
+    const m3Match = text.match(/(\d+(?:[.,]\d+)?)\s*(?:m3|m³|kubik\w*)/i);
+    if (m3Match) {
+      const val = Number.parseFloat(m3Match[1].replace(',', '.'));
+      if (Number.isFinite(val) && val > 0) return val;
+    }
+    return null;
+  }
+
+  if (unit === 'hp') {
+    const hpMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:k\b|kon\w*|hp\b|ps\b)/i);
+    if (hpMatch) {
+      const val = Number.parseFloat(hpMatch[1].replace(',', '.'));
+      if (Number.isFinite(val) && val > 0) return val;
+    }
+    const kwMatch = text.match(/(\d+(?:[.,]\d+)?)\s*kw\b/i);
+    if (kwMatch) {
+      const val = Number.parseFloat(kwMatch[1].replace(',', '.')) * 1.36;
+      if (Number.isFinite(val) && val > 0) return val;
+    }
+    return null;
+  }
+
+  if (unit === 'm') {
+    const mMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:m\b|metr\w*)/i);
+    if (mMatch) {
+      const val = Number.parseFloat(mMatch[1].replace(',', '.'));
+      if (Number.isFinite(val) && val > 0) return val;
+    }
+    return null;
+  }
+
+  return null;
+}
+
 /**
- * Vyhodnotí všetkých 18 bronzových kariet strojov („Prvé úlovky“, 1 stroj).
- * DÔLEŽITÉ: Bronzové karty NEZAMYKAJÚ žiadny stroj — vyhodnocujú sa nezávisle nad celou aktívnou garážou.
+ * Zaradí skutočný stroj do veľkostnej triedy (`small` | `medium` | `large`) pre 54-kartový systém.
+ * Priorita: explicitný `sizeClass` → kľúčové slová / namerané parametre (t, m³, k, m) →
+ * skóre hmotnosti/výkonu v `stats` → predvolená stredná trieda (`medium`).
+ */
+export function classifyMachineSizeClass(machine, archetypeKey = '') {
+  if (!machine || typeof machine !== 'object') return 'medium';
+
+  const explicit = String(machine.sizeClass || '').trim().toLowerCase();
+  if (explicit === 'small' || explicit === 'medium' || explicit === 'large') {
+    return explicit;
+  }
+
+  const spec = MACHINE_TYPE_SPEC_BY_KEY.get(archetypeKey);
+  const unit = spec?.metricUnit || 't';
+  const [smallMax, largeMin] = spec?.thresholds || [6, 20];
+
+  // 1. Hľadanie presného číselného parametra v poliach stroja a stats
+  const statValues = Array.isArray(machine.stats)
+    ? machine.stats.map((s) => s?.value || '').filter(Boolean)
+    : [];
+  const rawMetricSources = [
+    machine.weight,
+    machine.power,
+    machine.capacityOrReach,
+    ...statValues,
+    machine.exactName,
+    machine.name,
+    machine.model,
+    machine.shortDescription,
+  ]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .join(' | ');
+
+  const measured = extractMetricNumber(rawMetricSources, unit);
+  if (measured !== null) {
+    if (measured < smallMax) return 'small';
+    if (measured > largeMin) return 'large';
+    return 'medium';
+  }
+
+  // Fallback na tonáž aj pri strojoch s inou primárnou jednotkou (napr. veľký žeriav / traktor)
+  if (unit !== 't') {
+    const fallbackTons = extractMetricNumber(rawMetricSources, 't');
+    if (fallbackTons !== null) {
+      if (fallbackTons < 5) return 'small';
+      if (fallbackTons > 18) return 'large';
+      return 'medium';
+    }
+  }
+
+  // 2. Kľúčové slová v názve/popise
+  const searchable = getMachineSearchableText(machine);
+  if (SMALL_SIZE_KEYWORDS.test(searchable)) return 'small';
+  if (LARGE_SIZE_KEYWORDS.test(searchable)) return 'large';
+
+  // 3. Porovnávacie skóre `stats` (1–5 ★)
+  if (Array.isArray(machine.stats) && machine.stats.length > 0) {
+    const weightStat =
+      machine.stats.find((s) => s?.key === 'weight') ||
+      machine.stats.find((s) => s?.key === 'power') ||
+      machine.stats[0];
+    const score = Number(weightStat?.score ?? weightStat?.stars ?? 0);
+    if (Number.isFinite(score) && score > 0) {
+      if (score <= 2) return 'small';
+      if (score >= 4) return 'large';
+      return 'medium';
+    }
+  }
+
+  return 'medium';
+}
+
+/**
+ * Vyhodnotí všetkých 54 Warframe Mod kariet strojov (18 druhov × 3 veľkostné triedy).
+ * Každá karta vráti presný zoznam ulovených strojov danej veľkostnej triedy a ich počet (`count`).
  */
 export function evaluateMachineCards(activeMachines = []) {
   const eligible = (Array.isArray(activeMachines) ? activeMachines : [])
@@ -925,9 +1425,14 @@ export function evaluateMachineCards(activeMachines = []) {
 
   return MACHINE_CARDS.map((card) => {
     const slot = card.slots[0];
-    const matchedMachines = eligible.filter((m) => machineMatchesSlot(m, slot));
+    const matchedMachines = eligible.filter(
+      (m) =>
+        machineMatchesSlot(m, slot) &&
+        classifyMachineSizeClass(m, card.archetypeId) === card.sizeClass
+    );
     const firstMatch = matchedMachines[0] || null;
-    const unlocked = Boolean(firstMatch);
+    const count = matchedMachines.length;
+    const unlocked = count > 0;
     return {
       card,
       kind: 'machine',
@@ -935,7 +1440,7 @@ export function evaluateMachineCards(activeMachines = []) {
       crews: [],
       matchedMachines,
       lockedMachines: [],
-      count: unlocked ? 1 : 0,
+      count,
       unlocked,
       locksMachines: false,
       hasBrandBonus: false,
@@ -947,6 +1452,23 @@ export function evaluateMachineCards(activeMachines = []) {
           matchedMachine: firstMatch,
         },
       ],
+    };
+  });
+}
+
+/**
+ * Zoskupí postup naprieč Warframe Set Bonus súpravami (`excavation_set`, `road_set`, ...).
+ */
+export function evaluateCardSets(machineSummaries = []) {
+  return Object.values(CARD_SETS).map((setMeta) => {
+    const items = machineSummaries.filter((s) => s.card?.setId === setMeta.id);
+    const unlockedCount = items.filter((s) => s.unlocked).length;
+    const totalCount = items.length;
+    return {
+      ...setMeta,
+      unlockedCount,
+      totalCount,
+      completed: totalCount > 0 && unlockedCount >= totalCount,
     };
   });
 }
@@ -1710,8 +2232,8 @@ export function summarizeCrewCardsForGarage(
 }
 
 /**
- * Zostaví kompletný prehľad všetkých 58 kariet (18 bronzových kariet strojov + 40 kariet čiat).
- * Bronzové karty strojov sa vyhodnocujú nezávisle bez zamykania; čaty striktne `gold` → `silver` (1:1).
+ * Zostaví kompletný prehľad všetkých 54 Warframe Mod kariet (18 druhov strojov × 3 veľkostné triedy)
+ * vrátane postupu v súpravách (`setSummaries`).
  */
 export function summarizeAllCardsForGarage(
   activeMachines = [],
@@ -1726,15 +2248,18 @@ export function summarizeAllCardsForGarage(
     priorityCardIds,
     options
   );
-  const allSummaries = [...machineSummaries, ...crewSummaries];
+  const setSummaries = evaluateCardSets(machineSummaries);
+  const allSummaries = [...machineSummaries];
+  const unlockedMachineCount = machineSummaries.filter((s) => s.unlocked).length;
 
   return {
     machineSummaries,
     crewSummaries,
+    setSummaries,
     allSummaries,
-    unlockedMachineCount: machineSummaries.filter((s) => s.unlocked).length,
+    unlockedMachineCount,
     unlockedCrewCount: crewSummaries.filter((s) => s.unlocked).length,
-    unlockedTotalCount: allSummaries.filter((s) => s.unlocked).length,
+    unlockedTotalCount: unlockedMachineCount,
     totalCount: ALL_CARDS.length,
   };
 }

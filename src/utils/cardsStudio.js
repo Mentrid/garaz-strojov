@@ -569,8 +569,11 @@ export function buildStudioItems({
   const items = [];
   const existingCodeIds = new Set();
 
-  const resolvePrompts = (id, fallbackObj) => {
-    const preset = DEFAULT_STUDIO_PROMPTS[id] || fallbackObj;
+  const resolvePrompts = (id, fallbackObj, fallbackPresetKey = null) => {
+    const preset =
+      DEFAULT_STUDIO_PROMPTS[id] ||
+      (fallbackPresetKey ? DEFAULT_STUDIO_PROMPTS[fallbackPresetKey] : null) ||
+      fallbackObj;
     const override = overrides[id] && typeof overrides[id] === 'object' ? overrides[id] : null;
     const shortScene =
       typeof override?.shortScene === 'string'
@@ -625,9 +628,12 @@ export function buildStudioItems({
       .filter((s) => !s.medallionExists)
       .map((s) => s.medallionPath || s.label);
 
+    const fallbackPresetKey =
+      kind === 'machine' && card.archetypeId ? `first_${card.archetypeId}` : null;
     const prompts = resolvePrompts(
       card.id,
-      buildDefaultPromptsForDraft({ ...card, kind })
+      buildDefaultPromptsForDraft({ ...card, kind }),
+      fallbackPresetKey
     );
 
     items.push({
@@ -635,6 +641,13 @@ export function buildStudioItems({
       kind,
       draftKind: kind,
       name: card.name,
+      categoryTitle: card.categoryTitle || card.name,
+      specBadge: card.specBadge || '',
+      domain: card.domain || null,
+      stars: Number.isFinite(card.stars) ? card.stars : null,
+      sizeClass: card.sizeClass || null,
+      setId: card.setId || null,
+      setName: card.setName || '',
       emoji: card.emoji || (kind === 'machine' ? '🚜' : '🃏'),
       rarity: card.rarity || (kind === 'machine' ? 'bronze' : 'silver'),
       locksMachines: kind === 'machine' ? false : card.locksMachines !== false,
@@ -1040,7 +1053,7 @@ export function parseStudioImportJson(rawText, categories = []) {
 
 export function exportStudioItemsMarkdown({ items = [], orphanFiles = [], summary = {} } = {}) {
   const lines = [
-    '# Štúdio kariet a promptov – Garáž strojov (58 kariet)',
+    '# Štúdio kariet a promptov – Garáž strojov (54 kariet strojov)',
     '',
     `- **Položky v kóde:** ${summary.totalInCode ?? 0}`,
     `- **Hotová grafika na disku:** ${summary.readyCount ?? 0} / ${summary.totalInCode ?? 0}`,

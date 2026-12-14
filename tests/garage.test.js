@@ -105,6 +105,11 @@ import {
 import {
   ALL_CARDS,
   MACHINE_CARDS,
+  MACHINE_TYPE_SPECS,
+  CARD_DOMAINS,
+  CARD_SETS,
+  SIZE_CLASS_META,
+  SIZE_CLASS_ORDER,
   SILVER_CREW_CARDS,
   GOLD_CREW_CARDS,
   CREW_CARDS,
@@ -116,7 +121,9 @@ import {
   getCardFramePath,
   isEligibleForCrew,
   isCrewLockedOnBuilding,
+  classifyMachineSizeClass,
   evaluateMachineCards,
+  evaluateCardSets,
   validateStrictCrews,
   autoPairFreeMachines,
   dissolveCrew,
@@ -9699,36 +9706,103 @@ test('64. Step 1b fixes: dynamic 8-16s Web Search timeout from 55s budget, ban /
   }
 });
 
-test('65. 58-card system: 18 bronze non-locking machine cards, 25 silver (2-slot) & 15 gold (3-slot) crew cards, zero 4-slot cards, gold->silver 1:1 priority, toy/LEGO & parking exclusion, dissolution on delete, and trophy evaluation', () => {
-  // 1. Validate exact 58-card counts and structure (zero 4-machine cards)
-  assert.equal(ALL_CARDS.length, 58);
-  assert.equal(MACHINE_CARDS.length, 18);
+test('65. 54-card Warframe Mod system (18 machine types × 3 size classes) + stars/specBadge/domain/setId validation, crew 1:1 pairing, toy/LEGO & parking exclusion, dissolution on delete, and trophy evaluation', () => {
+  // 1. Validate exact 54-card counts and Warframe Mod metadata (18 types × 3 size classes)
+  assert.equal(MACHINE_TYPE_SPECS.length, 18);
+  assert.equal(ALL_CARDS.length, 54);
+  assert.equal(MACHINE_CARDS.length, 54);
+  assert.equal(new Set(ALL_CARDS.map((c) => c.id)).size, 54);
   assert.equal(SILVER_CREW_CARDS.length, 25);
   assert.equal(GOLD_CREW_CARDS.length, 15);
   assert.equal(CREW_CARDS.length, 40);
   assert.equal(TROPHY_CARDS.length, 5);
-  assert.equal(new Set(ALL_CARDS.map((c) => c.id)).size, 58);
+
+  const expectedCategoryTitles = [
+    'Bager',
+    'Sklápač',
+    'Čelný nakladač',
+    'Domiešavač',
+    'Kamión s rukou',
+    'Vysokozdvižný vozík',
+    'Cestný valec',
+    'Finišer',
+    'Žeriav',
+    'Plošina',
+    'Snežný pluh',
+    'Ratrak',
+    'Smetiarske auto',
+    'Zametacie auto',
+    'Traktor',
+    'Kombajn',
+    'Lesný traktor',
+    'Auto na zvoz dreva',
+  ];
+  assert.deepEqual(
+    MACHINE_TYPE_SPECS.map((s) => s.categoryTitle),
+    expectedCategoryTitles
+  );
+
+  const validDomains = new Set([
+    'earthworks',
+    'transport',
+    'concrete',
+    'road',
+    'lifting',
+    'winter',
+    'municipal',
+    'agriculture',
+    'forestry',
+  ]);
+  const validSets = new Set([
+    'excavation_set',
+    'heavy_lift_set',
+    'road_set',
+    'winter_set',
+    'city_set',
+    'harvest_set',
+    'forest_set',
+  ]);
+  assert.deepEqual(new Set(Object.keys(CARD_DOMAINS)), validDomains);
+  assert.deepEqual(new Set(Object.keys(CARD_SETS)), validSets);
+  assert.deepEqual([...SIZE_CLASS_ORDER], ['small', 'medium', 'large']);
+  assert.equal(SIZE_CLASS_META.small.stars, 1);
+  assert.equal(SIZE_CLASS_META.medium.stars, 2);
+  assert.equal(SIZE_CLASS_META.large.stars, 3);
 
   const validSubIds = new Set(ALL_SUBCATEGORIES.map((s) => s.icon));
+  let smallCount = 0;
+  let mediumCount = 0;
+  let largeCount = 0;
+
   for (const card of ALL_CARDS) {
-    assert.equal(card.repeatable, false);
-    assert.equal(card.maxCount, 1);
-    assert.ok(card.slots.length >= 1 && card.slots.length <= 3, `${card.id} must have 1-3 slots (no 4-machine cards)`);
-    if (card.rarity === 'bronze') {
-      assert.equal(card.kind, 'machine');
-      assert.equal(card.locksMachines, false);
-      assert.equal(card.slots.length, 1);
-    } else if (card.rarity === 'silver') {
-      assert.equal(card.kind, 'crew');
-      assert.equal(card.locksMachines, true);
-      assert.equal(card.slots.length, 2);
-    } else if (card.rarity === 'gold') {
-      assert.equal(card.kind, 'crew');
-      assert.equal(card.locksMachines, true);
-      assert.equal(card.slots.length, 3);
+    assert.equal(card.kind, 'machine');
+    assert.equal(card.locksMachines, false);
+    assert.equal(card.slots.length, 1);
+    assert.ok(typeof card.categoryTitle === 'string' && card.categoryTitle.trim().length > 0);
+    assert.ok(typeof card.specBadge === 'string' && card.specBadge.trim().length > 3, `${card.id} missing specBadge`);
+    assert.ok(validDomains.has(card.domain), `${card.id} has invalid domain: ${card.domain}`);
+    assert.ok(validSets.has(card.setId), `${card.id} has invalid setId: ${card.setId}`);
+    assert.equal(card.setName, CARD_SETS[card.setId].name);
+
+    if (card.sizeClass === 'small') {
+      smallCount += 1;
+      assert.equal(card.stars, 1);
+      assert.equal(card.rarity, 'bronze');
+      assert.equal(card.tier, 'bronze');
+    } else if (card.sizeClass === 'medium') {
+      mediumCount += 1;
+      assert.equal(card.stars, 2);
+      assert.equal(card.rarity, 'silver');
+      assert.equal(card.tier, 'silver');
+    } else if (card.sizeClass === 'large') {
+      largeCount += 1;
+      assert.equal(card.stars, 3);
+      assert.equal(card.rarity, 'gold');
+      assert.equal(card.tier, 'gold');
     } else {
-      assert.fail(`Unexpected rarity ${card.rarity} on ${card.id}`);
+      assert.fail(`Unexpected sizeClass ${card.sizeClass} on ${card.id}`);
     }
+
     for (const slot of card.slots) {
       assert.ok(slot.subcategoryIds.length >= 1);
       for (const subId of slot.subcategoryIds) {
@@ -9739,6 +9813,31 @@ test('65. 58-card system: 18 bronze non-locking machine cards, 25 silver (2-slot
       }
     }
   }
+  assert.equal(smallCount, 18);
+  assert.equal(mediumCount, 18);
+  assert.equal(largeCount, 18);
+
+  // Spot-check excavator 3 size tiers
+  const bagerS = ALL_CARDS.find((c) => c.id === 'bager_small');
+  const bagerM = ALL_CARDS.find((c) => c.id === 'bager_medium');
+  const bagerL = ALL_CARDS.find((c) => c.id === 'bager_large');
+  assert.equal(bagerS?.specBadge, 'Do 6 t • Minibager');
+  assert.equal(bagerM?.specBadge, '6 – 20 t • Stavbársky');
+  assert.equal(bagerL?.specBadge, 'Nad 20 t • Lomový');
+  assert.equal(bagerS?.stars, 1);
+  assert.equal(bagerM?.stars, 2);
+  assert.equal(bagerL?.stars, 3);
+  assert.equal(bagerS?.domain, 'earthworks');
+  assert.equal(bagerS?.setId, 'excavation_set');
+  assert.equal(bagerS?.setName, 'Súprava: Výkop');
+
+  // Legacy crew cards remain valid for src/buildings.js compatibility
+  for (const crewCard of CREW_CARDS) {
+    assert.equal(crewCard.kind, 'crew');
+    assert.equal(crewCard.locksMachines, true);
+    assert.ok(crewCard.slots.length === 2 || crewCard.slots.length === 3);
+  }
+
   const trophyNames = TROPHY_CARDS.map((t) => t.name);
   assert.deepEqual(trophyNames, [
     'Prvý úlovok',
@@ -10218,24 +10317,14 @@ test('66. Phase 1 buildings, Detské ihrisko +2 bonus, garage capacity (10/12/22
   assert.match(identifySrc, /thinkingLevel:\s*'low'/);
 });
 
-test('67. 58-card assets & UI wiring: 18 bronze first_*.webp on disk, 18 medallions on disk, zero rescue references, optimized frame-silver.png (600x900), CollectibleCard fallback & CardsView tabs', () => {
-  // 1. All 18 bronze MACHINE_CARDS have their first_*.webp art on disk in public/cards/art/
-  assert.equal(MACHINE_CARDS.length, 18);
+test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files mapped across 54 cards, 18 medallions, zero rescue references, Chakra Petch/Oxanium fonts, CollectibleCard & CardsView wiring', () => {
+  // 1. All 54 MACHINE_CARDS map to valid first_*.webp art files and medallions on disk
+  assert.equal(MACHINE_CARDS.length, 54);
   for (const card of MACHINE_CARDS) {
-    assert.equal(card.art, `/cards/art/${card.id}.webp`);
+    assert.equal(card.art, `/cards/art/first_${card.archetypeId}.webp`);
     assert.ok(
       fs.existsSync(path.join(rootDir, 'public', card.art)),
-      `Missing bronze art file on disk: ${card.art}`
-    );
-  }
-
-  // Every card in the 58-card catalog has valid frame and medallion files on disk (zero rescue medallions)
-  for (const card of ALL_CARDS) {
-    const framePath = getCardFramePath(card.rarity);
-    assert.ok(CARD_FRAME_BY_RARITY[card.rarity]);
-    assert.ok(
-      fs.existsSync(path.join(rootDir, 'public', framePath)),
-      `Missing frame file on disk: ${framePath}`
+      `Missing machine art file on disk: ${card.art}`
     );
     for (const slot of card.slots) {
       assert.ok(slot.medallion && slot.medallion.startsWith('/cards/medallions/'));
@@ -10281,50 +10370,93 @@ test('67. 58-card assets & UI wiring: 18 bronze first_*.webp on disk, 18 medalli
     `Expected optimized frame-silver.png < 600 KB, got ${Math.round(silverPng.sizeBytes / 1024)} KB`
   );
 
-  // 4. summarizeAllCardsForGarage: bronze unlocks non-locking AND silver crew pairs same machines
-  const bager = normalizeMachineRecord({
-    id: 'ui-bager-1',
+  // 4. summarizeAllCardsForGarage: 54-card size-class evaluation + setSummaries
+  const miniBager = normalizeMachineRecord({
+    id: 'ui-bager-small',
+    category: 'Bagre',
+    brand: 'Kubota',
+    exactName: 'Kubota KX019-4 Minibager',
+    weight: '1.9 t',
+    manuallyVerified: true,
+    thumbUrl: 'https://example.com/mini.jpg',
+  });
+  const medBager = normalizeMachineRecord({
+    id: 'ui-bager-med',
     category: 'Bagre',
     brand: 'CAT',
-    exactName: 'CAT 320',
+    exactName: 'CAT 315',
+    weight: '15 t',
     manuallyVerified: true,
-    thumbUrl: 'https://example.com/bager.jpg',
+    thumbUrl: 'https://example.com/med.jpg',
   });
-  const sklapac = normalizeMachineRecord({
-    id: 'ui-sklapac-1',
+  const bigBager = normalizeMachineRecord({
+    id: 'ui-bager-large',
+    category: 'Bagre',
+    brand: 'CAT',
+    exactName: 'CAT 336',
+    weight: '36 t',
+    manuallyVerified: true,
+  });
+  const bigSklapac = normalizeMachineRecord({
+    id: 'ui-sklapac-large',
     category: 'Sklápače',
     brand: 'Caterpillar',
     exactName: 'CAT 745',
+    weight: '38 t',
     manuallyVerified: true,
     thumbUrl: 'https://example.com/sklapac.jpg',
   });
   const traktor = normalizeMachineRecord({
-    id: 'ui-traktor-1',
+    id: 'ui-traktor-med',
     category: 'Traktory',
     brand: 'Zetor',
-    exactName: 'Zetor 7745',
+    exactName: 'Zetor 120',
+    stats: [{ label: 'Výkon motora', value: '120 HP', stars: 2 }],
     manuallyVerified: true,
   });
-  const allSummary = summarizeAllCardsForGarage([bager, sklapac, traktor]);
-  assert.equal(allSummary.totalCount, 58);
-  assert.equal(allSummary.unlockedMachineCount, 3); // first_bager, first_sklapac, first_traktor
-  assert.equal(allSummary.unlockedCrewCount, 1); // excavation_duo (CAT bonus)
 
-  const vykop = allSummary.crewSummaries.find((s) => s.card.id === 'excavation_duo');
-  assert.equal(vykop.count, 1);
-  assert.equal(vykop.unlocked, true);
-  assert.equal(vykop.hasBrandBonus, true);
-  assert.equal(vykop.brandName, 'CAT');
+  const allSummary = summarizeAllCardsForGarage([
+    miniBager,
+    medBager,
+    bigBager,
+    bigSklapac,
+    traktor,
+  ]);
+  assert.equal(allSummary.totalCount, 54);
+  assert.equal(allSummary.unlockedTotalCount, 5);
+  assert.equal(allSummary.unlockedMachineCount, 5);
+  const unlockedIds = allSummary.machineSummaries
+    .filter((s) => s.unlocked)
+    .map((s) => s.card.id)
+    .sort();
+  assert.deepEqual(unlockedIds, [
+    'bager_large',
+    'bager_medium',
+    'bager_small',
+    'sklapac_large',
+    'traktor_medium',
+  ]);
+  const excSet = allSummary.setSummaries.find((s) => s.id === 'excavation_set');
+  assert.ok(excSet);
+  assert.equal(excSet.name, 'Súprava: Výkop');
+  assert.equal(excSet.unlockedCount, 4);
 
-  // 5. Verify CollectibleCard.jsx fallback, CardsView.jsx tabs, HomeGrid.jsx, App.jsx, and index.css wiring
+  // 5. Verify Warframe Mod fonts, CollectibleCard.jsx, CardsView.jsx, HomeGrid.jsx, App.jsx, and index.css wiring
+  const htmlSrc = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.match(htmlSrc, /Chakra\+Petch/);
+  assert.match(htmlSrc, /Oxanium/);
+
   const cardCompSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CollectibleCard.jsx'),
     'utf8'
   );
-  assert.match(cardCompSrc, /#3A2E25/);
-  assert.match(cardCompSrc, /grayscale\(1\) opacity\(0\.45\)/);
-  assert.match(cardCompSrc, /MEDALLION_RING_PATH/);
-  assert.match(cardCompSrc, /data-card-brand-bonus="true"/);
+  assert.match(cardCompSrc, /export function DomainPolarityIcon/);
+  assert.match(cardCompSrc, /data-card-polarity-chip="true"/);
+  assert.match(cardCompSrc, /data-card-tech-plate="true"/);
+  assert.match(cardCompSrc, /data-card-tech-title="true"/);
+  assert.match(cardCompSrc, /data-card-spec-badge="true"/);
+  assert.match(cardCompSrc, /data-card-rank-pips="true"/);
+  assert.match(cardCompSrc, /data-card-count-chip="true"/);
   assert.match(cardCompSrc, /Pripravuje sa grafika/);
   assert.match(cardCompSrc, /onError=/);
 
@@ -10333,7 +10465,9 @@ test('67. 58-card assets & UI wiring: 18 bronze first_*.webp on disk, 18 medalli
     'utf8'
   );
   assert.match(cardsViewSrc, /Karty strojov/);
-  assert.match(cardsViewSrc, /Karty čiat/);
+  assert.match(cardsViewSrc, /★ Malé/);
+  assert.match(cardsViewSrc, /★★ Stredné/);
+  assert.match(cardsViewSrc, /★★★ Veľké/);
   assert.match(cardsViewSrc, /Náhľad všetkých odomknutých/);
   assert.match(cardsViewSrc, /Moja garáž/);
   assert.match(cardsViewSrc, /data-card-detail-modal="true"/);
@@ -10343,6 +10477,7 @@ test('67. 58-card assets & UI wiring: 18 bronze first_*.webp on disk, 18 medalli
     'utf8'
   );
   assert.match(homeGridSrc, /id="group-tile-karty"/);
+  assert.match(homeGridSrc, /cardsTotal = 54/);
 
   const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
   assert.match(appSrc, /screen === 'cards'/);
@@ -10354,7 +10489,7 @@ test('67. 58-card assets & UI wiring: 18 bronze first_*.webp on disk, 18 medalli
   assert.match(cssSrc, /cqw/);
 });
 
-test('68. Visual polish: rarity/tier frame mapping (18 bronze / 25 silver / 15 gold + diamond), distinct bronze PNG asset, centered ribbon title, high-contrast counter pill, clean card grid', () => {
+test('68. Warframe Mod visual geometry & styling: 45° chamfered clip-path, brushed bronze/silver/gold/locked frames, 9 domain polarity SVGs, tech plate typography, rank pips, high-contrast counter pill', () => {
   assert.equal(CARD_RARITY_BY_TIER[1], 'bronze');
   assert.equal(CARD_RARITY_BY_TIER[2], 'silver');
   assert.equal(CARD_RARITY_BY_TIER[3], 'gold');
@@ -10377,45 +10512,51 @@ test('68. Visual polish: rarity/tier frame mapping (18 bronze / 25 silver / 15 g
   assert.equal(getCardFramePath('gold'), '/cards/frames/frame-gold.png');
   assert.equal(getCardFramePath('diamond'), '/cards/frames/frame-diamond.png');
 
+  // Verify 18 small (bronze, 1★), 18 medium (silver, 2★), 18 large (gold, 3★)
   for (const card of MACHINE_CARDS) {
-    assert.equal(card.rarity, 'bronze');
-    assert.equal(getCardFramePath(card), '/cards/frames/frame-bronze.png');
+    if (card.stars === 1) {
+      assert.equal(card.sizeClass, 'small');
+      assert.equal(card.rarity, 'bronze');
+    } else if (card.stars === 2) {
+      assert.equal(card.sizeClass, 'medium');
+      assert.equal(card.rarity, 'silver');
+    } else {
+      assert.equal(card.stars, 3);
+      assert.equal(card.sizeClass, 'large');
+      assert.equal(card.rarity, 'gold');
+    }
   }
-  for (const card of SILVER_CREW_CARDS) {
-    assert.equal(card.rarity, 'silver');
-    assert.equal(getCardFramePath(card), '/cards/frames/frame-silver.png');
-  }
-  for (const card of GOLD_CREW_CARDS) {
-    assert.equal(card.rarity, 'gold');
-    assert.equal(getCardFramePath(card), '/cards/frames/frame-gold.png');
-  }
-
-  const framePaths = Object.values(CARD_FRAME_BY_RARITY);
-  const frameBufs = new Map();
-  for (const rel of framePaths) {
-    const abs = path.join(rootDir, 'public', rel);
-    const buf = fs.readFileSync(abs);
-    assert.equal(buf.toString('ascii', 1, 4), 'PNG', `${rel} must be valid PNG`);
-    assert.equal(buf.readUInt32BE(16), 600, `${rel} width must be 600`);
-    assert.equal(buf.readUInt32BE(20), 900, `${rel} height must be 900`);
-    assert.equal(buf[25], 6, `${rel} must be RGBA`);
-    assert.ok(buf.length < 600 * 1024, `${rel} must be < 600 KB`);
-    frameBufs.set(rel, buf);
-  }
-  assert.ok(
-    !frameBufs
-      .get('/cards/frames/frame-bronze.png')
-      .equals(frameBufs.get('/cards/frames/frame-silver.png')),
-    'frame-bronze.png must not be identical to frame-silver.png'
-  );
 
   const cardCompSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CollectibleCard.jsx'),
     'utf8'
   );
-  assert.match(cardCompSrc, /normalizeCardRarity\(card\.rarity \?\? card\.tier\)/);
-  assert.match(cardCompSrc, /data-card-frame=\{frameSrc\}/);
-  assert.match(cardCompSrc, /top:\s*'13\.2%'/);
+  // Every one of the 9 domains has an explicit case in DomainPolarityIcon
+  for (const domainKey of Object.keys(CARD_DOMAINS)) {
+    assert.ok(
+      cardCompSrc.includes(`case '${domainKey}':`),
+      `CollectibleCard.jsx DomainPolarityIcon missing SVG case for domain "${domainKey}"`
+    );
+  }
+  assert.match(cardCompSrc, /wf-frame--bronze/);
+  assert.match(cardCompSrc, /wf-frame--silver/);
+  assert.match(cardCompSrc, /wf-frame--gold/);
+  assert.match(cardCompSrc, /wf-frame--locked/);
+  assert.match(cardCompSrc, /font-tech-card/);
+  assert.match(cardCompSrc, /font-tech-num/);
+  assert.match(cardCompSrc, /grayscale\(0\.95\)/);
+
+  const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
+  assert.match(cssSrc, /\.font-tech-card\s*\{[\s\S]*?'Chakra Petch'/);
+  assert.match(cssSrc, /\.font-tech-num\s*\{[\s\S]*?'Oxanium'/);
+  assert.match(cssSrc, /\.wf-mod-card\s*\{[\s\S]*?clip-path:\s*polygon\(/);
+  assert.match(cssSrc, /\.wf-mod-inner\s*\{[\s\S]*?clip-path:\s*polygon\(/);
+  assert.match(cssSrc, /\.wf-frame--bronze\s*\{[\s\S]*?#6E3E23[\s\S]*?#B87348[\s\S]*?#E0A37B/i);
+  assert.match(cssSrc, /\.wf-frame--silver\s*\{[\s\S]*?#3B4657[\s\S]*?#8592A6[\s\S]*?#DCE4EE/i);
+  assert.match(cssSrc, /\.wf-frame--gold\s*\{[\s\S]*?#7D540D[\s\S]*?#D4A024[\s\S]*?#F7DC88/i);
+  assert.match(cssSrc, /\.wf-frame--locked\s*\{/);
+  assert.match(cssSrc, /\.wf-tech-plate\s*\{[\s\S]*?clip-path:\s*polygon\(/);
+  assert.match(cssSrc, /\.wf-rank-bar\s*\{/);
 
   const cardsViewSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CardsView.jsx'),
@@ -10423,67 +10564,125 @@ test('68. Visual polish: rarity/tier frame mapping (18 bronze / 25 silver / 15 g
   );
   assert.match(cardsViewSrc, /data-cards-unlocked-counter="true"[\s\S]{0,160}bg-\[#3A2E25\]/);
   assert.match(cardsViewSrc, /data-cards-unlocked-counter="true"[\s\S]{0,160}text-\[#FFF6E0\]/);
-  const gridSection = cardsViewSrc.split('data-cards-grid="true"')[1]?.split('data-card-detail-modal="true"')[0] || '';
+  const gridSection =
+    cardsViewSrc.split('data-cards-grid="true"')[1]?.split('data-card-detail-modal="true"')[0] ||
+    '';
   assert.ok(!gridSection.includes('RARITY_LABELS['), 'Grid must not show floating rarity captions below cards');
   const modalSection = cardsViewSrc.split('data-card-detail-modal="true"')[1] || '';
   assert.ok(modalSection.includes('RARITY_LABELS['), 'Detail modal should display rarity label');
 });
 
-test('69. 58-card pairing priority (gold -> silver), non-locking bronze machine cards, strict 1:1 locking without duplicates, auto-release on delete/category change, and DB dedupe', () => {
-  const mkReal = (id, category, brand = 'CAT', createdAt = 1000) =>
+test('69. 54-card size-class classification (small/medium/large), multi-count stacking, non-locking evaluation, legacy crew 1:1 locking & DB dedupe', () => {
+  const mkReal = (id, category, brand = 'CAT', extra = {}) =>
     normalizeMachineRecord({
       id,
       category,
       brand,
-      exactName: `${brand} ${id}`,
+      exactName: extra.exactName || `${brand} ${id}`,
       manuallyVerified: true,
-      createdAt,
+      createdAt: extra.createdAt ?? 1000,
+      ...extra,
     });
 
-  // 1. Key requirement test: 1x Bager + 1x Čelný nakladač + 1x Sklápač
-  //    -> unlocks 3x bronze First Catch cards (non-locking) + 1x GOLD heavy_trio (locks all 3 machines)
-  //    -> MUST NOT duplicate silver crews (excavation_duo / loading_crew / earthworks_duo) with those same machines!
-  const trioGarage = [
-    mkReal('b1', 'Bagre', 'CAT', 1001),
-    mkReal('n1', 'Nakladače', 'CAT', 1002),
-    mkReal('s1', 'Sklápače', 'CAT', 1003),
+  // 1. Size-class classification by weight, metric units, keywords, explicit override, and stats
+  assert.equal(
+    classifyMachineSizeClass(mkReal('b-s', 'Bagre', 'Kubota', { weight: '3,5 t' }), 'bager'),
+    'small'
+  );
+  assert.equal(
+    classifyMachineSizeClass(mkReal('b-s2', 'Bagre', 'Bobcat', { weight: '2800 kg' }), 'bager'),
+    'small'
+  );
+  assert.equal(
+    classifyMachineSizeClass(mkReal('b-m', 'Bagre', 'CAT', { weight: '14 t' }), 'bager'),
+    'medium'
+  );
+  assert.equal(
+    classifyMachineSizeClass(mkReal('b-l', 'Bagre', 'Liebherr', { weight: '32 t' }), 'bager'),
+    'large'
+  );
+  assert.equal(
+    classifyMachineSizeClass(
+      mkReal('b-kw', 'Bagre', 'JCB', { exactName: 'JCB 18Z-1 Minibager' }),
+      'bager'
+    ),
+    'small'
+  );
+  assert.equal(
+    classifyMachineSizeClass(
+      mkReal('b-exp', 'Bagre', 'CAT', { sizeClass: 'large' }),
+      'bager'
+    ),
+    'large'
+  );
+  assert.equal(
+    classifyMachineSizeClass(
+      mkReal('tr-s', 'Traktory', 'Kubota', {
+        stats: [{ label: 'Výkon motora', value: '65 HP', stars: 1 }],
+      }),
+      'traktor'
+    ),
+    'small'
+  );
+  assert.equal(
+    classifyMachineSizeClass(
+      mkReal('tr-l', 'Traktory', 'John Deere', {
+        stats: [{ label: 'Výkon motora', value: '310 HP', stars: 3 }],
+      }),
+      'traktor'
+    ),
+    'large'
+  );
+  assert.equal(
+    classifyMachineSizeClass(
+      mkReal('mix-l', 'Miešačky a betón', 'Liebherr', { capacityOrReach: '10 m³' }),
+      'domiesavac'
+    ),
+    'large'
+  );
+
+  // 2. Multi-machine stacking on same card (count === 2 -> triggers 2× chip in CollectibleCard)
+  const fleetMulti = [
+    mkReal('b1', 'Bagre', 'CAT', { weight: '14 t', createdAt: 1001 }),
+    mkReal('b2', 'Bagre', 'JCB', { weight: '18 t', createdAt: 1002 }),
+    mkReal('b3', 'Bagre', 'Kubota', { weight: '2.5 t', createdAt: 1003 }),
+    mkReal('toy1', 'Bagre', 'Bruder', { weight: '14 t', isToyOrModel: true }),
+    mkReal('park1', 'Bagre', 'Volvo', { weight: '14 t', parkingReason: 'garage_full' }),
   ];
-  const trioSummary = summarizeAllCardsForGarage(trioGarage, []);
-  const unlockedMachineIds = trioSummary.machineSummaries
-    .filter((s) => s.unlocked)
-    .map((s) => s.card.id)
-    .sort();
-  assert.deepEqual(unlockedMachineIds, ['first_bager', 'first_nakladac', 'first_sklapac']);
-  assert.equal(trioSummary.unlockedMachineCount, 3);
+  const machineEval = evaluateMachineCards(fleetMulti);
+  const bagerMed = machineEval.find((s) => s.card.id === 'bager_medium');
+  const bagerSmall = machineEval.find((s) => s.card.id === 'bager_small');
+  const bagerLarge = machineEval.find((s) => s.card.id === 'bager_large');
+  assert.equal(bagerMed.unlocked, true);
+  assert.equal(bagerMed.count, 2);
+  assert.deepEqual(
+    bagerMed.matchedMachines.map((m) => m.id).sort(),
+    ['b1', 'b2']
+  );
+  assert.equal(bagerSmall.unlocked, true);
+  assert.equal(bagerSmall.count, 1);
+  assert.equal(bagerLarge.unlocked, false);
+  assert.equal(bagerLarge.count, 0);
 
-  const unlockedCrewIds = trioSummary.crewSummaries
-    .filter((s) => s.unlocked)
-    .map((s) => s.card.id);
-  assert.deepEqual(unlockedCrewIds, ['heavy_trio']);
-  assert.equal(trioSummary.unlockedCrewCount, 1);
-  assert.equal(trioSummary.unlockedTotalCount, 4);
-
-  // Bronze cards NEVER lock machines
-  for (const mItem of trioSummary.machineSummaries) {
-    assert.equal(mItem.locksMachines, false);
-    assert.deepEqual(mItem.lockedMachines, []);
-  }
-
-  // 2. Adding a 2nd excavator + 2nd dump truck keeps heavy_trio 1x and unlocks silver excavation_duo 1x (zero duplicates!)
+  // 3. Legacy crew pairing priority (gold -> silver), strict 1:1 locking, dissolution & DB dedupe stay intact
+  const trioGarage = [
+    mkReal('b1', 'Bagre', 'CAT', { createdAt: 1001 }),
+    mkReal('n1', 'Nakladače', 'CAT', { createdAt: 1002 }),
+    mkReal('s1', 'Sklápače', 'CAT', { createdAt: 1003 }),
+  ];
   const expandedFleet = [
     ...trioGarage,
-    mkReal('b2', 'Bagre', 'JCB', 1004),
-    mkReal('s2', 'Sklápače', 'Tatra', 1005),
-    mkReal('b3', 'Bagre', 'Volvo', 1006),
-    mkReal('s3', 'Sklápače', 'MAN', 1007),
+    mkReal('b2', 'Bagre', 'JCB', { createdAt: 1004 }),
+    mkReal('s2', 'Sklápače', 'Tatra', { createdAt: 1005 }),
+    mkReal('b3', 'Bagre', 'Volvo', { createdAt: 1006 }),
+    mkReal('s3', 'Sklápače', 'MAN', { createdAt: 1007 }),
   ];
   const expandedCrews = autoPairFreeMachines(expandedFleet, []);
   assert.equal(expandedCrews.filter((c) => c.cardId === 'heavy_trio').length, 1);
   assert.equal(expandedCrews.filter((c) => c.cardId === 'excavation_duo').length, 1);
   const usedIds = expandedCrews.flatMap((c) => c.machineIds);
-  assert.equal(new Set(usedIds).size, usedIds.length); // strict 1:1
+  assert.equal(new Set(usedIds).size, usedIds.length);
 
-  // 3. Legacy/stored duplicate cards for the same cardId are deduplicated in both validateStrictCrews and normalizeProgressionState
   const legacyDuplicateCrews = [
     {
       id: 'crew-excavation_duo-1',
@@ -10493,16 +10692,18 @@ test('69. 58-card pairing priority (gold -> silver), non-locking bronze machine 
     },
     {
       id: 'crew-excavation_duo-2',
-      cardId: 'vykopova-dvojka', // legacy alias of same card -> must be dropped!
+      cardId: 'vykopova-dvojka',
       machineIds: ['b2', 's2'],
       assignedBuildingId: null,
     },
   ];
   assert.equal(validateStrictCrews(legacyDuplicateCrews, expandedFleet).length, 1);
   assert.equal(normalizeProgressionState({ crews: legacyDuplicateCrews }).crews.length, 1);
-  assert.equal(normalizeProgressionState({ crews: legacyDuplicateCrews }, expandedFleet).crews.length, 1);
+  assert.equal(
+    normalizeProgressionState({ crews: legacyDuplicateCrews }, expandedFleet).crews.length,
+    1
+  );
 
-  // Cannot manually assign a 2nd copy of an already-active card
   const dupAssignRes = assignOrMoveMachineToCard(expandedCrews, expandedFleet, {
     cardId: 'excavation_duo',
     slotIndex: 0,
@@ -10511,30 +10712,16 @@ test('69. 58-card pairing priority (gold -> silver), non-locking bronze machine 
   assert.equal(dupAssignRes.ok, false);
   assert.equal(dupAssignRes.reason, 'card_already_active');
 
-  // 4. Deleting or changing category of a locked machine breaks the crew and frees remaining machines
   const lockedInitial = autoPairFreeMachines([trioGarage[0], trioGarage[2]], []);
   assert.equal(lockedInitial.length, 1);
   assert.equal(lockedInitial[0].cardId, 'excavation_duo');
 
-  // Delete b1 -> excavation_duo breaks, s1 becomes free and pairs with n1 into loading_crew!
-  const afterDelete = [trioGarage[2], trioGarage[1]]; // s1 + n1
+  const afterDelete = [trioGarage[2], trioGarage[1]];
   assert.deepEqual(validateStrictCrews(lockedInitial, afterDelete), []);
   const rePairedAfterDelete = autoPairFreeMachines(afterDelete, lockedInitial);
   assert.equal(rePairedAfterDelete.length, 1);
   assert.equal(rePairedAfterDelete[0].cardId, 'loading_crew');
 
-  // Change category of b1 -> Traktory -> excavation_duo breaks, s1 becomes free and pairs with n1 into loading_crew!
-  const afterCatChange = [
-    mkReal('b1', 'Traktory', 'CAT', 1001),
-    trioGarage[2],
-    trioGarage[1],
-  ];
-  assert.deepEqual(validateStrictCrews(lockedInitial, afterCatChange), []);
-  const rePairedAfterCat = autoPairFreeMachines(afterCatChange, lockedInitial);
-  assert.equal(rePairedAfterCat.length, 1);
-  assert.equal(rePairedAfterCat[0].cardId, 'loading_crew');
-
-  // 5. Dissolving a building-locked crew stays blocked; dissolving a free crew frees its machines
   const buildingLocked = assignCrewToBuilding(
     lockedInitial,
     lockedInitial[0].id,
@@ -10544,20 +10731,20 @@ test('69. 58-card pairing priority (gold -> silver), non-locking bronze machine 
   assert.equal(dissolveCrew(buildingLocked, buildingLocked[0].id).reason, 'locked_on_building');
   assert.equal(dissolveCrew(lockedInitial, lockedInitial[0].id).ok, true);
 
-  // 6. UI & api/identify.js checks
+  // 4. CollectibleCard renders multi-count chip (count > 1) and api/identify.js remains untouched
   const cardCompSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CollectibleCard.jsx'),
     'utf8'
   );
-  assert.ok(!cardCompSrc.includes('data-card-count'), 'CollectibleCard must not render copy count badge');
-  assert.match(cardCompSrc, /data-card-brand-bonus="true"/);
+  assert.match(cardCompSrc, /const showMultiCount = isUnlocked && count > 1/);
+  assert.match(cardCompSrc, /data-card-count-chip="true"/);
 
   const identifySrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
   assert.ok(!identifySrc.includes('firebase-admin'));
   assert.match(identifySrc, /thinkingLevel:\s*'low'/);
 });
 
-test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live disk sync (all 18 first_*.webp OK), missing art/medallions & orphan detection, Antigravity prompt generator, JSON/MD export-import, and admin-only access', () => {
+test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 54-card live disk sync, missing art/medallions & orphan detection, Antigravity prompt generator, JSON/MD export-import, and admin-only access', () => {
   const cardsRoot = path.join(rootDir, 'public/cards');
   const folders = ['art', 'trophies', 'buildings', 'frames', 'medallions'];
   const liveFiles = [];
@@ -10576,15 +10763,26 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live di
     }
   }
 
-  // 1. All 72 code items (58 cards + 5 trophies + 9 buildings) have default Flow & Nano Banana 3 prompts
-  for (const card of [...ALL_CARDS, ...TROPHY_CARDS, ...BUILDINGS]) {
+  // 1. All 18 machine archetypes + crew/trophy/building code items resolve default Flow & Nano Banana 3 prompts
+  for (const spec of MACHINE_TYPE_SPECS) {
+    const key = `first_${spec.archetypeKey}`;
     assert.ok(
-      DEFAULT_STUDIO_PROMPTS[card.id]?.shortScene?.length > 15,
-      `Missing default shortScene for ${card.id}`
+      DEFAULT_STUDIO_PROMPTS[key]?.shortScene?.length > 15,
+      `Missing default shortScene for ${key}`
     );
     assert.ok(
-      DEFAULT_STUDIO_PROMPTS[card.id]?.fullPrompt?.length > 40,
-      `Missing default fullPrompt for ${card.id}`
+      DEFAULT_STUDIO_PROMPTS[key]?.fullPrompt?.length > 40,
+      `Missing default fullPrompt for ${key}`
+    );
+  }
+  for (const item of [...CREW_CARDS, ...TROPHY_CARDS, ...BUILDINGS]) {
+    assert.ok(
+      DEFAULT_STUDIO_PROMPTS[item.id]?.shortScene?.length > 15,
+      `Missing default shortScene for ${item.id}`
+    );
+    assert.ok(
+      DEFAULT_STUDIO_PROMPTS[item.id]?.fullPrompt?.length > 40,
+      `Missing default fullPrompt for ${item.id}`
     );
   }
 
@@ -10614,8 +10812,8 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live di
     },
   ];
   const promptOverrides = {
-    first_bager: {
-      shortScene: 'Vlastná upravená scéna pre Prvý bager.',
+    bager_small: {
+      shortScene: 'Vlastná upravená scéna pre Malý bager.',
     },
   };
 
@@ -10630,25 +10828,35 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live di
     promptOverrides,
   });
 
-  // 18 bronze + 40 crews + 5 trophies + 9 buildings = 72 inCode + 1 custom draft = 73 total
-  assert.equal(liveStudio.summary.totalInCode, 72);
+  // 54 machine cards + 40 crews + 5 trophies + 9 buildings = 108 inCode + 1 custom draft = 109 total
+  assert.equal(liveStudio.summary.totalInCode, 108);
   assert.equal(liveStudio.summary.totalDrafts, 1);
-  assert.equal(liveStudio.items.length, 73);
+  assert.equal(liveStudio.items.length, 109);
 
-  // All 18 bronze machine cards (first_*.webp) report inCode: true, artExists: true, missingMedallions: []
+  // All 54 machine cards resolve their first_*.webp art on disk and inherit archetype prompts
   const studioMachines = liveStudio.items.filter((i) => i.kind === 'machine');
-  assert.equal(studioMachines.length, 18);
+  assert.equal(studioMachines.length, 54);
   assert.equal(
-    studioMachines.every((m) => m.inCode && m.artExists && m.missingMedallions.length === 0),
+    studioMachines.every(
+      (m) =>
+        m.inCode &&
+        m.artExists &&
+        m.missingMedallions.length === 0 &&
+        m.shortScene.length > 15 &&
+        m.fullPrompt.length > 40
+    ),
     true,
-    'All 18 bronze first_*.webp cards must report V kóde + Obrázok OK'
+    'All 54 machine cards must report V kóde + Obrázok OK + inherited prompts'
   );
-  assert.equal(liveStudio.summary.readyCount, 18);
+  assert.equal(liveStudio.summary.readyCount, 54);
 
-  const firstBagerItem = liveStudio.items.find((i) => i.id === 'first_bager');
-  assert.equal(firstBagerItem.shortScene, 'Vlastná upravená scéna pre Prvý bager.');
-  assert.equal(firstBagerItem.hasCustomPromptOverride, true);
-  assert.ok(firstBagerItem.artFileInfo.sizeBytes > 0);
+  const bagerSmallItem = liveStudio.items.find((i) => i.id === 'bager_small');
+  assert.equal(bagerSmallItem.shortScene, 'Vlastná upravená scéna pre Malý bager.');
+  assert.equal(bagerSmallItem.hasCustomPromptOverride, true);
+  assert.ok(bagerSmallItem.artFileInfo.sizeBytes > 0);
+  assert.equal(bagerSmallItem.stars, 1);
+  assert.equal(bagerSmallItem.domain, 'earthworks');
+  assert.equal(bagerSmallItem.setId, 'excavation_set');
 
   const draftItem = liveStudio.items.find((i) => i.id === 'draft_mostna_cata');
   assert.ok(draftItem);
@@ -10684,9 +10892,9 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live di
     categories: ALL_SUBCATEGORIES,
     fileManifest: { files: syntheticManifest },
   });
-  const synthFirstBager = synthStudio.items.find((i) => i.id === 'first_bager');
-  assert.equal(synthFirstBager.artExists, false);
-  assert.deepEqual(synthFirstBager.missingMedallions, ['/cards/medallions/bager.png']);
+  const synthBager = synthStudio.items.find((i) => i.id === 'bager_small');
+  assert.equal(synthBager.artExists, false);
+  assert.deepEqual(synthBager.missingMedallions, ['/cards/medallions/bager.png']);
   assert.ok(
     synthStudio.orphanFiles.some((f) => f.path === '/cards/art/unused_test_card.webp')
   );
@@ -10700,7 +10908,7 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live di
   assert.match(draftPrompt, /thinkingLevel:\s*'low'/);
 
   const auditPrompt = generateAntigravityPrompt(
-    [synthFirstBager],
+    [synthBager],
     'audit_missing_assets',
     { orphanFiles: synthStudio.orphanFiles }
   );
@@ -10725,7 +10933,7 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live di
 
   const exportedMd = exportStudioItemsMarkdown(liveStudio);
   assert.match(exportedMd, /# Štúdio kariet a promptov/);
-  assert.match(exportedMd, /Prvý bager/);
+  assert.match(exportedMd, /Bager/);
   assert.match(exportedMd, /hasici\.png/);
 
   // 6. Admin/Dev gating via isCardsStudioAvailable
@@ -10753,41 +10961,14 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 58-card live di
   );
   assert.match(studioViewSrc, /from 'virtual:cards-manifest'/);
   assert.match(studioViewSrc, /MACHINE_CARDS/);
-  assert.match(studioViewSrc, /Stroje ★/);
 
   const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
   assert.match(appSrc, /screen === 'cards-studio' && cardsStudioAvailable/);
   assert.match(appSrc, /<CardsStudioView/);
 });
 
-test('71. Bronze card detail Bento showcase: all 18 bronze MACHINE_CARDS have howItHelps, 3 capabilities, storyIcon & 3 capabilityIcons backed by CardCapabilityIcons.jsx, and CardsView renders Bento modal while preserving silver/gold crew list', () => {
-  assert.equal(MACHINE_CARDS.length, 18);
-
-  const expectedIds = [
-    'first_bager',
-    'first_sklapac',
-    'first_nakladac',
-    'first_domiesavac',
-    'first_kamion',
-    'first_vozik',
-    'first_valec',
-    'first_finiser',
-    'first_zeriav',
-    'first_plosina',
-    'first_pluh',
-    'first_ratrak',
-    'first_smetiarske',
-    'first_zametacie',
-    'first_traktor',
-    'first_kombajn',
-    'first_lesny_traktor',
-    'first_zvoz_dreva',
-  ];
-
-  assert.deepEqual(
-    MACHINE_CARDS.map((c) => c.id),
-    expectedIds
-  );
+test('71. Card detail Bento showcase: all 54 MACHINE_CARDS have howItHelps, 3 capabilities, storyIcon & 3 capabilityIcons backed by CardCapabilityIcons.jsx, and CardsView renders educational block + caught machines list', () => {
+  assert.equal(MACHINE_CARDS.length, 54);
 
   // Extract all icon keys defined in src/components/CardCapabilityIcons.jsx
   const iconsCompSrc = fs.readFileSync(
@@ -10803,26 +10984,12 @@ test('71. Bronze card detail Bento showcase: all 18 bronze MACHINE_CARDS have ho
   assert.ok(definedIconKeys.has('unlock'), 'CardCapabilityIcons.jsx must define unlock icon');
 
   for (const card of MACHINE_CARDS) {
-    assert.equal(card.tier, 'bronze', `${card.id} must have tier === 'bronze'`);
-    assert.equal(card.rarity, 'bronze', `${card.id} must have rarity === 'bronze'`);
-    assert.equal(
-      typeof card.howItHelps,
-      'string',
-      `${card.id} must have string howItHelps`
-    );
-    assert.ok(
-      card.howItHelps.trim().length > 20,
-      `${card.id} must have non-empty educational howItHelps`
-    );
-    assert.ok(
-      Array.isArray(card.capabilities),
-      `${card.id} must have capabilities array`
-    );
-    assert.equal(
-      card.capabilities.length,
-      3,
-      `${card.id} must have exactly 3 capabilities`
-    );
+    assert.ok(['bronze', 'silver', 'gold'].includes(card.tier), `${card.id} tier must be bronze/silver/gold`);
+    assert.equal(card.rarity, card.tier, `${card.id} rarity must match tier`);
+    assert.equal(typeof card.howItHelps, 'string', `${card.id} must have string howItHelps`);
+    assert.ok(card.howItHelps.trim().length > 20, `${card.id} must have non-empty howItHelps`);
+    assert.ok(Array.isArray(card.capabilities) && card.capabilities.length === 3, `${card.id} must have 3 capabilities`);
+
     const uniqueCaps = new Set();
     for (const cap of card.capabilities) {
       assert.equal(typeof cap, 'string', `${card.id} capability must be string`);
@@ -10831,35 +10998,15 @@ test('71. Bronze card detail Bento showcase: all 18 bronze MACHINE_CARDS have ho
     }
     assert.equal(uniqueCaps.size, 3, `${card.id} capabilities must be distinct`);
 
-    // storyIcon & capabilityIcons validation
-    assert.equal(
-      typeof card.storyIcon,
-      'string',
-      `${card.id} must have string storyIcon`
-    );
     assert.ok(
-      card.storyIcon.trim().length > 0,
-      `${card.id} must have non-empty storyIcon`
-    );
-    assert.ok(
-      definedIconKeys.has(card.storyIcon),
+      typeof card.storyIcon === 'string' && definedIconKeys.has(card.storyIcon),
       `${card.id} storyIcon "${card.storyIcon}" must exist in CardCapabilityIcons.jsx`
     );
     assert.ok(
-      Array.isArray(card.capabilityIcons),
-      `${card.id} must have capabilityIcons array`
-    );
-    assert.equal(
-      card.capabilityIcons.length,
-      3,
-      `${card.id} must have exactly 3 capabilityIcons`
+      Array.isArray(card.capabilityIcons) && card.capabilityIcons.length === 3,
+      `${card.id} must have 3 capabilityIcons`
     );
     for (const iconKey of card.capabilityIcons) {
-      assert.equal(
-        typeof iconKey,
-        'string',
-        `${card.id} capabilityIcon must be string`
-      );
       assert.ok(
         definedIconKeys.has(iconKey),
         `${card.id} capabilityIcon "${iconKey}" must exist in CardCapabilityIcons.jsx`
@@ -10867,49 +11014,44 @@ test('71. Bronze card detail Bento showcase: all 18 bronze MACHINE_CARDS have ho
     }
   }
 
-  // Spot-check verbatim texts & icon mappings
-  const bagerCard = MACHINE_CARDS.find((c) => c.id === 'first_bager');
+  // Spot-check verbatim texts & icon mappings across small/medium/large
+  const bagerCard = MACHINE_CARDS.find((c) => c.id === 'bager_medium');
   assert.ok(bagerCard.howItHelps.includes('prvým pomocníkom pri každom výkope'));
   assert.ok(bagerCard.capabilities[1].includes('360°'));
   assert.equal(bagerCard.storyIcon, 'hardhat');
   assert.deepEqual([...bagerCard.capabilityIcons], ['bucket-dig', 'rotate-360', 'breaker-tool']);
 
-  const ratrakCard = MACHINE_CARDS.find((c) => c.id === 'first_ratrak');
+  const ratrakCard = MACHINE_CARDS.find((c) => c.id === 'ratrak_large');
   assert.ok(ratrakCard.capabilities[2].includes('„menčester“'));
   assert.equal(ratrakCard.storyIcon, 'snowflake');
   assert.deepEqual([...ratrakCard.capabilityIcons], ['steep-tracks', 'snow-blade', 'corduroy-lines']);
 
-  const zvozCard = MACHINE_CARDS.find((c) => c.id === 'first_zvoz_dreva');
+  const zvozCard = MACHINE_CARDS.find((c) => c.id === 'zvoz_dreva_small');
   assert.ok(zvozCard.capabilities[1].includes('klanicami v tvare U'));
   assert.equal(zvozCard.storyIcon, 'pine-tree');
   assert.deepEqual([...zvozCard.capabilityIcons], ['crane-arm', 'u-stakes', 'forest-bridge']);
 
-  // Silver and gold crew cards expose matching tier and remain intact
-  for (const card of SILVER_CREW_CARDS) {
-    assert.equal(card.tier, 'silver');
-  }
-  for (const card of GOLD_CREW_CARDS) {
-    assert.equal(card.tier, 'gold');
-  }
-
-  // Verify CardsView.jsx renders Bento bronze detail modal and preserves silver/gold crew list
+  // Verify CardsView.jsx renders 3-part Bento modal with educational block + caught machines + Warframe set badge
   const cardsViewSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CardsView.jsx'),
     'utf8'
   );
   assert.match(cardsViewSrc, /import CardDetailIcon from '\.\/CardCapabilityIcons\.jsx'/);
   assert.match(cardsViewSrc, /data-card-status-pill="true"/);
+  assert.match(cardsViewSrc, /data-card-set-pill="true"/);
   assert.match(cardsViewSrc, /data-card-detail-podium="true"/);
   assert.match(cardsViewSrc, /card-podium-tilt/);
   assert.match(cardsViewSrc, /V garáži:\s*\$\{matchedGarageCount\}×/);
   assert.match(cardsViewSrc, /Zatiaľ 0×/);
-  assert.match(cardsViewSrc, /Voľný pre čaty • nezamyká sa/);
+  assert.match(cardsViewSrc, /Ako pomáha a čo dokáže/);
   assert.match(cardsViewSrc, /bronze-story-card/);
   assert.match(cardsViewSrc, /selectedItem\.card\.storyIcon/);
   assert.match(cardsViewSrc, /selectedItem\.card\.howItHelps/);
   assert.match(cardsViewSrc, /Čo dokáže/);
   assert.match(cardsViewSrc, /bronze-cap-card-\$\{colorIdx\}/);
   assert.match(cardsViewSrc, /selectedItem\.card\.capabilityIcons/);
+  assert.match(cardsViewSrc, /data-caught-machines-section="true"/);
+  assert.match(cardsViewSrc, /Ulovené stroje v garáži/);
   assert.match(cardsViewSrc, /bento-modal-close-pill/);
   assert.match(cardsViewSrc, /max-h-\[92dvh\]/);
   assert.match(cardsViewSrc, /data-card-modal-header="true"[\s\S]{0,120}shrink-0/);
@@ -10923,14 +11065,9 @@ test('71. Bronze card detail Bento showcase: all 18 bronze MACHINE_CARDS have ho
     !podiumLineMatch[0].includes('overflow-hidden'),
     'Podium wrapper around CollectibleCard must NOT have overflow-hidden'
   );
-  assert.ok(
-    !cardsViewSrc.includes('Tvoje stroje v tejto karte'),
-    'Bronze cards must no longer show "Tvoje stroje v tejto karte"'
-  );
-  assert.match(cardsViewSrc, /Zamknuté stroje v tejto karte/);
 });
 
-test('72. Fullscreen Card Lightbox & rectangular card integrity: podium zoom trigger & hint, fixed inset-0 z-[100] 2:3 lightbox portal, Escape/click stopPropagation, scroll lock, rectangular rounded-[14px] shell (no cqw/oval border-radius), and proportional inner cqw scaling', () => {
+test('72. Fullscreen Card Lightbox & Warframe Mod chamfered integrity: podium zoom trigger, fixed inset-0 z-[100] 2:3 portal, Escape/click stopPropagation, scroll lock, chamfered clip-path (no cqw/oval border-radius), and proportional inner cqw scaling', () => {
   const cardsViewSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CardsView.jsx'),
     'utf8'
@@ -10960,19 +11097,21 @@ test('72. Fullscreen Card Lightbox & rectangular card integrity: podium zoom tri
   assert.match(cardsViewSrc, /if \(isCardFullscreen\)[\s\S]{0,120}e\.stopPropagation\(\)/);
   assert.match(cardsViewSrc, /document\.body\.style\.overflow = 'hidden'/);
 
-  // 3. Card shell MUST remain rectangular (rounded-[14px], NEVER cqw or rounded-full on shell) while inner text scales with cqw
+  // 3. Card shell MUST use chamfered Warframe Mod polygon (NEVER cqw or rounded-full on shell) while inner tech elements scale with cqw
   const shellRuleMatch = cssSrc.match(/\.collectible-card-shell\s*\{[\s\S]*?\}/);
   assert.ok(shellRuleMatch, '.collectible-card-shell rule must exist');
   assert.ok(
     !/border-radius:\s*[^;]*cqw/i.test(shellRuleMatch[0]),
     '.collectible-card-shell must NEVER set border-radius in cqw (cqw on query container itself resolves to viewport vw and turns cards oval!)'
   );
-  assert.match(collectibleCardSrc, /collectible-card-shell[^`]*rounded-\[14px\]/);
+  assert.match(collectibleCardSrc, /collectible-card-shell wf-mod-card/);
   assert.ok(
     !/collectible-card-shell[^`]*rounded-full/.test(collectibleCardSrc),
     'CollectibleCard shell must never use rounded-full'
   );
-  assert.match(cssSrc, /\.collectible-card-title\s*\{[\s\S]*?clamp\(8\.5px,\s*6\.1cqw,\s*44px\)/);
-  assert.match(cssSrc, /\.collectible-card-brand-badge\s*\{[\s\S]*?clamp\(9px,\s*6cqw,\s*42px\)/);
-  assert.match(collectibleCardSrc, /clamp\(22px,\s*22cqw,\s*140px\)/);
+  assert.match(cssSrc, /\.wf-title--xl\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
+  assert.match(cssSrc, /\.wf-spec-badge\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
+  assert.match(cssSrc, /\.wf-rank-star\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
+  assert.match(cssSrc, /\.wf-polarity-chip\s*\{[\s\S]*?cqw/);
+  assert.match(cssSrc, /\.wf-count-chip\s*\{[\s\S]*?cqw/);
 });

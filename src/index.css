@@ -680,38 +680,193 @@
 }
 
 /* =========================================================
-   ZBERATEĽSKÉ AKVARELOVÉ KARTY ČIAT (2:3 + container queries)
+   WARFRAME MOD ZBERATEĽSKÉ KARTY (2:3 + container queries)
    ========================================================= */
+.font-tech-card {
+  font-family: 'Chakra Petch', 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+.font-tech-num {
+  font-family: 'Oxanium', 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
 .collectible-card-shell {
   aspect-ratio: 2 / 3;
   flex-shrink: 0;
   container-type: inline-size;
-  box-shadow:
-    0 8px 18px rgba(0, 0, 0, 0.34),
-    0 2px 4px rgba(0, 0, 0, 0.22);
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.36));
+}
+
+.wf-mod-card {
+  clip-path: polygon(
+    8.2% 0%,
+    91.8% 0%,
+    100% 5.47%,
+    100% 94.53%,
+    91.8% 100%,
+    8.2% 100%,
+    0% 94.53%,
+    0% 5.47%
+  );
+}
+
+.wf-mod-inner {
+  clip-path: polygon(
+    6.6% 0%,
+    93.4% 0%,
+    100% 4.4%,
+    100% 95.6%,
+    93.4% 100%,
+    6.6% 100%,
+    0% 95.6%,
+    0% 4.4%
+  );
+}
+
+/* Brúsené kovové rámy podľa úrovne hviezdičiek */
+.wf-frame--bronze {
+  background: linear-gradient(
+    142deg,
+    #6e3e23 0%,
+    #b87348 34%,
+    #e0a37b 52%,
+    #a5623b 72%,
+    #5f331b 100%
+  );
+}
+
+.wf-frame--silver {
+  background: linear-gradient(
+    142deg,
+    #3b4657 0%,
+    #8592a6 34%,
+    #dce4ee 52%,
+    #778499 72%,
+    #313b4a 100%
+  );
+}
+
+.wf-frame--gold {
+  background: linear-gradient(
+    142deg,
+    #7d540d 0%,
+    #d4a024 34%,
+    #f7dc88 52%,
+    #c6911c 72%,
+    #6c4709 100%
+  );
+}
+
+.wf-frame--locked {
+  background: linear-gradient(
+    142deg,
+    #2a3240 0%,
+    #4c5769 36%,
+    #6c788b 54%,
+    #3f4a5b 76%,
+    #222935 100%
+  );
+}
+
+.wf-brushed-sheen {
+  background: repeating-linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0.08) 0px,
+    rgba(255, 255, 255, 0.08) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  mix-blend-mode: overlay;
+}
+
+/* Ľavý horný odznak počtu (Oxanium) */
+.wf-count-chip {
+  background: rgba(18, 22, 29, 0.92);
+  border: max(1px, 0.55cqw) solid currentColor;
+  padding: 1.8cqw 3.4cqw;
+  font-size: clamp(9px, 6.4cqw, 36px);
+  clip-path: polygon(
+    18% 0%,
+    100% 0%,
+    100% 78%,
+    82% 100%,
+    0% 100%,
+    0% 22%
+  );
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+/* Pravý horný čip domény (Polarity Badge) */
+.wf-polarity-chip {
+  width: 15.8cqw;
+  height: 15.8cqw;
+  background: rgba(18, 22, 29, 0.92);
+  border: max(1px, 0.55cqw) solid currentColor;
+  clip-path: polygon(
+    22% 0%,
+    100% 0%,
+    100% 78%,
+    78% 100%,
+    0% 100%,
+    0% 22%
+  );
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+/* Spodný technický štítok (Lower Tech Plate) */
+.wf-tech-plate {
+  background: linear-gradient(
+    180deg,
+    rgba(30, 34, 41, 0.96) 0%,
+    rgba(22, 26, 33, 0.98) 100%
+  );
+  margin-top: -5.4cqw;
+  padding: 4.4cqw 2cqw 3.2cqw;
+  clip-path: polygon(
+    7.5% 0%,
+    92.5% 0%,
+    100% 22%,
+    100% 100%,
+    0% 100%,
+    0% 22%
+  );
 }
 
 .collectible-card-title {
-  font-size: clamp(8.5px, 6.1cqw, 44px);
-  padding-top: 0.35cqw;
-  text-shadow: 0 1px 0 rgba(255, 250, 235, 0.72);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
 }
 
-.collectible-card-title--long {
-  font-size: clamp(7.5px, 5cqw, 36px);
+.wf-title--md {
+  font-size: clamp(9.5px, 8.6cqw, 44px);
 }
 
-.collectible-card-badge {
-  font-size: clamp(8.5px, 5.8cqw, 38px);
-  padding: 1.6cqw 3.4cqw;
-  min-width: 13cqw;
+.wf-title--lg {
+  font-size: clamp(8.5px, 6.9cqw, 36px);
 }
 
-.collectible-card-brand-badge {
-  font-size: clamp(9px, 6cqw, 42px);
-  width: 12.5cqw;
-  height: 12.5cqw;
-  border-width: max(1.5px, 0.7cqw);
+.wf-title--xl {
+  font-size: clamp(7.5px, 5.5cqw, 30px);
+}
+
+.wf-spec-badge {
+  font-size: clamp(6.8px, 4.5cqw, 23px);
+  margin-top: 1.5cqw;
+}
+
+/* Spodná lišta s hviezdičkami úrovne (Rank Pips) */
+.wf-rank-bar {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 19, 25, 0.98) 0%,
+    rgba(25, 30, 39, 0.98) 100%
+  );
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 2.1cqw 4cqw 2.9cqw;
+}
+
+.wf-rank-star {
+  font-size: clamp(10px, 8.2cqw, 42px);
 }
 
 /* =========================================================
