@@ -122,6 +122,7 @@ import {
   isEligibleForCrew,
   isCrewLockedOnBuilding,
   classifyMachineSizeClass,
+  getMachineSizeTierInfo,
   evaluateMachineCards,
   evaluateCardSets,
   validateStrictCrews,
@@ -187,6 +188,9 @@ import {
   writeCapacitySimulationMode,
   resolveSimulatedCapacityState,
   isCardsStudioAvailable,
+  FREE_MACHINE_CARDS_LIMIT,
+  readFullAlbumUnlocked,
+  writeFullAlbumUnlocked,
 } from '../src/utils/featureFlags.js';
 import {
   CARDS_STUDIO_STORAGE_KEY,
@@ -10441,9 +10445,9 @@ test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files map
   assert.equal(excSet.name, 'Súprava: Výkop');
   assert.equal(excSet.unlockedCount, 4);
 
-  // 5. Verify Warframe Mod fonts, CollectibleCard.jsx, CardsView.jsx, HomeGrid.jsx, App.jsx, and index.css wiring
+  // 5. Verify Saira Condensed & Oxanium fonts, CollectibleCard.jsx, CardsView.jsx, HomeGrid.jsx, App.jsx, and index.css wiring
   const htmlSrc = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
-  assert.match(htmlSrc, /Chakra\+Petch/);
+  assert.match(htmlSrc, /Saira\+Condensed/);
   assert.match(htmlSrc, /Oxanium/);
 
   const cardCompSrc = fs.readFileSync(
@@ -10451,8 +10455,9 @@ test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files map
     'utf8'
   );
   assert.match(cardCompSrc, /export function DomainPolarityIcon/);
+  assert.match(cardCompSrc, /data-card-top-bar="true"/);
+  assert.match(cardCompSrc, /data-card-bottom-bar="true"/);
   assert.match(cardCompSrc, /data-card-polarity-chip="true"/);
-  assert.match(cardCompSrc, /data-card-tech-plate="true"/);
   assert.match(cardCompSrc, /data-card-tech-title="true"/);
   assert.match(cardCompSrc, /data-card-spec-badge="true"/);
   assert.match(cardCompSrc, /data-card-rank-pips="true"/);
@@ -10478,6 +10483,7 @@ test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files map
   );
   assert.match(homeGridSrc, /id="group-tile-karty"/);
   assert.match(homeGridSrc, /cardsTotal = 54/);
+  assert.match(homeGridSrc, /\{safeCardsCount\} \/ \{safeCardsTotal\} kariet/);
 
   const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
   assert.match(appSrc, /screen === 'cards'/);
@@ -10489,7 +10495,7 @@ test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files map
   assert.match(cssSrc, /cqw/);
 });
 
-test('68. Warframe Mod visual geometry & styling: 45° chamfered clip-path, brushed bronze/silver/gold/locked frames, 9 domain polarity SVGs, tech plate typography, rank pips, high-contrast counter pill', () => {
+test('68. Brushed metallic card styling: rounded-2xl borderless sides, brushed bronze/silver/gold/locked top & bottom bars, #151921 Saira Condensed / Oxanium typography, 9 domain polarity SVGs, high-contrast counter pill', () => {
   assert.equal(CARD_RARITY_BY_TIER[1], 'bronze');
   assert.equal(CARD_RARITY_BY_TIER[2], 'silver');
   assert.equal(CARD_RARITY_BY_TIER[3], 'gold');
@@ -10538,25 +10544,25 @@ test('68. Warframe Mod visual geometry & styling: 45° chamfered clip-path, brus
       `CollectibleCard.jsx DomainPolarityIcon missing SVG case for domain "${domainKey}"`
     );
   }
-  assert.match(cardCompSrc, /wf-frame--bronze/);
-  assert.match(cardCompSrc, /wf-frame--silver/);
-  assert.match(cardCompSrc, /wf-frame--gold/);
-  assert.match(cardCompSrc, /wf-frame--locked/);
-  assert.match(cardCompSrc, /font-tech-card/);
+  assert.match(cardCompSrc, /wf-bar--bronze/);
+  assert.match(cardCompSrc, /wf-bar--silver/);
+  assert.match(cardCompSrc, /wf-bar--gold/);
+  assert.match(cardCompSrc, /wf-bar--locked/);
+  assert.match(cardCompSrc, /font-card-condensed/);
   assert.match(cardCompSrc, /font-tech-num/);
   assert.match(cardCompSrc, /grayscale\(0\.95\)/);
 
   const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
-  assert.match(cssSrc, /\.font-tech-card\s*\{[\s\S]*?'Chakra Petch'/);
+  assert.match(cssSrc, /\.font-card-condensed\s*\{[\s\S]*?'Saira Condensed'/);
   assert.match(cssSrc, /\.font-tech-num\s*\{[\s\S]*?'Oxanium'/);
-  assert.match(cssSrc, /\.wf-mod-card\s*\{[\s\S]*?clip-path:\s*polygon\(/);
-  assert.match(cssSrc, /\.wf-mod-inner\s*\{[\s\S]*?clip-path:\s*polygon\(/);
-  assert.match(cssSrc, /\.wf-frame--bronze\s*\{[\s\S]*?#6E3E23[\s\S]*?#B87348[\s\S]*?#E0A37B/i);
-  assert.match(cssSrc, /\.wf-frame--silver\s*\{[\s\S]*?#3B4657[\s\S]*?#8592A6[\s\S]*?#DCE4EE/i);
-  assert.match(cssSrc, /\.wf-frame--gold\s*\{[\s\S]*?#7D540D[\s\S]*?#D4A024[\s\S]*?#F7DC88/i);
-  assert.match(cssSrc, /\.wf-frame--locked\s*\{/);
-  assert.match(cssSrc, /\.wf-tech-plate\s*\{[\s\S]*?clip-path:\s*polygon\(/);
-  assert.match(cssSrc, /\.wf-rank-bar\s*\{/);
+  assert.match(cssSrc, /\.wf-bar--bronze\s*\{/);
+  assert.match(cssSrc, /\.wf-bar--silver\s*\{/);
+  assert.match(cssSrc, /\.wf-bar--gold\s*\{/);
+  assert.match(cssSrc, /\.wf-bar--locked\s*\{/);
+  assert.match(cssSrc, /\.wf-top-bar\s*\{/);
+  assert.match(cssSrc, /\.wf-bottom-bar\s*\{/);
+  assert.match(cssSrc, /\.wf-engraved-text\s*\{[\s\S]*?#151921/);
+  assert.match(cssSrc, /\.wf-stars-capsule\s*\{/);
 
   const cardsViewSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CardsView.jsx'),
@@ -11097,21 +11103,169 @@ test('72. Fullscreen Card Lightbox & Warframe Mod chamfered integrity: podium zo
   assert.match(cardsViewSrc, /if \(isCardFullscreen\)[\s\S]{0,120}e\.stopPropagation\(\)/);
   assert.match(cardsViewSrc, /document\.body\.style\.overflow = 'hidden'/);
 
-  // 3. Card shell MUST use chamfered Warframe Mod polygon (NEVER cqw or rounded-full on shell) while inner tech elements scale with cqw
+  // 3. Card shell MUST stay rectangular rounded-2xl (NEVER cqw or rounded-full on shell) while inner bar elements scale with cqw
   const shellRuleMatch = cssSrc.match(/\.collectible-card-shell\s*\{[\s\S]*?\}/);
   assert.ok(shellRuleMatch, '.collectible-card-shell rule must exist');
   assert.ok(
     !/border-radius:\s*[^;]*cqw/i.test(shellRuleMatch[0]),
     '.collectible-card-shell must NEVER set border-radius in cqw (cqw on query container itself resolves to viewport vw and turns cards oval!)'
   );
-  assert.match(collectibleCardSrc, /collectible-card-shell wf-mod-card/);
+  assert.match(collectibleCardSrc, /collectible-card-shell[^`]*rounded-2xl/);
   assert.ok(
     !/collectible-card-shell[^`]*rounded-full/.test(collectibleCardSrc),
     'CollectibleCard shell must never use rounded-full'
   );
-  assert.match(cssSrc, /\.wf-title--xl\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
+  assert.match(cssSrc, /\.wf-bar-title--xl\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
   assert.match(cssSrc, /\.wf-spec-badge\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
   assert.match(cssSrc, /\.wf-rank-star\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
   assert.match(cssSrc, /\.wf-polarity-chip\s*\{[\s\S]*?cqw/);
   assert.match(cssSrc, /\.wf-count-chip\s*\{[\s\S]*?cqw/);
+});
+
+test('73. Manual sizeTierOverride in MachineDetailModal/db.js and 5-free-cards + Vault paywall mode (FREE_MACHINE_CARDS_LIMIT = 5, fullAlbumUnlocked)', async () => {
+  // 1. Manual sizeTierOverride takes precedence over measured weight/keywords and persists via updateMachineMetadata
+  const legacyExcavator = normalizeMachineRecord({
+    id: 'm-legacy-bager',
+    category: 'Bagre',
+    brand: 'JCB',
+    exactName: 'JCB Rýpadlo',
+    weight: '14 t', // automatic -> medium (2★)
+    manuallyVerified: true,
+    createdAt: 1000,
+  });
+  assert.equal(classifyMachineSizeClass(legacyExcavator, 'bager'), 'medium');
+  const autoInfo = getMachineSizeTierInfo(legacyExcavator);
+  assert.equal(autoInfo.sizeTier, 'medium');
+  assert.equal(autoInfo.override, null);
+  assert.equal(autoInfo.shortLabel, '2★ Stredný');
+
+  let savedLocal = null;
+  let patchedFirestore = null;
+  const updateRes = await updateMachineMetadata(
+    legacyExcavator.id,
+    { sizeTierOverride: 'large' },
+    'uid-tier-test',
+    {
+      existingMachine: legacyExcavator,
+      localPutFn: async (rec) => {
+        savedLocal = rec;
+      },
+      updateDocFn: async (_id, patch) => {
+        patchedFirestore = patch;
+      },
+    }
+  );
+  assert.equal(updateRes.machine.sizeTierOverride, 'large');
+  assert.equal(savedLocal.sizeTierOverride, 'large');
+  assert.equal(patchedFirestore.sizeTierOverride, 'large');
+  assert.equal(classifyMachineSizeClass(updateRes.machine, 'bager'), 'large');
+  const overrideInfo = getMachineSizeTierInfo(updateRes.machine);
+  assert.equal(overrideInfo.sizeTier, 'large');
+  assert.equal(overrideInfo.override, 'large');
+  assert.equal(overrideInfo.shortLabel, '3★ Veľký');
+  assert.equal(overrideInfo.cardId, 'bager_large');
+
+  // Toys return null from getMachineSizeTierInfo
+  assert.equal(
+    getMachineSizeTierInfo(
+      normalizeMachineRecord({ id: 'm-toy', category: 'Bagre', isToyOrModel: true })
+    ),
+    null
+  );
+
+  // 2. FREE_MACHINE_CARDS_LIMIT = 5 & fullAlbumUnlocked localStorage toggle
+  assert.equal(FREE_MACHINE_CARDS_LIMIT, 5);
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  assert.equal(readFullAlbumUnlocked(mockStorage), false);
+  writeFullAlbumUnlocked(true, mockStorage);
+  assert.equal(readFullAlbumUnlocked(mockStorage), true);
+  writeFullAlbumUnlocked(false, mockStorage);
+  assert.equal(readFullAlbumUnlocked(mockStorage), false);
+
+  // 3. 7 distinct earned cards with fullAlbumUnlocked: false -> first 5 unlocked free, 6th & 7th lockedByPaywall: true
+  const mkVerified = (id, category, weight, createdAt) =>
+    normalizeMachineRecord({
+      id,
+      category,
+      brand: 'CAT',
+      exactName: `CAT ${id}`,
+      weight,
+      manuallyVerified: true,
+      createdAt,
+    });
+  const sevenMachines = [
+    mkVerified('m1', 'Bagre', '3 t', 1001),       // bager_small (1st -> free)
+    mkVerified('m2', 'Bagre', '14 t', 1002),      // bager_medium (2nd -> free)
+    mkVerified('m3', 'Bagre', '32 t', 1003),      // bager_large (3rd -> free)
+    mkVerified('m4', 'Sklápače', '8 t', 1004),    // sklapac_small (4th -> free)
+    mkVerified('m5', 'Sklápače', '34 t', 1005),   // sklapac_large (5th -> free)
+    mkVerified('m6', 'Nakladače', '12 t', 1006),  // nakladac_medium (6th -> VAULT)
+    mkVerified('m7', 'Traktory', '120 HP', 1007), // traktor_medium (7th -> VAULT)
+  ];
+
+  const limitedSummary = summarizeAllCardsForGarage(sevenMachines, [], [], {
+    autoPair: false,
+    fullAlbumUnlocked: false,
+  });
+  assert.equal(limitedSummary.unlockedTotalCount, 5);
+  assert.equal(limitedSummary.earnedTotalCount, 7);
+  assert.equal(limitedSummary.vaultLockedCount, 2);
+
+  const vaultCardIds = limitedSummary.machineSummaries
+    .filter((s) => s.lockedByPaywall)
+    .map((s) => s.card.id)
+    .sort();
+  assert.deepEqual(vaultCardIds, ['nakladac_medium', 'traktor_medium']);
+
+  const freeCardIds = limitedSummary.machineSummaries
+    .filter((s) => s.unlocked)
+    .map((s) => s.card.id)
+    .sort();
+  assert.deepEqual(freeCardIds, [
+    'bager_large',
+    'bager_medium',
+    'bager_small',
+    'sklapac_large',
+    'sklapac_small',
+  ]);
+
+  // With fullAlbumUnlocked: true -> all 7 earned cards are unlocked with 0 in vault
+  const fullSummary = summarizeAllCardsForGarage(sevenMachines, [], [], {
+    autoPair: false,
+    fullAlbumUnlocked: true,
+  });
+  assert.equal(fullSummary.unlockedTotalCount, 7);
+  assert.equal(fullSummary.vaultLockedCount, 0);
+  assert.equal(
+    fullSummary.machineSummaries.every((s) => s.lockedByPaywall === false),
+    true
+  );
+
+  // 4. UI wiring checks for MachineDetailModal, SettingsModal, CardsView, and CollectibleCard
+  const detailSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/MachineDetailModal.jsx'),
+    'utf8'
+  );
+  assert.match(detailSrc, /data-machine-size-tier-badge="true"/);
+  assert.match(detailSrc, /data-size-tier-switcher="true"/);
+  assert.match(detailSrc, /sizeTierOverride:\s*nextTier/);
+
+  const settingsSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/SettingsModal.jsx'),
+    'utf8'
+  );
+  assert.match(settingsSrc, /id="toggle-full-album-unlocked"/);
+  assert.match(settingsSrc, /5 ZADARMO \+ TREZOR/);
+
+  const cardsViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsView.jsx'),
+    'utf8'
+  );
+  assert.match(cardsViewSrc, /data-cards-vault-banner="true"/);
+  assert.match(cardsViewSrc, /data-card-vault-modal="true"/);
+  assert.match(cardsViewSrc, /Čaká v trezore/);
 });

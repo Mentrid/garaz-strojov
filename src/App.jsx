@@ -104,6 +104,8 @@ import {
   readAllowFileUploadPreference,
   writeAllowFileUploadPreference,
   isCardsStudioAvailable,
+  readFullAlbumUnlocked,
+  writeFullAlbumUnlocked,
 } from './utils/featureFlags.js';
 
 import Header from './components/Header.jsx';
@@ -210,6 +212,9 @@ export default function App() {
   const testFileUploadFeatureEnabled = isTestFileUploadFeatureAvailable();
   const [allowFileUpload, setAllowFileUpload] = useState(() =>
     readAllowFileUploadPreference()
+  );
+  const [fullAlbumUnlocked, setFullAlbumUnlocked] = useState(() =>
+    readFullAlbumUnlocked()
   );
   const [captureSourceModalOpen, setCaptureSourceModalOpen] = useState(false);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
@@ -3335,10 +3340,16 @@ export default function App() {
         setActiveSubcategory(subMeta.name);
       }
       triggerHaptic(20);
+      const isSizeTierOnlyUpdate =
+        updates?.sizeTierOverride !== undefined &&
+        updates?.subcategoryId === undefined &&
+        updates?.brand === undefined;
       showToast(
         wasYellow && !isYellowParkedMachine(updated)
           ? 'Stroj bol upravený a presunutý do Garáže ✓'
-          : 'Kategória a značka boli upravené ✓'
+          : isSizeTierOnlyUpdate
+            ? 'Veľkostná trieda stroja bola uložená ✓'
+            : 'Kategória a značka boli upravené ✓'
       );
       return updated;
     },
@@ -3790,12 +3801,27 @@ export default function App() {
     showToast('Voľné stroje boli automaticky dopárované ✓');
   }, [effectiveCrews, garageMachines, persistProgressionUpdate, showToast]);
 
+  const handleToggleFullAlbumUnlocked = useCallback(
+    (nextUnlocked) => {
+      const saved = writeFullAlbumUnlocked(nextUnlocked);
+      setFullAlbumUnlocked(saved);
+      triggerHaptic(16);
+      showToast(
+        saved
+          ? 'Plný album (54 kariet) je odomknutý ✓'
+          : 'Režim 5 kariet zadarmo + Trezor zapnutý'
+      );
+    },
+    [showToast]
+  );
+
   const unlockedCrewCardsCount = useMemo(
     () =>
       summarizeAllCardsForGarage(garageMachines, effectiveCrews, [], {
         autoPair: false,
+        fullAlbumUnlocked,
       }).unlockedTotalCount,
-    [garageMachines, effectiveCrews]
+    [garageMachines, effectiveCrews, fullAlbumUnlocked]
   );
 
   const activeGroupObj = useMemo(
@@ -4117,6 +4143,7 @@ export default function App() {
         <CardsView
           machines={garageMachines}
           crews={effectiveCrews}
+          fullAlbumUnlocked={fullAlbumUnlocked}
           heldFreeMachineIds={progressionState.heldFreeMachineIds}
           onDissolveCrew={handleDissolveCrew}
           onAssignOrMoveMachine={handleAssignOrMoveMachine}
@@ -4226,6 +4253,8 @@ export default function App() {
           testFileUploadFeatureEnabled={testFileUploadFeatureEnabled}
           allowFileUpload={allowFileUpload}
           onToggleAllowFileUpload={handleToggleAllowFileUpload}
+          fullAlbumUnlocked={fullAlbumUnlocked}
+          onToggleFullAlbumUnlocked={handleToggleFullAlbumUnlocked}
           cardsStudioAvailable={cardsStudioAvailable}
           onOpenCardsStudio={cardsStudioAvailable ? handleOpenCardsStudio : null}
           onClose={handleSettingsClose}

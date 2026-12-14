@@ -159,6 +159,7 @@ export default function CollectibleCard({
   count = 0,
   brandBonus = false,
   brandName = null,
+  lockedByPaywall = false,
   previewUnlocked = false,
   interactive = true,
   onClick = null,
@@ -186,7 +187,8 @@ export default function CollectibleCard({
 
   if (!card) return null;
 
-  const isUnlocked = previewUnlocked || count > 0;
+  const isPaywallLocked = Boolean(lockedByPaywall) && !previewUnlocked;
+  const isUnlocked = previewUnlocked || (count > 0 && !isPaywallLocked);
   const rarity = normalizeCardRarity(card.rarity ?? card.tier);
   const frameSrc = getCardFramePath(rarity);
   const stars = resolveCardStars(card, rarity);
@@ -237,7 +239,9 @@ export default function CollectibleCard({
       ? {
           type: 'button',
           onClick: () => onClick(card),
-          'aria-label': `Otvoriť detail karty ${categoryTitle}`,
+          'aria-label': isPaywallLocked
+            ? `Otvoriť trezor pre kartu ${categoryTitle}`
+            : `Otvoriť detail karty ${categoryTitle}`,
         }
       : {};
 
@@ -250,6 +254,7 @@ export default function CollectibleCard({
       data-card-domain={domain}
       data-card-frame={frameSrc}
       data-card-unlocked={isUnlocked ? 'true' : 'false'}
+      data-card-paywall-locked={isPaywallLocked ? 'true' : 'false'}
       className={`collectible-card-shell relative flex flex-col w-full aspect-[2/3] rounded-2xl overflow-hidden bg-[#151921] shrink-0 text-left select-none ${
         interactive && typeof onClick === 'function'
           ? 'cursor-pointer transition-transform duration-150 active:scale-[0.97] hover:brightness-[1.03]'
@@ -337,13 +342,48 @@ export default function CollectibleCard({
             style={
               isUnlocked
                 ? undefined
-                : {
-                    filter:
-                      'grayscale(0.95) brightness(0.58) contrast(1.1) saturate(0.22)',
-                  }
+                : isPaywallLocked
+                  ? {
+                      filter:
+                        'grayscale(0.55) brightness(0.62) contrast(1.06) saturate(0.55)',
+                    }
+                  : {
+                      filter:
+                        'grayscale(0.95) brightness(0.58) contrast(1.1) saturate(0.22)',
+                    }
             }
             className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none transition-[filter] duration-200"
           />
+        )}
+
+        {/* Jemný zámok pre kartu čakajúcu v trezore (6.+ získaná karta pri fullAlbumUnlocked === false) */}
+        {isPaywallLocked && (
+          <div
+            data-card-vault-badge="true"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-[2.2cqw] bg-slate-950/38 backdrop-blur-[1.5px] px-[6cqw] pointer-events-none"
+          >
+            <span className="w-[22cqw] h-[22cqw] rounded-full bg-[#151921]/90 border border-[#F7DC88]/75 text-[#F7DC88] flex items-center justify-center shadow-lg">
+              <svg
+                viewBox="0 0 24 24"
+                className="w-[54%] h-[54%]"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="5" y="11" width="14" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+            </span>
+            <span
+              style={{ fontSize: 'clamp(7.5px, 5.2cqw, 24px)' }}
+              className="font-card-condensed uppercase tracking-[0.04em] font-extrabold px-[3.5cqw] py-[1.2cqw] rounded-full bg-[#151921]/92 border border-[#F7DC88]/65 text-[#FBE6A2] shadow-md whitespace-nowrap"
+            >
+              Čaká v trezore
+            </span>
+          </div>
         )}
 
         {/* Ľavý horný odznak počtu kusov (count > 1) */}

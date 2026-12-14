@@ -2357,6 +2357,20 @@ export async function updateMachineMetadata(
     }
   }
 
+  if (updates.sizeTierOverride !== undefined) {
+    const cleanTier =
+      typeof updates.sizeTierOverride === 'string'
+        ? updates.sizeTierOverride.trim().toLowerCase()
+        : '';
+    if (cleanTier === 'small' || cleanTier === 'medium' || cleanTier === 'large') {
+      firestorePatch.sizeTierOverride = cleanTier;
+    } else if (updates.sizeTierOverride === null || cleanTier === '') {
+      firestorePatch.sizeTierOverride = null;
+    } else {
+      throw new Error(`Neplatná veľkostná trieda: "${updates.sizeTierOverride}".`);
+    }
+  }
+
   if (
     updates.candidateModels !== undefined ||
     (Array.isArray(baseRecord?.candidateModels) &&

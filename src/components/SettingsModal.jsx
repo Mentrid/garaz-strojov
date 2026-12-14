@@ -29,6 +29,8 @@ export default function SettingsModal({
   testFileUploadFeatureEnabled = false,
   allowFileUpload = false,
   onToggleAllowFileUpload,
+  fullAlbumUnlocked = false,
+  onToggleFullAlbumUnlocked = null,
   cardsStudioAvailable = false,
   onOpenCardsStudio = null,
   onClose,
@@ -491,6 +493,66 @@ export default function SettingsModal({
             </div>
           </div>
         )}
+
+        {/* Testovací / admin prepínač: 5 kariet zadarmo + Trezor vs. Plný album 54 kariet */}
+        {(testFileUploadFeatureEnabled || cardsStudioAvailable) &&
+          typeof onToggleFullAlbumUnlocked === 'function' && (
+            <div
+              data-settings-full-album-box="true"
+              className="rounded-[20px] bg-app border-2 border-[#d6b779]/55 p-3.5 flex flex-col gap-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[1rem]" aria-hidden="true">
+                    🃏
+                  </span>
+                  <span className="text-[0.86rem] font-black text-heading truncate">
+                    Album kariet (Test / Admin)
+                  </span>
+                </div>
+                <span
+                  data-settings-full-album-status="true"
+                  className={`px-2.5 py-0.5 rounded-full text-[0.68rem] font-black shrink-0 ${
+                    fullAlbumUnlocked
+                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/45'
+                      : 'bg-amber-400/20 text-brand-yellow border border-amber-400/50'
+                  }`}
+                >
+                  {fullAlbumUnlocked ? 'PLNÝ ALBUM (54)' : '5 ZADARMO + TREZOR'}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[0.86rem] font-extrabold text-ink leading-[1.28]">
+                    Odomknúť plný album (54 kariet)
+                  </div>
+                  <p className="m-0 mt-1 text-[0.74rem] font-bold text-muted leading-[1.35]">
+                    {fullAlbumUnlocked
+                      ? 'Všetkých 54 získaných kariet je odomknutých bez limitu trezoru.'
+                      : 'Prvých 5 získaných kariet je zadarmo, 6. a ďalšia karta čaká v trezore.'}
+                  </p>
+                </div>
+                <button
+                  id="toggle-full-album-unlocked"
+                  type="button"
+                  role="switch"
+                  aria-checked={fullAlbumUnlocked}
+                  aria-label="Odomknúť plný album 54 kariet"
+                  onClick={() => onToggleFullAlbumUnlocked(!fullAlbumUnlocked)}
+                  className={`relative w-14 h-8 rounded-full border-0 p-1 shrink-0 cursor-pointer transition-colors ${
+                    fullAlbumUnlocked ? 'bg-emerald-500' : 'bg-elevated'
+                  }`}
+                >
+                  <span
+                    className={`block w-6 h-6 rounded-full bg-white shadow-md transition-transform ${
+                      fullAlbumUnlocked ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+          )}
 
         {/* Skrytý admin/dev vstup do Štúdia kariet a promptov */}
         {cardsStudioAvailable && typeof onOpenCardsStudio === 'function' && (

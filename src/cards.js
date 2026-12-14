@@ -16,6 +16,10 @@ import {
   normalizeSlovakKey,
   resolveSubcategoryById,
 } from './categories.js';
+import {
+  FREE_MACHINE_CARDS_LIMIT,
+  readFullAlbumUnlocked,
+} from './utils/featureFlags.js';
 
 const SUB_META_BY_ID = new Map(ALL_SUBCATEGORIES.map((s) => [s.icon, s]));
 const REAL_GROUP_ID_SET = new Set(GROUP_IDS);
@@ -1339,11 +1343,22 @@ function extractMetricNumber(rawText, unit = 't') {
 
 /**
  * Zaradí skutočný stroj do veľkostnej triedy (`small` | `medium` | `large`) pre 54-kartový systém.
- * Priorita: explicitný `sizeClass` → kľúčové slová / namerané parametre (t, m³, k, m) →
- * skóre hmotnosti/výkonu v `stats` → predvolená stredná trieda (`medium`).
+ * Priorita: manuálna korekcia `sizeTierOverride` → explicitný `sizeClass` → namerané parametre (t, m³, k, m) →
+ * kľúčové slová → skóre hmotnosti/výkonu v `stats` → predvolená stredná trieda (`medium`).
  */
 export function classifyMachineSizeClass(machine, archetypeKey = '') {
   if (!machine || typeof machine !== 'object') return 'medium';
+
+  const manualOverride = String(machine.sizeTierOverride || '')
+    .trim()
+    .toLowerCase();
+  if (
+    manualOverride === 'small' ||
+    manualOverride === 'medium' ||
+    manualOverride === 'large'
+  ) {
+    return manualOverride;
+  }
 
   const explicit = String(machine.sizeClass || '').trim().toLowerCase();
   if (explicit === 'small' || explicit === 'medium' || explicit === 'large') {
@@ -1411,10 +1426,77 @@ export function classifyMachineSizeClass(machine, archetypeKey = '') {
 }
 
 /**
- * Vyhodnotí všetkých 54 Warframe Mod kariet strojov (18 druhov × 3 veľkostné triedy).
- * Každá karta vráti presný zoznam ulovených strojov danej veľkostnej triedy a ich počet (`count`).
+ * Vráti kompletné informácie o zaradenej veľkostnej triede pre detail stroja
+ * (`1★ Malý`, `2★ Stredný`, `3★ Veľký` + rozsah z karty a možnosti prepínača).
+ * Pre hračky/LEGO alebo kategórie mimo 18 druhov kariet vráti `null`.
  */
-export function evaluateMachineCards(activeMachines = []) {
+export function getMachineSizeTierInfo(machine) {
+  if (!machine || typeof machine !== 'object' || machine.isToyOrModel) {
+    return null;
+  }
+
+  let matchedSpec = null;
+  for (const spec of MACHINE_TYPE_SPECS) {
+    const slot = makeSlot(spec.archetypeKey);
+    if (machineMatchesSlot(machine, slot)) {
+      matchedSpec = spec;
+      break;
+    }
+  }
+  if (!matchedSpec) return null;
+
+  const rawOverride = String(machine.sizeTierOverride || '')
+    .trim()
+    .toLowerCase();
+  const override =
+    rawOverride === 'small' || rawOverride === 'medium' || rawOverride === 'large'
+      ? rawOverride
+      : null;
+
+  const sizeTier = classifyMachineSizeClass(machine, matchedSpec.archetypeKey);
+  const meta = SIZE_CLASS_META[sizeTier] || SIZE_CLASS_META.medium;
+  const tierSpec = matchedSpec.tiers[sizeTier] || matchedSpec.tiers.medium;
+  const specBadge = tierSpec?.specBadge || '';
+  const shortRange = specBadge.split('•')[0]?.trim() || '';
+
+  const options = SIZE_CLASS_ORDER.map((tierId) => {
+    const m = SIZE_CLASS_META[tierId];
+    const ts = matchedSpec.tiers[tierId];
+    const range = ts?.specBadge?.split('•')[0]?.trim() || '';
+    return {
+      id: tierId,
+      stars: m.stars,
+      shortLabel: `${m.stars}★ ${m.shortLabel}`,
+      fullLabel: range
+        ? `${m.stars}★ ${m.shortLabel} • ${range}`
+        : `${m.stars}★ ${m.shortLabel}`,
+      specBadge: ts?.specBadge || '',
+    };
+  });
+
+  return {
+    archetypeKey: matchedSpec.archetypeKey,
+    categoryTitle: matchedSpec.categoryTitle,
+    sizeTier,
+    override,
+    stars: meta.stars,
+    shortLabel: `${meta.stars}★ ${meta.shortLabel}`,
+    badgeLabel: shortRange
+      ? `${meta.stars}★ ${meta.shortLabel} • ${shortRange}`
+      : `${meta.stars}★ ${meta.shortLabel}`,
+    specBadge,
+    shortRange,
+    cardId: `${matchedSpec.archetypeKey}_${sizeTier}`,
+    options,
+  };
+}
+
+/**
+ * Vyhodnotí všetkých 54 kariet strojov (18 druhov × 3 veľkostné triedy).
+ * Pri `fullAlbumUnlocked === false` je prvých `FREE_MACHINE_CARDS_LIMIT` (5) splnených kariet
+ * odomknutých zadarmo a každá 6. a ďalšia splnená karta dostane `lockedByPaywall: true` („Čaká v trezore“).
+ */
+export function evaluateMachineCards(activeMachines = [], options = {}) {
   const eligible = (Array.isArray(activeMachines) ? activeMachines : [])
     .filter((m) => isEligibleForCrew(m))
     .sort((a, b) => {
@@ -1423,7 +1505,15 @@ export function evaluateMachineCards(activeMachines = []) {
       return String(a.id).localeCompare(String(b.id));
     });
 
-  return MACHINE_CARDS.map((card) => {
+  const fullAlbumUnlocked =
+    options?.fullAlbumUnlocked !== undefined
+      ? Boolean(options.fullAlbumUnlocked)
+      : readFullAlbumUnlocked(options?.storage);
+  const freeLimit = Number.isFinite(options?.freeLimit)
+    ? Math.max(0, options.freeLimit)
+    : FREE_MACHINE_CARDS_LIMIT;
+
+  const rawEntries = MACHINE_CARDS.map((card) => {
     const slot = card.slots[0];
     const matchedMachines = eligible.filter(
       (m) =>
@@ -1432,7 +1522,38 @@ export function evaluateMachineCards(activeMachines = []) {
     );
     const firstMatch = matchedMachines[0] || null;
     const count = matchedMachines.length;
-    const unlocked = count > 0;
+    const earned = count > 0;
+    return {
+      card,
+      slot,
+      matchedMachines,
+      firstMatch,
+      count,
+      earned,
+      firstEarnedAt: firstMatch ? Number(firstMatch.createdAt) || 0 : Infinity,
+    };
+  });
+
+  // Urči poradie prvých `freeLimit` (5) bezplatných kariet podľa času prvého získania
+  const freeUnlockedCardIds = new Set();
+  if (!fullAlbumUnlocked) {
+    const earnedSorted = rawEntries
+      .filter((entry) => entry.earned)
+      .sort((a, b) => {
+        if (a.firstEarnedAt !== b.firstEarnedAt) {
+          return a.firstEarnedAt - b.firstEarnedAt;
+        }
+        return a.card.id.localeCompare(b.card.id);
+      });
+    for (let i = 0; i < Math.min(freeLimit, earnedSorted.length); i += 1) {
+      freeUnlockedCardIds.add(earnedSorted[i].card.id);
+    }
+  }
+
+  return rawEntries.map(({ card, slot, matchedMachines, firstMatch, count, earned }) => {
+    const lockedByPaywall =
+      earned && !fullAlbumUnlocked && !freeUnlockedCardIds.has(card.id);
+    const unlocked = earned && !lockedByPaywall;
     return {
       card,
       kind: 'machine',
@@ -1441,14 +1562,16 @@ export function evaluateMachineCards(activeMachines = []) {
       matchedMachines,
       lockedMachines: [],
       count,
+      earned,
       unlocked,
+      lockedByPaywall,
       locksMachines: false,
       hasBrandBonus: false,
       brandName: null,
       slotStates: [
         {
           slot,
-          fulfilled: unlocked,
+          fulfilled: earned,
           matchedMachine: firstMatch,
         },
       ],
@@ -2232,8 +2355,8 @@ export function summarizeCrewCardsForGarage(
 }
 
 /**
- * Zostaví kompletný prehľad všetkých 54 Warframe Mod kariet (18 druhov strojov × 3 veľkostné triedy)
- * vrátane postupu v súpravách (`setSummaries`).
+ * Zostaví kompletný prehľad všetkých 54 kariet (18 druhov strojov × 3 veľkostné triedy)
+ * vrátane postupu v súpravách (`setSummaries`) a stavu trezoru (`vaultLockedCount`).
  */
 export function summarizeAllCardsForGarage(
   activeMachines = [],
@@ -2241,7 +2364,19 @@ export function summarizeAllCardsForGarage(
   priorityCardIds = [],
   options = {}
 ) {
-  const machineSummaries = evaluateMachineCards(activeMachines);
+  const fullAlbumUnlocked =
+    options?.fullAlbumUnlocked !== undefined
+      ? Boolean(options.fullAlbumUnlocked)
+      : readFullAlbumUnlocked(options?.storage);
+  const freeCardsLimit = Number.isFinite(options?.freeLimit)
+    ? Math.max(0, options.freeLimit)
+    : FREE_MACHINE_CARDS_LIMIT;
+
+  const machineSummaries = evaluateMachineCards(activeMachines, {
+    ...options,
+    fullAlbumUnlocked,
+    freeLimit: freeCardsLimit,
+  });
   const crewSummaries = summarizeCrewCardsForGarage(
     activeMachines,
     existingCrews,
@@ -2251,6 +2386,8 @@ export function summarizeAllCardsForGarage(
   const setSummaries = evaluateCardSets(machineSummaries);
   const allSummaries = [...machineSummaries];
   const unlockedMachineCount = machineSummaries.filter((s) => s.unlocked).length;
+  const earnedMachineCount = machineSummaries.filter((s) => s.earned).length;
+  const vaultLockedCount = machineSummaries.filter((s) => s.lockedByPaywall).length;
 
   return {
     machineSummaries,
@@ -2258,8 +2395,13 @@ export function summarizeAllCardsForGarage(
     setSummaries,
     allSummaries,
     unlockedMachineCount,
+    earnedMachineCount,
+    vaultLockedCount,
+    fullAlbumUnlocked,
+    freeCardsLimit,
     unlockedCrewCount: crewSummaries.filter((s) => s.unlocked).length,
     unlockedTotalCount: unlockedMachineCount,
+    earnedTotalCount: earnedMachineCount,
     totalCount: ALL_CARDS.length,
   };
 }

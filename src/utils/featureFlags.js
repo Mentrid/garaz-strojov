@@ -195,3 +195,42 @@ export function isCardsStudioAvailable({
     typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
   return Boolean(email && CARDS_STUDIO_ADMIN_EMAILS.includes(email));
 }
+
+/**
+ * Režim „5 kariet zadarmo + Trezor“ pre 54-kartový album strojov.
+ * - `FREE_MACHINE_CARDS_LIMIT = 5`: prvých 5 získaných kariet je odomknutých zadarmo.
+ * - `fullAlbumUnlocked` (v `localStorage`, predvolene `false`): prepínač v Nastaveniach
+ *   (testovanie / admin) na simuláciu odomknutého plného albumu 54 kariet.
+ */
+export const FREE_MACHINE_CARDS_LIMIT = 5;
+export const FULL_ALBUM_UNLOCKED_STORAGE_KEY = 'garaz_full_album_unlocked_v1';
+
+export function readFullAlbumUnlocked(
+  storage = typeof localStorage !== 'undefined' ? localStorage : null
+) {
+  try {
+    const saved = storage?.getItem?.(FULL_ALBUM_UNLOCKED_STORAGE_KEY);
+    if (saved === 'true' || saved === '1') return true;
+    if (saved === 'false' || saved === '0') return false;
+  } catch {
+    // Ignore storage read errors in private mode
+  }
+  return false;
+}
+
+export function writeFullAlbumUnlocked(
+  unlocked,
+  storage = typeof localStorage !== 'undefined' ? localStorage : null
+) {
+  const nextValue = Boolean(unlocked);
+  try {
+    storage?.setItem?.(
+      FULL_ALBUM_UNLOCKED_STORAGE_KEY,
+      nextValue ? 'true' : 'false'
+    );
+  } catch {
+    // Ignore storage write errors
+  }
+  return nextValue;
+}
+

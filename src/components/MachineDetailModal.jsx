@@ -11,6 +11,7 @@ import {
   buildCandidateSelectionUpdate,
 } from '../categories.js';
 import { getCategoryVisual, getGroupVisual } from '../icons.js';
+import { getMachineSizeTierInfo } from '../cards.js';
 import {
   isToyRecord,
   buildSwatchStyleObj,
@@ -612,6 +613,26 @@ export default function MachineDetailModal({
     }
   };
 
+  const sizeTierInfo = !isToy ? getMachineSizeTierInfo(machine) : null;
+
+  const handleSelectSizeTierOverride = async (nextTier) => {
+    if (!onUpdateMetadata || savingMetadata || !nextTier) return;
+    if (sizeTierInfo && sizeTierInfo.sizeTier === nextTier && sizeTierInfo.override === nextTier) {
+      return;
+    }
+    setSavingMetadata(true);
+    setMetadataError('');
+    try {
+      await onUpdateMetadata(machine, { sizeTierOverride: nextTier });
+    } catch (err) {
+      setMetadataError(
+        err?.message || 'Nepodarilo sa uložiť veľkostnú triedu stroja.'
+      );
+    } finally {
+      setSavingMetadata(false);
+    }
+  };
+
   const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, entries.length - 1)));
   const activeEntry = entries[safeIndex] || {
     id: `entry-${machine.id}-0`,
@@ -1048,12 +1069,64 @@ export default function MachineDetailModal({
                 </span>
               )}
 
+              {sizeTierInfo && (
+                <span
+                  data-machine-size-tier-badge="true"
+                  data-size-tier={sizeTierInfo.sizeTier}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/18 text-heading border border-amber-500/45 text-[0.76rem] font-black"
+                >
+                  <span>{sizeTierInfo.badgeLabel}</span>
+                </span>
+              )}
+
               {activeTimestamp && isToy && (
                 <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-elevated text-muted text-[0.74rem] font-extrabold">
                   {activeTimestamp}
                 </span>
               )}
             </div>
+
+            {sizeTierInfo && onUpdateMetadata && (
+              <div
+                data-size-tier-switcher="true"
+                className="rounded-[16px] bg-elevated/80 border border-highest/75 px-3 py-2 flex flex-col gap-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                    Veľkostná trieda pre kartu
+                  </span>
+                  <span className="text-[0.66rem] font-bold text-muted">
+                    {sizeTierInfo.override ? 'Upravené ručne' : 'Určené automaticky'}
+                  </span>
+                </div>
+                <div
+                  role="group"
+                  aria-label="Prepínač veľkostnej triedy stroja"
+                  className="grid grid-cols-3 gap-1.5"
+                >
+                  {sizeTierInfo.options.map((opt) => {
+                    const isActive = sizeTierInfo.sizeTier === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={savingMetadata}
+                        aria-pressed={isActive}
+                        data-size-tier-option={opt.id}
+                        onClick={() => handleSelectSizeTierOverride(opt.id)}
+                        className={`px-2 py-1.5 rounded-[11px] text-[0.72rem] font-black border transition-colors cursor-pointer disabled:opacity-55 ${
+                          isActive
+                            ? 'bg-brand-yellow text-[#151921] border-amber-500 shadow-sm'
+                            : 'bg-surface/90 text-ink border-highest/80 hover:border-brand-yellow/60'
+                        }`}
+                      >
+                        {opt.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {matchStatus.status === 'review' &&

@@ -4,6 +4,7 @@ import {
   CARD_DOMAINS,
   summarizeAllCardsForGarage,
 } from '../cards.js';
+import { readFullAlbumUnlocked } from '../utils/featureFlags.js';
 import CollectibleCard, { DomainPolarityIcon } from './CollectibleCard.jsx';
 import CardDetailIcon from './CardCapabilityIcons.jsx';
 
@@ -42,6 +43,7 @@ function ZoomInIcon({ className = 'w-4 h-4' }) {
 
 export default function CardsView({
   machines = [],
+  fullAlbumUnlocked = undefined,
   onBack,
 }) {
   const [activeTierTab, setActiveTierTab] = useState('all'); // 'all' | 'small' | 'medium' | 'large'
@@ -50,12 +52,18 @@ export default function CardsView({
   const [isCardFullscreen, setIsCardFullscreen] = useState(false);
   const [lightboxTilt, setLightboxTilt] = useState({ rx: 0, ry: 0 });
 
+  const resolvedFullAlbum =
+    fullAlbumUnlocked !== undefined
+      ? Boolean(fullAlbumUnlocked)
+      : readFullAlbumUnlocked();
+
   const summary = useMemo(
     () =>
       summarizeAllCardsForGarage(machines, [], [], {
         autoPair: false,
+        fullAlbumUnlocked: resolvedFullAlbum,
       }),
-    [machines]
+    [machines, resolvedFullAlbum]
   );
 
   const tabCounts = useMemo(() => {
@@ -83,7 +91,7 @@ export default function CardsView({
     () =>
       previewAllUnlocked
         ? tabItems
-        : tabItems.filter((item) => item.unlocked),
+        : tabItems.filter((item) => item.unlocked || item.lockedByPaywall),
     [previewAllUnlocked, tabItems]
   );
 
@@ -174,14 +182,18 @@ export default function CardsView({
   const selectedTier = selectedItem
     ? selectedItem.card.tier || selectedItem.card.rarity || 'bronze'
     : 'bronze';
+  const isSelectedVaultLocked = Boolean(
+    selectedItem?.lockedByPaywall && !previewAllUnlocked
+  );
   const matchedGarageCount = selectedItem?.matchedMachines?.length || 0;
-  const selectedStatusPillClass = !selectedItem?.unlocked
-    ? 'card-status-pill--locked'
-    : selectedTier === 'gold'
-      ? 'card-status-pill--gold-unlocked'
-      : selectedTier === 'silver'
-        ? 'card-status-pill--silver-unlocked'
-        : 'card-status-pill--bronze-unlocked';
+  const selectedStatusPillClass =
+    !selectedItem?.unlocked || isSelectedVaultLocked
+      ? 'card-status-pill--locked'
+      : selectedTier === 'gold'
+        ? 'card-status-pill--gold-unlocked'
+        : selectedTier === 'silver'
+          ? 'card-status-pill--silver-unlocked'
+          : 'card-status-pill--bronze-unlocked';
   const selectedPodiumGlowClass =
     selectedTier === 'gold'
       ? 'card-podium-glow--gold'
@@ -302,6 +314,32 @@ export default function CardsView({
 
       {/* Mriežka kariet v aktívnom filtri */}
       <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 pt-1 pb-6">
+        {!previewAllUnlocked && !resolvedFullAlbum && summary.vaultLockedCount > 0 && (
+          <div
+            data-cards-vault-banner="true"
+            className="mb-3 rounded-[16px] bg-[#3A2E25]/92 border border-[#E5C170]/75 px-3.5 py-2.5 flex items-center justify-between gap-2.5 shadow-sm"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span aria-hidden="true" className="text-[1rem] shrink-0">
+                🔒
+              </span>
+              <div className="min-w-0">
+                <div className="text-[0.78rem] font-black text-[#FFF6E0] leading-tight">
+                  V trezore čaká {summary.vaultLockedCount}{' '}
+                  {summary.vaultLockedCount === 1
+                    ? 'karta'
+                    : summary.vaultLockedCount < 5
+                      ? 'karty'
+                      : 'kariet'}
+                </div>
+                <div className="text-[0.68rem] font-semibold text-[#f3d89b]/90 leading-snug">
+                  Prvých {summary.freeCardsLimit} získaných kariet máš zadarmo. Ťukni na kartu v trezore pre viac info.
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {visibleCards.length === 0 ? (
           <div
             data-cards-empty-state="true"
@@ -331,6 +369,7 @@ export default function CardsView({
                 key={item.card.id}
                 card={item.card}
                 count={item.count}
+                lockedByPaywall={item.lockedByPaywall}
                 previewUnlocked={previewAllUnlocked}
                 onClick={() => openCardModal(item.card.id)}
               />
@@ -368,7 +407,11 @@ export default function CardsView({
                     className={`${selectedStatusPillClass} px-2.5 py-0.5 rounded-full text-[0.68rem] font-extrabold tracking-[0.01em] inline-flex items-center shrink-0`}
                   >
                     {RARITY_LABELS[selectedTier] || '★ Bronzová'} •{' '}
-                    {selectedItem.unlocked ? 'Odomknutá' : 'Zamknutá'}
+                    {isSelectedVaultLocked
+                      ? '🔒 Čaká v trezore'
+                      : selectedItem.unlocked
+                        ? 'Odomknutá'
+                        : 'Zamknutá'}
                   </span>
 
                   <span
@@ -451,6 +494,7 @@ export default function CardsView({
                   <CollectibleCard
                     card={selectedItem.card}
                     count={selectedItem.count}
+                    lockedByPaywall={selectedItem.lockedByPaywall}
                     previewUnlocked={previewAllUnlocked}
                     interactive={false}
                     className="w-full h-full"
@@ -469,6 +513,34 @@ export default function CardsView({
                   <ZoomInIcon className="w-4 h-4" />
                 </button>
               </div>
+
+              {/* Informačný náhľad Trezoru pri 6.+ splnenej karte (fullAlbumUnlocked === false) */}
+              {isSelectedVaultLocked && (
+                <div
+                  data-card-vault-modal="true"
+                  className="shrink-0 rounded-[20px] bg-amber-400/12 border-2 border-amber-400/50 p-3.5 flex flex-col gap-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <span aria-hidden="true" className="text-[1.15rem]">
+                      🔒
+                    </span>
+                    <div className="text-[0.88rem] font-black text-heading leading-tight">
+                      Karta je ulovená a čaká v trezore!
+                    </div>
+                  </div>
+                  <p className="m-0 text-[0.78rem] font-semibold text-ink/90 leading-[1.42]">
+                    Prvých <strong>{summary.freeCardsLimit} získaných kariet</strong> máš zadarmo. Odomknutím plného albumu získaš okamžitý prístup ku všetkým <strong>54 zberateľským kartám</strong> bez limitu:
+                  </p>
+                  <ul className="m-0 pl-4 flex flex-col gap-1 text-[0.74rem] font-bold text-ink/90 leading-[1.35]">
+                    <li>Všetkých 18 druhov strojov v 3 veľkostných triedach (1★, 2★, 3★)</li>
+                    <li>Všetky karty z tvojho trezoru ({summary.vaultLockedCount}×) sa hneď odomknú</li>
+                    <li>Kompletných 7 pracovných súprav a neobmedzený zberateľský postup</li>
+                  </ul>
+                  <p className="m-0 text-[0.7rem] font-bold text-muted">
+                    Tip pre testovanie: plný album vieš prepnúť v Rodičovských nastaveniach.
+                  </p>
+                </div>
+              )}
 
               {/* Podnadpis, technický parameter a doména */}
               <div className="shrink-0 flex flex-col items-center gap-2 text-center">
@@ -689,6 +761,7 @@ export default function CardsView({
                 <CollectibleCard
                   card={selectedItem.card}
                   count={selectedItem.count}
+                  lockedByPaywall={selectedItem.lockedByPaywall}
                   previewUnlocked={previewAllUnlocked}
                   interactive={false}
                   className="w-full h-full"
