@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getCardFramePath, normalizeCardRarity } from '../cards.js';
+import { normalizeCardRarity } from '../cards.js';
 
 /**
  * Čisté inline SVG ikony pracovných domén pre pravý horný čip polarity (Warframe Mod štýl).
@@ -113,73 +113,17 @@ export function DomainPolarityIcon({ domain, className = 'w-full h-full' }) {
   );
 }
 
-const RANK_VISUALS = {
-  1: {
-    key: 'bronze',
-    barClass: 'wf-bar--bronze',
-    starFill: '#FBBF24',
-    starHighlight: '#FDE68A',
-    starStroke: '#92400E',
-    accentColor: '#DF9F76',
-  },
-  2: {
-    key: 'silver',
-    barClass: 'wf-bar--silver',
-    starFill: '#F1F5F9',
-    starHighlight: '#FFFFFF',
-    starStroke: '#475569',
-    accentColor: '#D6DFEB',
-  },
-  3: {
-    key: 'gold',
-    barClass: 'wf-bar--gold',
-    starFill: '#FBBF24',
-    starHighlight: '#FEF08A',
-    starStroke: '#92400E',
-    accentColor: '#F5D372',
-  },
+export const CLAMP_FRAME_BY_STARS = {
+  1: '/cards/frames/clamp-bronze.png',
+  2: '/cards/frames/clamp-silver.png',
+  3: '/cards/frames/clamp-gold.png',
 };
 
-function PlasticRankStar({ unlocked, fill, highlight, stroke }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      data-rank-pip="true"
-      aria-hidden="true"
-      className="w-[2.6cqw] h-[2.6cqw] shrink-0 block"
-      style={
-        unlocked
-          ? { filter: 'drop-shadow(0 0.5px 1px rgba(0,0,0,0.65))' }
-          : undefined
-      }
-    >
-      {unlocked ? (
-        <>
-          <polygon
-            points="12,1.8 15.1,8.1 22.1,9.1 17,14 18.2,21 12,17.7 5.8,21 7,14 1.9,9.1 8.9,8.1"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="1.2"
-            strokeLinejoin="round"
-          />
-          <polygon
-            points="12,3.4 14.3,8.3 19.6,9 12,12.2 8.9,8.3"
-            fill={highlight}
-            opacity="0.55"
-          />
-        </>
-      ) : (
-        <polygon
-          points="12,2.2 15,8.2 21.6,9.2 16.8,13.9 17.9,20.5 12,17.4 6.1,20.5 7.2,13.9 2.4,9.2 9,8.2"
-          fill="none"
-          stroke="rgba(148, 163, 184, 0.5)"
-          strokeWidth="1.7"
-          strokeLinejoin="round"
-        />
-      )}
-    </svg>
-  );
-}
+const RANK_ACCENT_BY_STARS = {
+  1: '#DF9F76',
+  2: '#D6DFEB',
+  3: '#F5D372',
+};
 
 function resolveCardStars(card, rarity) {
   const raw = Number(card?.stars);
@@ -190,13 +134,11 @@ function resolveCardStars(card, rarity) {
 }
 
 /**
- * Zberateľská karta (pomer 2:3 + container-type: inline-size):
- * - Hladké zaoblené vonkajšie rohy (`rounded-2xl`), bez bočných rámikov (`border-0 p-0`)
- * - Horná brúsená kovová príchytná lišta (~12.5cqw) so stupňovitým profilom, priemyselnými zárezmi,
- *   jednotným gravírovaným názvom (`6cqw`, `Saira Condensed`) a pravým tmavým puzdrom pre 1–3 SVG hviezdičky
- * - Stredná bezrámiková ilustrácia od okraja po okraj s fallbackom `{categoryId}_{sizeTier}.webp` → `first_{categoryId}.webp`
- *   a kompaktnou pilulkou počtu (`2×`, `Oxanium`) v pravom dolnom rohu obrázka
- * - Spodná brúsená kovová lišta (~7.5cqw) so stredovým lichobežníkovým zobáčikom a parametrom (`3.4cqw`)
+ * Zberateľská karta (pomer 2:3 + rounded-2xl + container-type: inline-size):
+ * - Vrstva 1 (z-0): Celoplošný obrázok stroja (`/cards/art/{categoryId}_{sizeTier}.webp` s fallbackom na `first_{categoryId}.webp`)
+ * - Vrstva 2 (z-10): Priehľadný PNG rámik s brúsenou hornou a spodnou kovovou lištou (`/cards/frames/clamp-bronze|silver|gold.png`)
+ * - Vrstva 3 (z-20): Ostrý gravírovaný slovenský text (`Saira Condensed`, `#151921`) nad hornou a dolnou kovovou lištou
+ *   + kompaktná tmavá pilulka počtu (`2×`, `Oxanium`) v pravom dolnom rohu nad spodnou lištou
  */
 export default function CollectibleCard({
   card,
@@ -234,9 +176,9 @@ export default function CollectibleCard({
   const isPaywallLocked = Boolean(lockedByPaywall) && !previewUnlocked;
   const isUnlocked = previewUnlocked || (count > 0 && !isPaywallLocked);
   const rarity = normalizeCardRarity(card.rarity ?? card.tier);
-  const frameSrc = getCardFramePath(rarity);
   const stars = resolveCardStars(card, rarity);
-  const visual = RANK_VISUALS[stars] || RANK_VISUALS[1];
+  const clampFrameSrc = CLAMP_FRAME_BY_STARS[stars] || CLAMP_FRAME_BY_STARS[1];
+  const accentColor = RANK_ACCENT_BY_STARS[stars] || RANK_ACCENT_BY_STARS[1];
 
   const categoryTitle = String(card.categoryTitle || card.name || '').trim();
   const specBadge = String(card.specBadge || card.description || '').trim();
@@ -260,10 +202,10 @@ export default function CollectibleCard({
 
   const showMultiCount = isUnlocked && count > 1;
   const showBrandBonus = Boolean(brandBonus);
-  const barMetalClass = isUnlocked ? visual.barClass : 'wf-bar--locked';
+  const lockedFilterClass = !isUnlocked ? 'grayscale brightness-75' : '';
   const engravedTextClass = isUnlocked
     ? 'text-engraved'
-    : 'text-engraved--locked';
+    : 'text-engraved text-engraved--locked';
 
   const WrapperTag =
     interactive && typeof onClick === 'function' ? 'button' : 'div';
@@ -285,209 +227,145 @@ export default function CollectibleCard({
       data-card-rarity={rarity}
       data-card-stars={stars}
       data-card-domain={domain}
-      data-card-frame={frameSrc}
+      data-card-frame={clampFrameSrc}
       data-card-unlocked={isUnlocked ? 'true' : 'false'}
       data-card-paywall-locked={isPaywallLocked ? 'true' : 'false'}
-      className={`collectible-card-shell relative flex flex-col w-full aspect-[2/3] rounded-2xl overflow-hidden border-0 p-0 bg-[#151921] shrink-0 text-left select-none ${
+      className={`collectible-card-shell relative w-full aspect-[2/3] rounded-2xl overflow-hidden border-0 p-0 bg-[#151921] shrink-0 text-left select-none ${
         interactive && typeof onClick === 'function'
           ? 'cursor-pointer transition-transform duration-150 active:scale-[0.97] hover:brightness-[1.03]'
           : ''
       } ${className}`.trim()}
     >
-      {/* 1. Horná brúsená kovová príchytná lišta (~12.5cqw) so stupňovitým profilom */}
+      {/* Vrstva 1 (z-0): Obrázok stroja pod rámikom cez celú plochu karty */}
+      {showArtPlaceholder ? (
+        <div
+          data-card-art-fallback="true"
+          className={`absolute inset-0 z-0 flex flex-col items-center justify-center text-center px-[7cqw] ${lockedFilterClass}`}
+          style={{
+            background:
+              'radial-gradient(circle at 50% 44%, #2a3140 0%, #191e28 65%, #11151d 100%)',
+          }}
+        >
+          <span
+            aria-hidden="true"
+            style={{ fontSize: 'clamp(22px, 24cqw, 140px)' }}
+            className="leading-none opacity-90"
+          >
+            {card.emoji || '🚜'}
+          </span>
+          <span
+            style={{ fontSize: 'clamp(7.5px, 4.8cqw, 26px)' }}
+            className="mt-[3cqw] px-[4cqw] py-[1.2cqw] rounded-md bg-black/45 border border-white/15 text-slate-300 font-bold"
+          >
+            Pripravuje sa grafika
+          </span>
+        </div>
+      ) : (
+        <img
+          src={activeArtSrc}
+          alt={categoryTitle}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={handleArtError}
+          className={`absolute inset-0 z-0 w-full h-full object-cover object-center block pointer-events-none transition-[filter] duration-200 ${lockedFilterClass}`.trim()}
+        />
+      )}
+
+      {/* Vrstva 2 (z-10): Priehľadný PNG rámik s hornou a spodnou brúsenou kovovou lištou */}
+      <img
+        src={clampFrameSrc}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        data-card-clamp-frame="true"
+        className={`absolute inset-0 z-10 w-full h-full object-fill block pointer-events-none select-none transition-[filter] duration-200 ${lockedFilterClass}`.trim()}
+      />
+
+      {/* Jemný zámok pre kartu čakajúcu v trezore (6.+ získaná karta pri fullAlbumUnlocked === false) */}
+      {isPaywallLocked && (
+        <div
+          data-card-vault-badge="true"
+          className="absolute inset-x-0 top-[15%] bottom-[10%] z-20 flex flex-col items-center justify-center gap-[2.2cqw] bg-slate-950/38 backdrop-blur-[1.5px] px-[6cqw] pointer-events-none"
+        >
+          <span className="w-[22cqw] h-[22cqw] rounded-full bg-[#151921]/90 border border-[#F5D372]/75 text-[#F5D372] flex items-center justify-center shadow-lg">
+            <svg
+              viewBox="0 0 24 24"
+              className="w-[54%] h-[54%]"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="5" y="11" width="14" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+          </span>
+          <span
+            style={{ fontSize: 'clamp(7.5px, 5.2cqw, 24px)' }}
+            className="font-tech-card uppercase tracking-[0.04em] font-bold px-[3.5cqw] py-[1.2cqw] rounded-full bg-[#151921]/92 border border-[#F5D372]/65 text-[#F5D372] shadow-md whitespace-nowrap"
+          >
+            Čaká v trezore
+          </span>
+        </div>
+      )}
+
+      {/* Vrstva 3 (z-20): Gravírovaný názov stroja v ľavej časti hornej kovovej lišty (pravých ~26 % voľných pre hviezdičky) */}
       <div
         data-card-top-bar="true"
-        className="wf-top-clamp relative z-20 shrink-0 w-full pointer-events-none"
+        className="absolute top-[2.6%] left-[4.8%] right-[26.5%] h-[8.6%] z-20 flex items-center pointer-events-none"
       >
-        {/* Tmavá vnútorná linka oddeľujúca skosenú kovovú lištu od obrázka */}
         <span
-          aria-hidden="true"
-          className="wf-top-clamp-outline absolute inset-0 pointer-events-none"
-        />
-
-        {/* Predná brúsená kovová plocha hornej lišty */}
-        <div
-          className={`wf-top-clamp-face ${barMetalClass} absolute inset-0 overflow-hidden`}
+          data-card-tech-title="true"
+          className={`collectible-card-title font-tech-card ${engravedTextClass} text-[5.8cqw] leading-none whitespace-nowrap`}
         >
-          <span
-            aria-hidden="true"
-            className="wf-brushed-sheen absolute inset-0 pointer-events-none"
-          />
-          <span aria-hidden="true" className="wf-edge-notch-left" />
-          <span aria-hidden="true" className="wf-edge-notch-right" />
-        </div>
-
-        {/* Obsah hornej lišty: vľavo jednotný gravírovaný názov (6cqw), vpravo skosené puzdro hviezdičiek */}
-        <div className="relative z-10 w-full h-full flex items-center justify-between pl-[4.2cqw] pr-0 pb-[1cqw]">
-          <span
-            data-card-tech-title="true"
-            className={`collectible-card-title font-tech-card ${engravedTextClass} text-[6cqw] leading-none whitespace-nowrap uppercase`}
-          >
-            {categoryTitle}
-          </span>
-
-          <div
-            data-card-rank-pips="true"
-            aria-label={`Úroveň ${stars} z 3`}
-            className="wf-stars-housing shrink-0 self-start mt-[1.4cqw] pl-[3cqw] pr-[2.2cqw] py-[1.3cqw] inline-flex items-center gap-[0.3cqw]"
-          >
-            {Array.from({ length: stars }).map((_, idx) => (
-              <PlasticRankStar
-                key={`star-${idx}`}
-                unlocked={isUnlocked}
-                fill={visual.starFill}
-                highlight={visual.starHighlight}
-                stroke={visual.starStroke}
-              />
-            ))}
-          </div>
-        </div>
+          {categoryTitle}
+        </span>
       </div>
 
-      {/* 2. Stredná časť — bezrámiková ilustrácia (od ľavého po pravý okraj karty) */}
-      <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-[#1a202c]">
-        {showArtPlaceholder ? (
-          <div
-            data-card-art-fallback="true"
-            className="absolute inset-0 flex flex-col items-center justify-center text-center px-[7cqw]"
-            style={{
-              background: isUnlocked
-                ? 'radial-gradient(circle at 50% 42%, #2a3140 0%, #191e28 65%, #11151d 100%)'
-                : 'radial-gradient(circle at 50% 42%, #222834 0%, #161a23 70%, #0f1219 100%)',
-            }}
-          >
-            <span
-              aria-hidden="true"
-              style={{ fontSize: 'clamp(22px, 24cqw, 140px)' }}
-              className="leading-none opacity-90"
-            >
-              {card.emoji || '🚜'}
-            </span>
-            <span
-              style={{ fontSize: 'clamp(7.5px, 4.8cqw, 26px)' }}
-              className="mt-[3cqw] px-[4cqw] py-[1.2cqw] rounded-md bg-black/45 border border-white/15 text-slate-300 font-bold"
-            >
-              Pripravuje sa grafika
-            </span>
-          </div>
-        ) : (
-          <img
-            src={activeArtSrc}
-            alt={categoryTitle}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onError={handleArtError}
-            style={
-              isUnlocked
-                ? undefined
-                : isPaywallLocked
-                  ? {
-                      filter:
-                        'grayscale(0.55) brightness(0.62) contrast(1.06) saturate(0.55)',
-                    }
-                  : {
-                      filter:
-                        'grayscale(0.95) brightness(0.58) contrast(1.1) saturate(0.22)',
-                    }
-            }
-            className="w-full h-full object-cover object-center block pointer-events-none transition-[filter] duration-200"
-          />
-        )}
+      {/* Pravý dolný roh nad spodnou lištou: kompaktná tmavá pilulka počtu (2×) */}
+      {showMultiCount && (
+        <span
+          data-card-count-chip="true"
+          className="wf-count-pill font-tech-num absolute bottom-[11cqw] right-[3cqw] z-20 rounded-full inline-flex items-center justify-center leading-none pointer-events-none"
+          style={{
+            borderColor: `${accentColor}99`,
+            color: accentColor,
+          }}
+        >
+          {count}×
+        </span>
+      )}
 
-        {/* Jemný zámok pre kartu čakajúcu v trezore (6.+ získaná karta pri fullAlbumUnlocked === false) */}
-        {isPaywallLocked && (
-          <div
-            data-card-vault-badge="true"
-            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-[2.2cqw] bg-slate-950/38 backdrop-blur-[1.5px] px-[6cqw] pointer-events-none"
-          >
-            <span className="w-[22cqw] h-[22cqw] rounded-full bg-[#151921]/90 border border-[#F5D372]/75 text-[#F5D372] flex items-center justify-center shadow-lg">
-              <svg
-                viewBox="0 0 24 24"
-                className="w-[54%] h-[54%]"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <rect x="5" y="11" width="14" height="10" rx="2" />
-                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-              </svg>
-            </span>
-            <span
-              style={{ fontSize: 'clamp(7.5px, 5.2cqw, 24px)' }}
-              className="font-tech-card uppercase tracking-[0.04em] font-bold px-[3.5cqw] py-[1.2cqw] rounded-full bg-[#151921]/92 border border-[#F5D372]/65 text-[#F5D372] shadow-md whitespace-nowrap"
-            >
-              Čaká v trezore
-            </span>
-          </div>
-        )}
+      {/* Voliteľný odznak jednej značky */}
+      {showBrandBonus && !showMultiCount && (
+        <span
+          data-card-brand-bonus="true"
+          title={
+            brandName
+              ? `Bonus jednej značky: ${brandName}`
+              : 'Bonus jednej značky'
+          }
+          className="wf-count-pill font-tech-num absolute bottom-[11cqw] right-[3cqw] z-20 rounded-full inline-flex items-center justify-center leading-none text-[#F5D372] pointer-events-none"
+          style={{ borderColor: '#F5D372' }}
+        >
+          ★
+        </span>
+      )}
 
-        {/* Pravý dolný roh obrázka (nad spodnou lištou): kompaktná tmavá pilulka počtu (2×) */}
-        {showMultiCount && (
-          <span
-            data-card-count-chip="true"
-            className="wf-count-pill font-tech-num absolute bottom-[3.2cqw] right-[2.8cqw] z-20 rounded-full inline-flex items-center justify-center leading-none text-slate-100 pointer-events-none"
-            style={{
-              borderColor: `${visual.accentColor}99`,
-              color: visual.accentColor,
-            }}
-          >
-            {count}×
-          </span>
-        )}
-
-        {/* Voliteľný odznak jednej značky */}
-        {showBrandBonus && !showMultiCount && (
-          <span
-            data-card-brand-bonus="true"
-            title={
-              brandName
-                ? `Bonus jednej značky: ${brandName}`
-                : 'Bonus jednej značky'
-            }
-            className="wf-count-pill font-tech-num absolute bottom-[3.2cqw] right-[2.8cqw] z-20 rounded-full inline-flex items-center justify-center leading-none text-[#F5D372] pointer-events-none"
-            style={{ borderColor: '#F5D372' }}
-          >
-            ★
-          </span>
-        )}
-      </div>
-
-      {/* 3. Spodná brúsená kovová príchytná lišta (~7.5cqw) so stredovým lichobežníkovým zobáčikom */}
+      {/* Vrstva 3 (z-20): Gravírovaný technický popis vycentrovaný v spodnej kovovej lište */}
       <div
         data-card-bottom-bar="true"
-        className="wf-bottom-clamp relative z-20 shrink-0 w-full pointer-events-none"
+        className="absolute bottom-[2.2%] inset-x-[6%] h-[5.6%] z-20 flex items-center justify-center pointer-events-none"
       >
-        {/* Tmavá vnútorná linka oddeľujúca spodnú lištu od obrázka */}
         <span
-          aria-hidden="true"
-          className="wf-bottom-clamp-outline absolute inset-0 pointer-events-none"
-        />
-
-        {/* Predná brúsená kovová plocha spodnej lišty */}
-        <div
-          className={`wf-bottom-clamp-face ${barMetalClass} absolute inset-0 overflow-hidden`}
+          data-card-spec-badge="true"
+          className={`font-tech-card ${engravedTextClass} text-[3.2cqw] uppercase tracking-[0.06em] leading-none whitespace-nowrap`}
         >
-          <span
-            aria-hidden="true"
-            className="wf-brushed-sheen absolute inset-0 pointer-events-none"
-          />
-          <span aria-hidden="true" className="wf-edge-notch-left" />
-          <span aria-hidden="true" className="wf-edge-notch-right" />
-        </div>
-
-        {/* Technický parameter vycentrovaný v spodnej lište */}
-        <div className="relative z-10 w-full h-full flex items-center justify-center pt-[2.2cqw] px-[4cqw]">
-          <span
-            data-card-spec-badge="true"
-            className={`font-tech-card ${engravedTextClass} text-[3.4cqw] uppercase tracking-[0.06em] leading-none whitespace-nowrap`}
-          >
-            {specBadge || categoryTitle}
-          </span>
-        </div>
+          {specBadge || categoryTitle}
+        </span>
       </div>
     </WrapperTag>
   );

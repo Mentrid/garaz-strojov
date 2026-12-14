@@ -680,7 +680,7 @@
 }
 
 /* =========================================================
-   ZBERATEĽSKÉ KARTY — BRÚSENÁ KOVOVÁ HORNÁ A SPODNÁ LIŠTA (2:3)
+   ZBERATEĽSKÉ KARTY — PRIEHĽADNÝ PNG RÁMIK + GRAVÍROVANÝ TEXT (2:3)
    ========================================================= */
 .font-tech-card {
   font-family: 'Saira Condensed', sans-serif;
@@ -700,7 +700,6 @@
 }
 
 .text-engraved--locked {
-  color: #151921;
   opacity: 0.78;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.24);
 }
@@ -714,163 +713,7 @@
     0 2px 6px rgba(10, 14, 22, 0.24);
 }
 
-/* Brúsené kovové povrchy pre hornú aj spodnú lištu */
-.wf-bar--bronze {
-  background: linear-gradient(
-    110deg,
-    #7b482b 0%,
-    #b36f46 36%,
-    #df9f76 52%,
-    #9f5e38 72%,
-    #6b3c22 100%
-  );
-}
-
-.wf-bar--silver {
-  background: linear-gradient(
-    110deg,
-    #525d6e 0%,
-    #8995a7 36%,
-    #d6dfeb 52%,
-    #7d899b 72%,
-    #465060 100%
-  );
-}
-
-.wf-bar--gold {
-  background: linear-gradient(
-    110deg,
-    #8f6314 0%,
-    #c89422 36%,
-    #f5d372 52%,
-    #bc871b 72%,
-    #7a520c 100%
-  );
-}
-
-.wf-bar--locked {
-  background: linear-gradient(
-    110deg,
-    #353f4d 0%,
-    #586578 36%,
-    #79879b 52%,
-    #4c586b 72%,
-    #2d3542 100%
-  );
-}
-
-.wf-brushed-sheen {
-  background: repeating-linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.1) 0px,
-    rgba(255, 255, 255, 0.1) 1px,
-    transparent 1px,
-    transparent 3px
-  );
-  mix-blend-mode: soft-light;
-}
-
-/* Horná príchytná lišta (~12.5cqw) so stupňovitým/skoseným profilom */
-.wf-top-clamp {
-  height: 12.5cqw;
-  margin-bottom: -2.2cqw;
-}
-
-.wf-top-clamp-outline {
-  clip-path: polygon(
-    0% 0%,
-    100% 0%,
-    100% 84%,
-    75.5% 84%,
-    70.5% 100%,
-    0% 100%
-  );
-  background: rgba(16, 20, 27, 0.92);
-}
-
-.wf-top-clamp-face {
-  clip-path: polygon(
-    0% 0%,
-    100% 0%,
-    100% 77%,
-    75% 77%,
-    70% 93%,
-    0% 93%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-
-/* Skosené tmavé puzdro pre 1–3 plastické hviezdičky zarovnané k pravému okraju */
-.wf-stars-housing {
-  background: #1b2028;
-  clip-path: polygon(16% 0%, 100% 0%, 100% 100%, 0% 100%);
-  box-shadow:
-    inset 0 1px 2px rgba(0, 0, 0, 0.65),
-    0 1px 0 rgba(255, 255, 255, 0.25);
-}
-
-/* Spodná príchytná lišta (~7.5cqw telo + stredový lichobežníkový zobáčik) */
-.wf-bottom-clamp {
-  height: 9.2cqw;
-  margin-top: -1.8cqw;
-}
-
-.wf-bottom-clamp-outline {
-  clip-path: polygon(
-    0% 18%,
-    25% 18%,
-    30% 0%,
-    70% 0%,
-    75% 18%,
-    100% 18%,
-    100% 100%,
-    0% 100%
-  );
-  background: rgba(16, 20, 27, 0.92);
-}
-
-.wf-bottom-clamp-face {
-  clip-path: polygon(
-    0% 25%,
-    25.5% 25%,
-    30.5% 7%,
-    69.5% 7%,
-    74.5% 25%,
-    100% 25%,
-    100% 100%,
-    0% 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-
-/* Jemné priemyselné zárezy/drážky na vonkajšom okraji oboch líšt */
-.wf-edge-notch-left,
-.wf-edge-notch-right {
-  position: absolute;
-  width: 1.2cqw;
-  height: 44%;
-  top: 28%;
-  background: linear-gradient(
-    180deg,
-    rgba(15, 19, 26, 0.65) 0%,
-    rgba(15, 19, 26, 0.38) 50%,
-    rgba(255, 255, 255, 0.34) 100%
-  );
-  pointer-events: none;
-  z-index: 20;
-}
-
-.wf-edge-notch-left {
-  left: 0;
-  border-radius: 0 2px 2px 0;
-}
-
-.wf-edge-notch-right {
-  right: 0;
-  border-radius: 2px 0 0 2px;
-}
-
-/* Kompaktná tmavá pilulka počtu (2×) v pravom dolnom rohu obrázka nad spodnou lištou */
+/* Kompaktná tmavá pilulka počtu (2×) v pravom dolnom rohu nad spodnou lištou */
 .wf-count-pill {
   background: rgba(21, 25, 33, 0.9);
   border: max(1px, 0.45cqw) solid rgba(255, 255, 255, 0.24);

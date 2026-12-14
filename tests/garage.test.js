@@ -10459,7 +10459,7 @@ test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files map
   assert.match(cardCompSrc, /data-card-bottom-bar="true"/);
   assert.match(cardCompSrc, /data-card-tech-title="true"/);
   assert.match(cardCompSrc, /data-card-spec-badge="true"/);
-  assert.match(cardCompSrc, /data-card-rank-pips="true"/);
+  assert.match(cardCompSrc, /data-card-clamp-frame="true"/);
   assert.match(cardCompSrc, /data-card-count-chip="true"/);
   assert.match(cardCompSrc, /Pripravuje sa grafika/);
   assert.match(cardCompSrc, /onError=/);
@@ -10543,28 +10543,34 @@ test('68. Brushed metallic card styling: rounded-2xl borderless sides, brushed b
       `CollectibleCard.jsx DomainPolarityIcon missing SVG case for domain "${domainKey}"`
     );
   }
-  assert.match(cardCompSrc, /wf-bar--bronze/);
-  assert.match(cardCompSrc, /wf-bar--silver/);
-  assert.match(cardCompSrc, /wf-bar--gold/);
-  assert.match(cardCompSrc, /wf-bar--locked/);
+  assert.match(cardCompSrc, /\/cards\/frames\/clamp-bronze\.png/);
+  assert.match(cardCompSrc, /\/cards\/frames\/clamp-silver\.png/);
+  assert.match(cardCompSrc, /\/cards\/frames\/clamp-gold\.png/);
+  assert.match(cardCompSrc, /absolute inset-0 z-0 w-full h-full object-cover/);
+  assert.match(cardCompSrc, /absolute inset-0 z-10 w-full h-full object-fill/);
   assert.match(cardCompSrc, /font-tech-card/);
   assert.match(cardCompSrc, /font-tech-num/);
   assert.match(cardCompSrc, /text-engraved/);
-  assert.match(cardCompSrc, /text-\[6cqw\]/);
-  assert.match(cardCompSrc, /text-\[3\.4cqw\]/);
-  assert.match(cardCompSrc, /grayscale\(0\.95\)/);
+  assert.match(cardCompSrc, /text-\[5\.8cqw\]/);
+  assert.match(cardCompSrc, /text-\[3\.2cqw\]/);
+  assert.match(cardCompSrc, /bottom-\[11cqw\] right-\[3cqw\]/);
+  assert.match(cardCompSrc, /grayscale brightness-75/);
+
+  for (const clampFile of ['clamp-bronze.png', 'clamp-silver.png', 'clamp-gold.png']) {
+    const fullPath = path.join(rootDir, 'public/cards/frames', clampFile);
+    assert.ok(fs.existsSync(fullPath), `Missing clamp frame asset: ${clampFile}`);
+    const stat = fs.statSync(fullPath);
+    assert.ok(
+      stat.size > 10 * 1024 && stat.size < 600 * 1024,
+      `${clampFile} should be optimized PNG (< 600 KB), got ${Math.round(stat.size / 1024)} KB`
+    );
+  }
 
   const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
   assert.match(cssSrc, /\.font-tech-card\s*\{[\s\S]*?'Saira Condensed'/);
   assert.match(cssSrc, /\.font-tech-num\s*\{[\s\S]*?'Oxanium'/);
-  assert.match(cssSrc, /\.text-engraved\s*\{[\s\S]*?#151921/);
-  assert.match(cssSrc, /\.wf-bar--bronze\s*\{[\s\S]*?#7b482b[\s\S]*?#df9f76/i);
-  assert.match(cssSrc, /\.wf-bar--silver\s*\{[\s\S]*?#525d6e[\s\S]*?#d6dfeb/i);
-  assert.match(cssSrc, /\.wf-bar--gold\s*\{[\s\S]*?#8f6314[\s\S]*?#f5d372/i);
-  assert.match(cssSrc, /\.wf-bar--locked\s*\{/);
-  assert.match(cssSrc, /\.wf-top-clamp\s*\{[\s\S]*?12\.5cqw/);
-  assert.match(cssSrc, /\.wf-bottom-clamp\s*\{/);
-  assert.match(cssSrc, /\.wf-stars-housing\s*\{[\s\S]*?#1b2028/i);
+  assert.match(cssSrc, /\.text-engraved\s*\{[\s\S]*?#151921[\s\S]*?rgba\(255,\s*255,\s*255,\s*0\.42\)/);
+  assert.match(cssSrc, /\.wf-count-pill\s*\{/);
 
   const cardsViewSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CardsView.jsx'),
@@ -11117,10 +11123,10 @@ test('72. Fullscreen Card Lightbox & Warframe Mod chamfered integrity: podium zo
     !/collectible-card-shell[^`]*rounded-full/.test(collectibleCardSrc),
     'CollectibleCard shell must never use rounded-full'
   );
-  assert.match(collectibleCardSrc, /text-\[6cqw\]/);
-  assert.match(collectibleCardSrc, /text-\[3\.4cqw\]/);
-  assert.match(collectibleCardSrc, /w-\[2\.6cqw\] h-\[2\.6cqw\]/);
-  assert.match(cssSrc, /\.wf-top-clamp\s*\{[\s\S]*?cqw/);
+  assert.match(collectibleCardSrc, /text-\[5\.8cqw\]/);
+  assert.match(collectibleCardSrc, /text-\[3\.2cqw\]/);
+  assert.match(collectibleCardSrc, /bottom-\[11cqw\] right-\[3cqw\]/);
+  assert.match(collectibleCardSrc, /data-card-clamp-frame="true"/);
   assert.match(cssSrc, /\.wf-count-pill\s*\{[\s\S]*?cqw/);
 });
 
