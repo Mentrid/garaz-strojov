@@ -680,14 +680,18 @@
 }
 
 /* =========================================================
-   WARFRAME MOD ZBERATEĽSKÉ KARTY (2:3 + container queries)
+   ZBERATEĽSKÉ KARTY — BRÚSENÝ KOV (HORNÁ + SPODNÁ LIŠTA, 2:3)
    ========================================================= */
+.font-card-condensed {
+  font-family: 'Saira Condensed', 'Oxanium', 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
 .font-tech-card {
-  font-family: 'Chakra Petch', 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-family: 'Saira Condensed', 'Oxanium', 'Chakra Petch', 'Plus Jakarta Sans', system-ui, sans-serif;
 }
 
 .font-tech-num {
-  font-family: 'Oxanium', 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-family: 'Oxanium', 'Saira Condensed', 'Plus Jakarta Sans', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
@@ -695,178 +699,147 @@
   aspect-ratio: 2 / 3;
   flex-shrink: 0;
   container-type: inline-size;
-  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.36));
+  box-shadow:
+    0 10px 22px rgba(10, 14, 22, 0.34),
+    0 2px 6px rgba(10, 14, 22, 0.22);
 }
 
-.wf-mod-card {
-  clip-path: polygon(
-    8.2% 0%,
-    91.8% 0%,
-    100% 5.47%,
-    100% 94.53%,
-    91.8% 100%,
-    8.2% 100%,
-    0% 94.53%,
-    0% 5.47%
-  );
-}
-
-.wf-mod-inner {
-  clip-path: polygon(
-    6.6% 0%,
-    93.4% 0%,
-    100% 4.4%,
-    100% 95.6%,
-    93.4% 100%,
-    6.6% 100%,
-    0% 95.6%,
-    0% 4.4%
-  );
-}
-
-/* Brúsené kovové rámy podľa úrovne hviezdičiek */
-.wf-frame--bronze {
+/* Brúsené kovové lišty podľa úrovne hviezdičiek (vysoký kontrast s tmavým gravírovaným písmom #151921) */
+.wf-bar--bronze {
   background: linear-gradient(
-    142deg,
-    #6e3e23 0%,
-    #b87348 34%,
-    #e0a37b 52%,
-    #a5623b 72%,
-    #5f331b 100%
+    112deg,
+    #b67042 0%,
+    #dfa073 32%,
+    #f1c29d 50%,
+    #cb8556 72%,
+    #a55f35 100%
   );
 }
 
-.wf-frame--silver {
+.wf-bar--silver {
   background: linear-gradient(
-    142deg,
-    #3b4657 0%,
-    #8592a6 34%,
-    #dce4ee 52%,
-    #778499 72%,
-    #313b4a 100%
+    112deg,
+    #9ba7b9 0%,
+    #cfd8e5 32%,
+    #eef3f8 50%,
+    #bac6d6 72%,
+    #8d9aaf 100%
   );
 }
 
-.wf-frame--gold {
+.wf-bar--gold {
   background: linear-gradient(
-    142deg,
-    #7d540d 0%,
-    #d4a024 34%,
-    #f7dc88 52%,
-    #c6911c 72%,
-    #6c4709 100%
+    112deg,
+    #c9951e 0%,
+    #ecc352 32%,
+    #fbe6a2 50%,
+    #ddb238 72%,
+    #b98416 100%
   );
 }
 
-.wf-frame--locked {
+.wf-bar--locked {
   background: linear-gradient(
-    142deg,
-    #2a3240 0%,
-    #4c5769 36%,
-    #6c788b 54%,
-    #3f4a5b 76%,
-    #222935 100%
+    112deg,
+    #64748b 0%,
+    #8292a7 36%,
+    #97a6b9 52%,
+    #74849a 74%,
+    #58667a 100%
   );
 }
 
 .wf-brushed-sheen {
   background: repeating-linear-gradient(
-    125deg,
-    rgba(255, 255, 255, 0.08) 0px,
-    rgba(255, 255, 255, 0.08) 1px,
+    90deg,
+    rgba(255, 255, 255, 0.14) 0px,
+    rgba(255, 255, 255, 0.14) 1px,
     transparent 1px,
-    transparent 4px
+    transparent 3px
   );
-  mix-blend-mode: overlay;
+  mix-blend-mode: soft-light;
 }
 
-/* Ľavý horný odznak počtu (Oxanium) */
-.wf-count-chip {
-  background: rgba(18, 22, 29, 0.92);
-  border: max(1px, 0.55cqw) solid currentColor;
-  padding: 1.8cqw 3.4cqw;
-  font-size: clamp(9px, 6.4cqw, 36px);
-  clip-path: polygon(
-    18% 0%,
-    100% 0%,
-    100% 78%,
-    82% 100%,
-    0% 100%,
-    0% 22%
-  );
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+/* Horná brúsená kovová lišta s názvom a puzdrom hviezdičiek */
+.wf-top-bar {
+  padding: 2.8cqw 3cqw;
+  border-bottom: max(1px, 0.55cqw) solid rgba(21, 25, 33, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42);
 }
 
-/* Pravý horný čip domény (Polarity Badge) */
-.wf-polarity-chip {
-  width: 15.8cqw;
-  height: 15.8cqw;
-  background: rgba(18, 22, 29, 0.92);
-  border: max(1px, 0.55cqw) solid currentColor;
-  clip-path: polygon(
-    22% 0%,
-    100% 0%,
-    100% 78%,
-    78% 100%,
-    0% 100%,
-    0% 22%
-  );
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+/* Spodná brúsená kovová lišta s technickým parametrom */
+.wf-bottom-bar {
+  padding: 2.5cqw 3.2cqw;
+  border-top: max(1px, 0.55cqw) solid rgba(21, 25, 33, 0.32);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
 }
 
-/* Spodný technický štítok (Lower Tech Plate) */
-.wf-tech-plate {
-  background: linear-gradient(
-    180deg,
-    rgba(30, 34, 41, 0.96) 0%,
-    rgba(22, 26, 33, 0.98) 100%
-  );
-  margin-top: -5.4cqw;
-  padding: 4.4cqw 2cqw 3.2cqw;
-  clip-path: polygon(
-    7.5% 0%,
-    92.5% 0%,
-    100% 22%,
-    100% 100%,
-    0% 100%,
-    0% 22%
-  );
+/* Tmavé gravírované písmo na brúsenom kove (#151921) */
+.wf-engraved-text {
+  color: #151921;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.38);
 }
 
-.collectible-card-title {
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+.wf-engraved-text--locked {
+  color: #151921;
+  opacity: 0.78;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
-.wf-title--md {
-  font-size: clamp(9.5px, 8.6cqw, 44px);
+.wf-bar-title--md {
+  font-size: clamp(9.5px, 7.8cqw, 38px);
 }
 
-.wf-title--lg {
-  font-size: clamp(8.5px, 6.9cqw, 36px);
+.wf-bar-title--lg {
+  font-size: clamp(7.5px, 5.9cqw, 30px);
+  letter-spacing: 0.005em;
 }
 
-.wf-title--xl {
-  font-size: clamp(7.5px, 5.5cqw, 30px);
+.wf-bar-title--xl {
+  font-size: clamp(6.8px, 4.75cqw, 24px);
+  letter-spacing: 0;
+}
+
+.wf-bar-title--xxl {
+  font-size: clamp(6.3px, 4.35cqw, 22px);
+  letter-spacing: -0.01em;
 }
 
 .wf-spec-badge {
-  font-size: clamp(6.8px, 4.5cqw, 23px);
-  margin-top: 1.5cqw;
+  font-size: clamp(7.2px, 4.8cqw, 24px);
 }
 
-/* Spodná lišta s hviezdičkami úrovne (Rank Pips) */
-.wf-rank-bar {
-  background: linear-gradient(
-    180deg,
-    rgba(16, 19, 25, 0.98) 0%,
-    rgba(25, 30, 39, 0.98) 100%
-  );
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 2.1cqw 4cqw 2.9cqw;
+/* Zapustené tmavé puzdro pre hviezdičky v pravej časti hornej lišty */
+.wf-stars-capsule {
+  background: rgba(21, 25, 33, 0.9);
+  border: max(1px, 0.45cqw) solid rgba(255, 255, 255, 0.24);
+  padding: 0.9cqw 1.8cqw;
+  gap: 0.35cqw;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.32);
 }
 
 .wf-rank-star {
-  font-size: clamp(10px, 8.2cqw, 42px);
+  font-size: clamp(7.5px, 4.9cqw, 25px);
+}
+
+/* Ľavý horný odznak počtu (Oxanium) na obrázku */
+.wf-count-chip {
+  background: rgba(21, 25, 33, 0.88);
+  border: max(1px, 0.5cqw) solid currentColor;
+  padding: 1.4cqw 2.8cqw;
+  font-size: clamp(9px, 5.8cqw, 32px);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.42);
+}
+
+/* Pravý horný čip domény (Polarity Badge) na obrázku */
+.wf-polarity-chip {
+  width: 13.6cqw;
+  height: 13.6cqw;
+  background: rgba(21, 25, 33, 0.84);
+  border: max(1px, 0.5cqw) solid currentColor;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.44);
 }
 
 /* =========================================================

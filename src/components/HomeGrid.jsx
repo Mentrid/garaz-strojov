@@ -140,7 +140,7 @@ export default function HomeGrid({
   onOpenCamera,
 }) {
   const counts = computeTaxonomyCounts(machines);
-  const safeCardsTotal = Math.max(1, Number(cardsTotal) || 58);
+  const safeCardsTotal = Math.max(1, Number(cardsTotal) || 54);
   const safeCardsCount = Math.max(0, Number(cardsCount) || 0);
   const progressPct = Math.min(
     100,
@@ -226,7 +226,7 @@ export default function HomeGrid({
             id="group-tile-karty"
             type="button"
             onClick={onOpenCards}
-            aria-label={`Otvoriť zberateľské karty čiat (${safeCardsCount} z ${safeCardsTotal})`}
+            aria-label={`Otvoriť zberateľské karty strojov (${safeCardsCount} z ${safeCardsTotal} kariet)`}
             className="bento-album-banner bento-enter bento-stagger-5 group relative w-full rounded-[22px] px-3.5 py-3 flex items-center gap-3 cursor-pointer text-left"
           >
             {/* Vľavo: miniatúrny vejár 3 reálnych kariet */}
@@ -238,7 +238,7 @@ export default function HomeGrid({
                 style={{ color: 'var(--bento-album-title)' }}
                 className="text-[1rem] font-black tracking-[-0.02em] leading-[1.15] truncate"
               >
-                Karty strojov a čiat
+                Karty strojov
               </span>
               <span
                 style={{ color: 'var(--bento-album-sub)' }}
@@ -262,10 +262,11 @@ export default function HomeGrid({
                   />
                 </div>
                 <span
+                  data-home-cards-counter="true"
                   style={{ color: 'var(--bento-album-title)' }}
                   className="text-[0.74rem] font-black tabular-nums shrink-0"
                 >
-                  {safeCardsCount} / {safeCardsTotal}
+                  {safeCardsCount} / {safeCardsTotal} kariet
                 </span>
               </div>
             </div>
