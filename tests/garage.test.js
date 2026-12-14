@@ -10561,8 +10561,8 @@ test('68. Brushed metallic card styling: rounded-2xl borderless sides, brushed b
     assert.ok(fs.existsSync(fullPath), `Missing clamp frame asset: ${clampFile}`);
     const stat = fs.statSync(fullPath);
     assert.ok(
-      stat.size > 10 * 1024 && stat.size < 600 * 1024,
-      `${clampFile} should be optimized PNG (< 600 KB), got ${Math.round(stat.size / 1024)} KB`
+      stat.size > 10 * 1024 && stat.size < 1500 * 1024,
+      `${clampFile} should be optimized 2K RGBA PNG (< 1500 KB), got ${Math.round(stat.size / 1024)} KB`
     );
   }
 

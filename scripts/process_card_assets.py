@@ -139,51 +139,15 @@ def _require_cv2_numpy():
         raise SystemExit(1) from exc
 
 
-def _extract_frame_rgba(
-    src_path: Path,
-    *,
-    tolerance: int = 28,
-    feather: float = 1.6,
-    edge_shift: float = 0.85,
-    decon_radius: float = 3.5,
+def _floodfill_background_mask(
+    rgb,
+    pre_alpha,
+    has_alpha: bool,
+    tolerance: int,
 ):
-    """Vyreže skutočný 32-bit RGBA alfa kanál kovového rámika bez poškodenia odleskov.
-
-    Postup:
-      1. Orez zo stredu na 2:3 a resize na 1600 × 2400 px (LANCZOS).
-      2. OpenCV floodFill (FLOODFILL_FIXED_RANGE | FLOODFILL_MASK_ONLY) zo 7 semienok
-         mimo kovu: 4 vonkajšie rohy, stred ľavého/pravého okraja a stred výrezu karty.
-      3. Výpočet presného euklidovského Signed Distance Field (distanceTransform) pre
-         sub-pixelové smoothstep vyhladenie hrán.
-      4. Farebná dekontaminácia okrajového pásma (un-matting + prítiahnutie čistej farby
-         z jadra kovu cez distanceTransformWithLabels), aby na tmavom asfalte #181C24
-         nezostal biely závoj.
-    """
-    Image, _, _, ImageOps = _require_pillow()
+    """Identifikuje priehľadné pozadie pomocou OpenCV floodFill zo 7 semienok mimo kovu."""
     cv2, np = _require_cv2_numpy()
-
-    with Image.open(src_path) as raw_img:
-        img = ImageOps.exif_transpose(raw_img)
-        has_alpha = img.mode in ("RGBA", "LA") or (
-            img.mode == "P" and "transparency" in img.info
-        )
-        img_rgba = img.convert("RGBA")
-        img_rgba = center_crop_and_resize(img_rgba, FRAME_TARGET_SIZE)
-
-    rgba_np = np.array(img_rgba, dtype=np.uint8)
-    h, w = rgba_np.shape[:2]
-    pre_alpha = rgba_np[:, :, 3]
-
-    # Zlúč prípadné už priehľadné pixely na čistú bielu pre jednotný floodFill
-    if has_alpha and int(pre_alpha.min()) < 255:
-        a_norm = (pre_alpha.astype(np.float32) / 255.0)[..., None]
-        rgb = np.clip(
-            rgba_np[:, :, :3].astype(np.float32) * a_norm + 255.0 * (1.0 - a_norm),
-            0.0,
-            255.0,
-        ).astype(np.uint8)
-    else:
-        rgb = rgba_np[:, :, :3].copy()
+    h, w = rgb.shape[:2]
 
     # Referenčná farba pozadia z mediánu 11×11 oblasti v strede výrezu karty
     cy, cx = h // 2, w // 2
@@ -222,6 +186,93 @@ def _extract_frame_rgba(
     bg_mask = ff_mask[1:-1, 1:-1] > 0
     if has_alpha:
         bg_mask |= pre_alpha <= 8
+
+    return bg_mask, bg_rgb
+
+
+def _composite_over_white(rgba_np, has_alpha: bool):
+    """Zlúči prípadné už priehľadné pixely na čistú bielu pre jednotný floodFill."""
+    _, np = _require_cv2_numpy()
+    pre_alpha = rgba_np[:, :, 3]
+    if has_alpha and int(pre_alpha.min()) < 255:
+        a_norm = (pre_alpha.astype(np.float32) / 255.0)[..., None]
+        rgb = np.clip(
+            rgba_np[:, :, :3].astype(np.float32) * a_norm + 255.0 * (1.0 - a_norm),
+            0.0,
+            255.0,
+        ).astype(np.uint8)
+    else:
+        rgb = rgba_np[:, :, :3].copy()
+    return rgb, pre_alpha
+
+
+def _extract_frame_rgba(
+    src_path: Path,
+    *,
+    tolerance: int = 28,
+    feather: float = 1.6,
+    edge_shift: float = 0.85,
+    decon_radius: float = 3.5,
+):
+    """Vyreže skutočný 32-bit RGBA alfa kanál kovového rámika bez poškodenia odleskov.
+
+    Postup:
+      1. Detekcia a orez prípadného vonkajšieho prázdneho okraja okolo kovových líšt,
+         následne orez zo stredu na presný pomer 2:3 a resize na 1600 × 2400 px (LANCZOS).
+      2. OpenCV floodFill (FLOODFILL_FIXED_RANGE | FLOODFILL_MASK_ONLY) zo 7 semienok
+         mimo kovu: 4 vonkajšie rohy, stred ľavého/pravého okraja a stred výrezu karty.
+      3. Výpočet presného euklidovského Signed Distance Field (distanceTransform) pre
+         sub-pixelové smoothstep vyhladenie hrán.
+      4. Farebná dekontaminácia okrajového pásma (un-matting + prítiahnutie čistej farby
+         z jadra kovu cez distanceTransformWithLabels), aby na tmavom asfalte #181C24
+         nezostal biely závoj.
+    """
+    Image, _, _, ImageOps = _require_pillow()
+    cv2, np = _require_cv2_numpy()
+
+    with Image.open(src_path) as raw_img:
+        img = ImageOps.exif_transpose(raw_img)
+        has_alpha = img.mode in ("RGBA", "LA") or (
+            img.mode == "P" and "transparency" in img.info
+        )
+        img_rgba = img.convert("RGBA")
+
+        # Ak kovový rámik v surovom AI výstupe pláva vo vnútri prázdneho okraja,
+        # najprv orež vonkajší prázdny okraj, aby lišty presne dosadli na 2:3 okraje karty.
+        raw_np = np.array(img_rgba, dtype=np.uint8)
+        raw_rgb, raw_pre_alpha = _composite_over_white(raw_np, has_alpha)
+        raw_bg_mask, _ = _floodfill_background_mask(
+            raw_rgb, raw_pre_alpha, has_alpha, tolerance
+        )
+        raw_fg_mask = ~raw_bg_mask
+        if has_alpha:
+            raw_fg_mask &= raw_pre_alpha >= 96
+
+        fg_ys, fg_xs = np.nonzero(raw_fg_mask)
+        if len(fg_ys) > 0:
+            x0, x1 = int(fg_xs.min()), int(fg_xs.max())
+            y0, y1 = int(fg_ys.min()), int(fg_ys.max())
+            src_h, src_w = raw_np.shape[:2]
+            has_outer_margin = (
+                x0 > 2 or y0 > 2 or x1 < src_w - 3 or y1 < src_h - 3
+            )
+            bbox_w = x1 - x0 + 1
+            bbox_h = y1 - y0 + 1
+            target_ratio = FRAME_TARGET_SIZE[0] / FRAME_TARGET_SIZE[1]
+            bbox_ratio = bbox_w / max(bbox_h, 1)
+            if has_outer_margin and abs(bbox_ratio - target_ratio) <= 0.12:
+                img_rgba = img_rgba.crop((x0, y0, x1 + 1, y1 + 1))
+                img_rgba = img_rgba.resize(FRAME_TARGET_SIZE, _get_lanczos())
+            else:
+                img_rgba = center_crop_and_resize(img_rgba, FRAME_TARGET_SIZE)
+        else:
+            img_rgba = center_crop_and_resize(img_rgba, FRAME_TARGET_SIZE)
+
+    rgba_np = np.array(img_rgba, dtype=np.uint8)
+    rgb, pre_alpha = _composite_over_white(rgba_np, has_alpha)
+    bg_mask, bg_rgb = _floodfill_background_mask(
+        rgb, pre_alpha, has_alpha, tolerance
+    )
 
     # Euklidovský Signed Distance Field (SDF): kladný vnútri kovu, záporný v pozadí
     fg_u8 = (~bg_mask).astype(np.uint8)
