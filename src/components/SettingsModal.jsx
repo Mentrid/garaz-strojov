@@ -530,7 +530,10 @@ export default function SettingsModal({
                   <p className="m-0 mt-1 text-[0.74rem] font-bold text-muted leading-[1.35]">
                     {fullAlbumUnlocked
                       ? 'Všetkých 54 získaných kariet je odomknutých bez limitu trezoru.'
-                      : 'Prvých 5 získaných kariet je zadarmo, 6. a ďalšia karta čaká v trezore.'}
+                      : 'Prvých 5 získaných kariet je zadarmo, 6. a ďalšia karta čaká v trezore.'}{' '}
+                    <span className="opacity-80">
+                      ({user ? 'Synchronizované s Firestore účtom' : 'Uložené lokálne v prehliadači'})
+                    </span>
                   </p>
                 </div>
                 <button

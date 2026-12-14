@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeCardRarity } from '../cards.js';
 
 /**
@@ -148,9 +148,11 @@ export default function CollectibleCard({
   lockedByPaywall = false,
   previewUnlocked = false,
   interactive = true,
+  enableTilt = true,
   onClick = null,
   className = '',
 }) {
+  const cardRef = useRef(null);
   const categoryId = String(card?.categoryId || card?.archetypeId || '').trim();
   const sizeTier = String(card?.sizeTier || card?.sizeClass || '').trim();
   const primaryArtSrc =
@@ -167,14 +169,63 @@ export default function CollectibleCard({
   // 0 = primary ({categoryId}_{sizeTier}.webp), 1 = fallback (first_{categoryId}.webp), 2 = placeholder
   const [artStage, setArtStage] = useState(0);
 
+  const isPaywallLocked = Boolean(lockedByPaywall) && !previewUnlocked;
+  const isUnlocked = Boolean(card) && (previewUnlocked || (count > 0 && !isPaywallLocked));
+  const tiltEnabled = Boolean(enableTilt) && isUnlocked;
+
+  const resetPointerEffect = useCallback(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    delete el.dataset.cardTilting;
+    el.style.setProperty('--pointer-x', '50%');
+    el.style.setProperty('--pointer-y', '50%');
+    el.style.setProperty('--card-rotate-x', '0deg');
+    el.style.setProperty('--card-rotate-y', '0deg');
+    el.style.setProperty('--sheen-opacity', '0');
+  }, []);
+
+  const updatePointerEffect = useCallback(
+    (e) => {
+      if (!isUnlocked) return;
+      const el = cardRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const px = Math.max(
+        0,
+        Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)
+      );
+      const py = Math.max(
+        0,
+        Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)
+      );
+      el.style.setProperty('--pointer-x', `${px.toFixed(1)}%`);
+      el.style.setProperty('--pointer-y', `${py.toFixed(1)}%`);
+      el.style.setProperty('--sheen-opacity', '0.95');
+      if (tiltEnabled) {
+        const nx = (px - 50) / 50;
+        const ny = (py - 50) / 50;
+        const maxTilt = 7.5;
+        el.dataset.cardTilting = 'true';
+        el.style.setProperty('--card-rotate-x', `${(-ny * maxTilt).toFixed(2)}deg`);
+        el.style.setProperty('--card-rotate-y', `${(nx * maxTilt).toFixed(2)}deg`);
+      }
+    },
+    [isUnlocked, tiltEnabled]
+  );
+
   useEffect(() => {
     setArtStage(0);
   }, [card?.id, primaryArtSrc, fallbackArtSrc]);
 
+  useEffect(() => {
+    if (!isUnlocked) {
+      resetPointerEffect();
+    }
+  }, [isUnlocked, resetPointerEffect]);
+
   if (!card) return null;
 
-  const isPaywallLocked = Boolean(lockedByPaywall) && !previewUnlocked;
-  const isUnlocked = previewUnlocked || (count > 0 && !isPaywallLocked);
   const rarity = normalizeCardRarity(card.rarity ?? card.tier);
   const stars = resolveCardStars(card, rarity);
   const clampFrameSrc = CLAMP_FRAME_BY_STARS[stars] || CLAMP_FRAME_BY_STARS[1];
@@ -222,17 +273,23 @@ export default function CollectibleCard({
 
   return (
     <WrapperTag
+      ref={cardRef}
       {...wrapperProps}
+      onPointerEnter={isUnlocked ? updatePointerEffect : undefined}
+      onPointerMove={isUnlocked ? updatePointerEffect : undefined}
+      onPointerLeave={isUnlocked ? resetPointerEffect : undefined}
+      onPointerCancel={isUnlocked ? resetPointerEffect : undefined}
       data-collectible-card={card.id}
       data-card-rarity={rarity}
       data-card-stars={stars}
       data-card-domain={domain}
       data-card-frame={clampFrameSrc}
       data-card-unlocked={isUnlocked ? 'true' : 'false'}
+      data-card-tilt-enabled={tiltEnabled ? 'true' : 'false'}
       data-card-paywall-locked={isPaywallLocked ? 'true' : 'false'}
       className={`collectible-card-shell relative w-full aspect-[2/3] rounded-2xl overflow-hidden border-0 p-0 bg-[#151921] shrink-0 text-left select-none ${
         interactive && typeof onClick === 'function'
-          ? 'cursor-pointer transition-transform duration-150 active:scale-[0.97] hover:brightness-[1.03]'
+          ? 'cursor-pointer active:scale-[0.97] hover:brightness-[1.03]'
           : ''
       } ${className}`.trim()}
     >
@@ -281,6 +338,16 @@ export default function CollectibleCard({
         data-card-clamp-frame="true"
         className={`absolute inset-0 z-10 w-full h-full object-fill block pointer-events-none select-none transition-[filter] duration-200 ${lockedFilterClass}`.trim()}
       />
+
+      {/* Interaktívny kovový odlesk na horných a spodných lištách (len pre odomknuté karty) */}
+      {isUnlocked && (
+        <div
+          aria-hidden="true"
+          data-card-metallic-sheen="true"
+          className="card-metallic-sheen z-[15]"
+          style={{ '--card-frame-mask': `url("${clampFrameSrc}")` }}
+        />
+      )}
 
       {/* Jemný zámok pre kartu čakajúcu v trezore (6.+ získaná karta pri fullAlbumUnlocked === false) */}
       {isPaywallLocked && (

@@ -264,7 +264,7 @@ export default function HomeGrid({
                 <span
                   data-home-cards-counter="true"
                   style={{ color: 'var(--bento-album-title)' }}
-                  className="text-[0.74rem] font-black tabular-nums shrink-0"
+                  className="font-tech-num text-[0.74rem] font-black tabular-nums shrink-0"
                 >
                   {safeCardsCount} / {safeCardsTotal} kariet
                 </span>

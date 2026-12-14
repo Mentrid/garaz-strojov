@@ -616,8 +616,22 @@ export default function MachineDetailModal({
   const sizeTierInfo = !isToy ? getMachineSizeTierInfo(machine) : null;
 
   const handleSelectSizeTierOverride = async (nextTier) => {
-    if (!onUpdateMetadata || savingMetadata || !nextTier) return;
-    if (sizeTierInfo && sizeTierInfo.sizeTier === nextTier && sizeTierInfo.override === nextTier) {
+    if (!onUpdateMetadata || savingMetadata) return;
+    if (nextTier !== null && nextTier !== 'small' && nextTier !== 'medium' && nextTier !== 'large') {
+      return;
+    }
+    if (
+      nextTier === null &&
+      (!sizeTierInfo || sizeTierInfo.override === null)
+    ) {
+      return;
+    }
+    if (
+      nextTier !== null &&
+      sizeTierInfo &&
+      sizeTierInfo.sizeTier === nextTier &&
+      sizeTierInfo.override === nextTier
+    ) {
       return;
     }
     setSavingMetadata(true);
@@ -1095,9 +1109,22 @@ export default function MachineDetailModal({
                   <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
                     Veľkostná trieda pre kartu
                   </span>
-                  <span className="text-[0.66rem] font-bold text-muted">
-                    {sizeTierInfo.override ? 'Upravené ručne' : 'Určené automaticky'}
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[0.66rem] font-bold text-muted">
+                      {sizeTierInfo.override ? 'Upravené ručne' : 'Určené automaticky'}
+                    </span>
+                    {sizeTierInfo.override && (
+                      <button
+                        type="button"
+                        disabled={savingMetadata}
+                        data-size-tier-reset="true"
+                        onClick={() => handleSelectSizeTierOverride(null)}
+                        className="border-0 bg-transparent p-0 text-[0.66rem] font-extrabold text-brand-yellow hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        Obnoviť auto
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div
                   role="group"

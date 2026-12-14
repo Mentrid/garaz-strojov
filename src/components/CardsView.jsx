@@ -48,6 +48,7 @@ export default function CardsView({
 }) {
   const [activeTierTab, setActiveTierTab] = useState('all'); // 'all' | 'small' | 'medium' | 'large'
   const [previewAllUnlocked, setPreviewAllUnlocked] = useState(false);
+  const [showAllTrioBonuses, setShowAllTrioBonuses] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState(null);
   const [isCardFullscreen, setIsCardFullscreen] = useState(false);
   const [lightboxTilt, setLightboxTilt] = useState({ rx: 0, ry: 0 });
@@ -376,6 +377,206 @@ export default function CardsView({
             ))}
           </div>
         )}
+
+        {/* Sekcia Súpravy strojov (Warframe Set Bonusy) — 1★+2★+3★ trojice & pracovné domény */}
+        {summary.setBonuses && (() => {
+          const bonuses = summary.setBonuses;
+          const activeTrios = bonuses.machineTrios.filter(
+            (b) => previewAllUnlocked || b.unlocked || b.unlockedCount > 0
+          );
+          const displayedTrios =
+            showAllTrioBonuses || previewAllUnlocked
+              ? bonuses.machineTrios
+              : activeTrios.length > 0
+                ? activeTrios
+                : bonuses.machineTrios.slice(0, 4);
+          const unlockedTotalBadges = previewAllUnlocked
+            ? bonuses.totalBonusesCount
+            : bonuses.unlockedBonusesCount;
+
+          return (
+            <section
+              aria-label="Súpravy strojov (Set Bonusy)"
+              data-cards-set-bonuses="true"
+              className="mt-5 rounded-[22px] bg-surface/88 border border-highest/80 p-3.5 flex flex-col gap-3 shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="m-0 font-tech-card text-[0.98rem] font-bold uppercase tracking-[0.03em] text-heading leading-tight">
+                    Súpravy strojov (Set Bonusy)
+                  </h3>
+                  <p className="m-0 mt-0.5 text-[0.7rem] font-semibold text-muted leading-snug">
+                    Skompletizuj trojicu veľkostí (1★ + 2★ + 3★) alebo celú pracovnú doménu a odomkni kovový odznak.
+                  </p>
+                </div>
+                <span
+                  data-set-bonuses-counter="true"
+                  className="font-tech-num px-2.5 py-0.5 rounded-full bg-[#3A2E25] border border-[#E5C170]/85 text-[0.72rem] font-black text-[#FFF6E0] shrink-0"
+                >
+                  {unlockedTotalBadges} / {bonuses.totalBonusesCount}
+                </span>
+              </div>
+
+              {/* 1. Trojice veľkostí rovnakého stroja (1★ + 2★ + 3★) */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[0.68rem] font-black uppercase tracking-[0.05em] text-muted">
+                    Trojice strojov (1★ + 2★ + 3★)
+                  </span>
+                  <span className="font-tech-num text-[0.68rem] font-bold text-muted">
+                    {previewAllUnlocked
+                      ? bonuses.totalTriosCount
+                      : bonuses.unlockedTriosCount}
+                    /{bonuses.totalTriosCount}
+                  </span>
+                </div>
+
+                <div
+                  data-set-bonuses-trios="true"
+                  className="grid grid-cols-2 gap-2"
+                >
+                  {displayedTrios.map((trio) => {
+                    const isBadgeUnlocked = previewAllUnlocked || trio.unlocked;
+                    const countShown = previewAllUnlocked
+                      ? trio.totalCount
+                      : trio.unlockedCount;
+                    return (
+                      <div
+                        key={trio.id}
+                        data-set-bonus-badge={trio.id}
+                        data-set-bonus-unlocked={isBadgeUnlocked ? 'true' : 'false'}
+                        className={`set-bonus-badge rounded-[14px] px-2.5 py-2 flex items-center gap-2 ${
+                          isBadgeUnlocked
+                            ? 'set-bonus-badge--gold'
+                            : 'set-bonus-badge--locked'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-8 h-8 rounded-full flex items-center justify-center text-[0.95rem] shrink-0 border ${
+                            isBadgeUnlocked
+                              ? 'bg-[#F5D372]/25 border-[#F5D372]/80 shadow-sm'
+                              : 'bg-app/60 border-highest/70 grayscale opacity-75'
+                          }`}
+                        >
+                          {trio.emoji}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-tech-card text-[0.78rem] font-bold uppercase tracking-[0.02em] leading-tight truncate">
+                            {trio.categoryTitle}
+                          </div>
+                          <div className="mt-0.5 flex items-center justify-between gap-1">
+                            <span className="text-[0.62rem] font-extrabold tracking-[0.03em] opacity-90">
+                              <span className={previewAllUnlocked || trio.tiers.small ? 'text-[#DF9F76]' : 'opacity-35'}>
+                                1★
+                              </span>{' '}
+                              <span className={previewAllUnlocked || trio.tiers.medium ? 'text-[#D6DFEB]' : 'opacity-35'}>
+                                2★
+                              </span>{' '}
+                              <span className={previewAllUnlocked || trio.tiers.large ? 'text-[#F5D372]' : 'opacity-35'}>
+                                3★
+                              </span>
+                            </span>
+                            <span className="font-tech-num text-[0.64rem] font-black opacity-90">
+                              {isBadgeUnlocked ? '✓' : `${countShown}/3`}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {!previewAllUnlocked && displayedTrios.length < bonuses.totalTriosCount && (
+                  <button
+                    type="button"
+                    data-toggle-all-trios="true"
+                    onClick={() => setShowAllTrioBonuses(true)}
+                    className="self-start text-[0.7rem] font-extrabold text-brand-yellow hover:underline cursor-pointer bg-transparent border-0 p-0"
+                  >
+                    Zobraziť všetkých {bonuses.totalTriosCount} trojíc strojov →
+                  </button>
+                )}
+                {!previewAllUnlocked && showAllTrioBonuses && (
+                  <button
+                    type="button"
+                    data-toggle-all-trios="true"
+                    onClick={() => setShowAllTrioBonuses(false)}
+                    className="self-start text-[0.7rem] font-extrabold text-muted hover:text-ink cursor-pointer bg-transparent border-0 p-0"
+                  >
+                    Zbaliť nezačaté trojice ↑
+                  </button>
+                )}
+              </div>
+
+              {/* 2. Celé pracovné domény (9 domén) */}
+              <div className="flex flex-col gap-2 pt-1 border-t border-highest/50">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[0.68rem] font-black uppercase tracking-[0.05em] text-muted">
+                    Pracovné domény
+                  </span>
+                  <span className="font-tech-num text-[0.68rem] font-bold text-muted">
+                    {previewAllUnlocked
+                      ? bonuses.totalDomainsCount
+                      : bonuses.unlockedDomainsCount}
+                    /{bonuses.totalDomainsCount}
+                  </span>
+                </div>
+
+                <div
+                  data-set-bonuses-domains="true"
+                  className="grid grid-cols-2 gap-2"
+                >
+                  {bonuses.domainSets.map((dom) => {
+                    const isBadgeUnlocked = previewAllUnlocked || dom.unlocked;
+                    const countShown = previewAllUnlocked
+                      ? dom.totalCount
+                      : dom.unlockedCount;
+                    return (
+                      <div
+                        key={dom.id}
+                        data-set-bonus-badge={dom.id}
+                        data-set-bonus-unlocked={isBadgeUnlocked ? 'true' : 'false'}
+                        className={`set-bonus-badge rounded-[14px] px-2.5 py-2 flex items-center gap-2 ${
+                          isBadgeUnlocked
+                            ? 'set-bonus-badge--domain'
+                            : 'set-bonus-badge--locked'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-8 h-8 rounded-full p-1.5 flex items-center justify-center shrink-0 border ${
+                            isBadgeUnlocked
+                              ? 'bg-[#D6DFEB]/20 border-[#D6DFEB]/80 text-[#F5D372] shadow-sm'
+                              : 'bg-app/60 border-highest/70 text-muted opacity-75'
+                          }`}
+                        >
+                          <DomainPolarityIcon
+                            domain={dom.domain}
+                            className="w-full h-full"
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-tech-card text-[0.76rem] font-bold uppercase tracking-[0.02em] leading-tight truncate">
+                            {dom.name}
+                          </div>
+                          <div className="mt-0.5 flex items-center justify-between gap-1">
+                            <span className="text-[0.62rem] font-bold opacity-80 truncate">
+                              {isBadgeUnlocked ? 'Kovový odznak' : 'Doména'}
+                            </span>
+                            <span className="font-tech-num text-[0.64rem] font-black shrink-0">
+                              {countShown}/{dom.totalCount}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          );
+        })()}
       </div>
 
       {/* Detail zväčšenej karty */}
@@ -764,6 +965,7 @@ export default function CardsView({
                   lockedByPaywall={selectedItem.lockedByPaywall}
                   previewUnlocked={previewAllUnlocked}
                   interactive={false}
+                  enableTilt={false}
                   className="w-full h-full"
                 />
               </div>

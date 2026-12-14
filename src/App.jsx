@@ -42,6 +42,7 @@ import {
   syncUserGarage,
   loadUserProfile,
   saveUserNickname,
+  saveUserFullAlbumUnlocked,
   loadParkedPhotosFromDB,
   saveParkedPhotoToDB,
   deleteParkedPhotoFromDB,
@@ -104,6 +105,7 @@ import {
   readAllowFileUploadPreference,
   writeAllowFileUploadPreference,
   isCardsStudioAvailable,
+  hasStoredFullAlbumUnlocked,
   readFullAlbumUnlocked,
   writeFullAlbumUnlocked,
 } from './utils/featureFlags.js';
@@ -3046,6 +3048,16 @@ export default function App() {
                 return;
               }
 
+              if (typeof profile?.fullAlbumUnlocked === 'boolean') {
+                writeFullAlbumUnlocked(profile.fullAlbumUnlocked);
+                setFullAlbumUnlocked(profile.fullAlbumUnlocked);
+              } else if (hasStoredFullAlbumUnlocked()) {
+                const cachedAlbum = readFullAlbumUnlocked();
+                if (cachedAlbum) {
+                  await saveUserFullAlbumUnlocked(uid, cachedAlbum);
+                }
+              }
+
               if (pendingNick) {
                 setUserNickname(pendingNick);
                 writeStoredNickname(uid, pendingNick);
@@ -3802,9 +3814,14 @@ export default function App() {
   }, [effectiveCrews, garageMachines, persistProgressionUpdate, showToast]);
 
   const handleToggleFullAlbumUnlocked = useCallback(
-    (nextUnlocked) => {
+    async (nextUnlocked) => {
       const saved = writeFullAlbumUnlocked(nextUnlocked);
       setFullAlbumUnlocked(saved);
+      const uid =
+        auth.currentUser?.uid || currentUserRef.current?.uid || null;
+      if (uid) {
+        await saveUserFullAlbumUnlocked(uid, saved);
+      }
       triggerHaptic(16);
       showToast(
         saved

@@ -680,14 +680,28 @@ async function upsertUserProfile(user) {
   }
 }
 
-export async function loadUserProfile(uid) {
+export async function loadUserProfile(uid, options = {}) {
   if (!uid) return null;
   try {
-    const snap = await getDoc(doc(firestoreDb, 'users', uid));
-    if (!snap.exists()) return null;
-    const data = snap.data() || {};
+    let data = null;
+    if (typeof options.getDocFn === 'function') {
+      const res = await options.getDocFn(uid);
+      if (!res) return null;
+      data = typeof res.data === 'function' ? res.data() || {} : res;
+    } else {
+      const snap = await getDoc(doc(firestoreDb, 'users', uid));
+      if (!snap.exists()) return null;
+      data = snap.data() || {};
+    }
+    const rawFullAlbum =
+      typeof data.fullAlbumUnlocked === 'boolean'
+        ? data.fullAlbumUnlocked
+        : typeof data.settings?.fullAlbumUnlocked === 'boolean'
+          ? data.settings.fullAlbumUnlocked
+          : null;
     return {
       nickname: typeof data.nickname === 'string' ? data.nickname.trim() : '',
+      fullAlbumUnlocked: rawFullAlbum,
     };
   } catch {
     return null;
@@ -709,6 +723,30 @@ export async function saveUserNickname(uid, nickname) {
     );
   } catch {
     // Non-fatal; localStorage still persists the chosen name offline
+  }
+}
+
+export async function saveUserFullAlbumUnlocked(uid, unlocked, options = {}) {
+  const nextValue = Boolean(unlocked);
+  if (!uid) return { saved: false, fullAlbumUnlocked: nextValue };
+  const payload = {
+    uid,
+    fullAlbumUnlocked: nextValue,
+    settings: {
+      fullAlbumUnlocked: nextValue,
+    },
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    if (typeof options.setDocFn === 'function') {
+      await options.setDocFn(uid, payload, { merge: true });
+    } else {
+      await setDoc(doc(firestoreDb, 'users', uid), payload, { merge: true });
+    }
+    return { saved: true, fullAlbumUnlocked: nextValue };
+  } catch {
+    // Non-fatal; localStorage still persists the preference offline
+    return { saved: false, fullAlbumUnlocked: nextValue };
   }
 }
 
@@ -1278,8 +1316,24 @@ export function prepareMachineForFirestore(machine, uid = null) {
     ...safeNormalized
   } = normalized;
 
+  const rawSizeTierOverride =
+    typeof normalized.sizeTierOverride === 'string'
+      ? normalized.sizeTierOverride.trim().toLowerCase()
+      : '';
+  const normalizedSizeTierOverride =
+    rawSizeTierOverride === 'small' ||
+    rawSizeTierOverride === 'medium' ||
+    rawSizeTierOverride === 'large'
+      ? rawSizeTierOverride
+      : normalized.sizeTierOverride === null
+        ? null
+        : undefined;
+
   return sanitizeForFirestore({
     ...safeNormalized,
+    ...(normalizedSizeTierOverride !== undefined
+      ? { sizeTierOverride: normalizedSizeTierOverride }
+      : {}),
     legoSeries: normalized.legoSeries ?? null,
     legoSetNumber: normalized.legoSetNumber ?? null,
     legoReleaseYear: normalized.legoReleaseYear ?? null,

@@ -101,6 +101,8 @@ import {
   normalizeProgressionState,
   loadProgressionStateFromDB,
   saveProgressionStateToDB,
+  loadUserProfile,
+  saveUserFullAlbumUnlocked,
 } from '../src/db.js';
 import {
   ALL_CARDS,
@@ -121,10 +123,12 @@ import {
   getCardFramePath,
   isEligibleForCrew,
   isCrewLockedOnBuilding,
+  classifyMachineSizeTier,
   classifyMachineSizeClass,
   getMachineSizeTierInfo,
   evaluateMachineCards,
   evaluateCardSets,
+  evaluateSetBonuses,
   validateStrictCrews,
   autoPairFreeMachines,
   dissolveCrew,
@@ -189,6 +193,7 @@ import {
   resolveSimulatedCapacityState,
   isCardsStudioAvailable,
   FREE_MACHINE_CARDS_LIMIT,
+  hasStoredFullAlbumUnlocked,
   readFullAlbumUnlocked,
   writeFullAlbumUnlocked,
 } from '../src/utils/featureFlags.js';
@@ -10569,7 +10574,7 @@ test('68. Brushed metallic card styling: rounded-2xl borderless sides, brushed b
   const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
   assert.match(cssSrc, /\.font-tech-card\s*\{[\s\S]*?'Saira Condensed'/);
   assert.match(cssSrc, /\.font-tech-num\s*\{[\s\S]*?'Oxanium'/);
-  assert.match(cssSrc, /\.text-engraved\s*\{[\s\S]*?#151921[\s\S]*?rgba\(255,\s*255,\s*255,\s*0\.42\)/);
+  assert.match(cssSrc, /\.text-engraved\s*\{[\s\S]*?#151921[\s\S]*?rgba\(255,\s*255,\s*255,\s*0\.44\)/);
   assert.match(cssSrc, /\.wf-count-pill\s*\{/);
 
   const cardsViewSrc = fs.readFileSync(
@@ -11276,4 +11281,194 @@ test('73. Manual sizeTierOverride in MachineDetailModal/db.js and 5-free-cards +
   assert.match(cardsViewSrc, /data-cards-vault-banner="true"/);
   assert.match(cardsViewSrc, /data-card-vault-modal="true"/);
   assert.match(cardsViewSrc, /Čaká v trezore/);
+});
+
+test('74. Production 54-card system: classifyMachineSizeTier + sizeTierOverride Firestore sync, 5-free-cards limit + fullAlbumUnlocked Firestore sync, Warframe Set Bonuses (1★+2★+3★ trios & domains), and 3D metallic sheen shader', async () => {
+  // 1. classifyMachineSizeTier prioritizes sizeTierOverride ('small' | 'medium' | 'large' | null)
+  assert.equal(classifyMachineSizeTier, classifyMachineSizeClass);
+  const autoSmallExcavator = normalizeMachineRecord({
+    id: 'm-bager-override',
+    category: 'Bagre',
+    brand: 'Kubota',
+    exactName: 'Kubota U27',
+    weight: '2.7 t',
+    manuallyVerified: true,
+    createdAt: 1000,
+  });
+  assert.equal(classifyMachineSizeTier(autoSmallExcavator, 'bager'), 'small');
+
+  const forcedLarge = { ...autoSmallExcavator, sizeTierOverride: 'large' };
+  assert.equal(classifyMachineSizeTier(forcedLarge, 'bager'), 'large');
+  const firestoreDocLarge = prepareMachineForFirestore(forcedLarge, 'uid-sync-1');
+  assert.equal(firestoreDocLarge.sizeTierOverride, 'large');
+
+  // Resetting sizeTierOverride back to null restores automatic classification and patches Firestore with null
+  let resetPatch = null;
+  const resetRes = await updateMachineMetadata(
+    forcedLarge.id,
+    { sizeTierOverride: null },
+    'uid-sync-1',
+    {
+      existingMachine: forcedLarge,
+      localPutFn: async () => {},
+      updateDocFn: async (_id, patch) => {
+        resetPatch = patch;
+      },
+    }
+  );
+  assert.equal(resetPatch.sizeTierOverride, null);
+  assert.equal(resetRes.machine.sizeTierOverride, null);
+  assert.equal(classifyMachineSizeTier(resetRes.machine, 'bager'), 'small');
+
+  // 2. fullAlbumUnlocked Firestore synchronization + localStorage cache
+  assert.equal(FREE_MACHINE_CARDS_LIMIT, 5);
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  assert.equal(hasStoredFullAlbumUnlocked(mockStorage), false);
+  assert.equal(readFullAlbumUnlocked(mockStorage), false);
+  writeFullAlbumUnlocked(true, mockStorage);
+  assert.equal(hasStoredFullAlbumUnlocked(mockStorage), true);
+  assert.equal(readFullAlbumUnlocked(mockStorage), true);
+
+  let savedProfilePayload = null;
+  const saveAlbumRes = await saveUserFullAlbumUnlocked('uid-sync-1', true, {
+    setDocFn: async (_uid, payload, opts) => {
+      savedProfilePayload = { payload, opts };
+    },
+  });
+  assert.equal(saveAlbumRes.saved, true);
+  assert.equal(saveAlbumRes.fullAlbumUnlocked, true);
+  assert.equal(savedProfilePayload.payload.fullAlbumUnlocked, true);
+  assert.equal(savedProfilePayload.payload.settings.fullAlbumUnlocked, true);
+  assert.deepEqual(savedProfilePayload.opts, { merge: true });
+
+  const loadedTrue = await loadUserProfile('uid-sync-1', {
+    getDocFn: async () => ({
+      nickname: 'Jakubko',
+      fullAlbumUnlocked: true,
+    }),
+  });
+  assert.equal(loadedTrue.nickname, 'Jakubko');
+  assert.equal(loadedTrue.fullAlbumUnlocked, true);
+
+  const loadedNestedFalse = await loadUserProfile('uid-sync-1', {
+    getDocFn: async () => ({
+      nickname: 'Kubko',
+      settings: { fullAlbumUnlocked: false },
+    }),
+  });
+  assert.equal(loadedNestedFalse.fullAlbumUnlocked, false);
+
+  const loadedUnset = await loadUserProfile('uid-sync-1', {
+    getDocFn: async () => ({ nickname: 'Riško' }),
+  });
+  assert.equal(loadedUnset.fullAlbumUnlocked, null);
+
+  // 3. Warframe Set Bonuses: 1★+2★+3★ machine trios & full working domains + 5-free-cards vault gating
+  const mkVerified = (id, category, extra = {}) =>
+    normalizeMachineRecord({
+      id,
+      category,
+      brand: extra.brand || 'CAT',
+      exactName: extra.exactName || `CAT ${id}`,
+      manuallyVerified: true,
+      createdAt: extra.createdAt ?? 1000,
+      ...extra,
+    });
+
+  // 3 domiešavače (1★, 2★, 3★) complete BOTH the 'domiesavac' trio AND the entire 'concrete' domain (3/3 cards)
+  // Plus 3 bagre (1★, 2★, 3★) -> 6 earned cards total!
+  const sixSetMachines = [
+    mkVerified('d1', 'Miešačky a betón', { capacityOrReach: '4 m3', createdAt: 1001 }),  // domiesavac_small (1st -> free)
+    mkVerified('d2', 'Miešačky a betón', { capacityOrReach: '8 m3', createdAt: 1002 }),  // domiesavac_medium (2nd -> free)
+    mkVerified('d3', 'Miešačky a betón', { capacityOrReach: '12 m3', createdAt: 1003 }), // domiesavac_large (3rd -> free)
+    mkVerified('b1', 'Bagre', { weight: '3 t', createdAt: 1004 }),                        // bager_small (4th -> free)
+    mkVerified('b2', 'Bagre', { weight: '14 t', createdAt: 1005 }),                       // bager_medium (5th -> free)
+    mkVerified('b3', 'Bagre', { weight: '32 t', createdAt: 1006 }),                       // bager_large (6th -> VAULT when fullAlbumUnlocked: false)
+  ];
+
+  // With fullAlbumUnlocked: false -> bager_large is in Vault (6th card), so only domiesavac trio + concrete domain unlock
+  const vaultLimited = summarizeAllCardsForGarage(sixSetMachines, [], [], {
+    autoPair: false,
+    fullAlbumUnlocked: false,
+  });
+  assert.equal(vaultLimited.unlockedTotalCount, 5);
+  assert.equal(vaultLimited.vaultLockedCount, 1);
+  assert.equal(vaultLimited.setBonuses.totalTriosCount, 18);
+  assert.equal(vaultLimited.setBonuses.totalDomainsCount, 9);
+  assert.equal(vaultLimited.setBonuses.totalBonusesCount, 27);
+  assert.equal(vaultLimited.setBonuses.unlockedTriosCount, 1);
+  assert.equal(vaultLimited.setBonuses.unlockedDomainsCount, 1);
+  assert.equal(vaultLimited.setBonuses.unlockedBonusesCount, 2);
+
+  const domTrioLimited = vaultLimited.setBonuses.machineTrios.find((b) => b.archetypeKey === 'domiesavac');
+  assert.equal(domTrioLimited.unlocked, true);
+  assert.equal(domTrioLimited.unlockedCount, 3);
+  const bagerTrioLimited = vaultLimited.setBonuses.machineTrios.find((b) => b.archetypeKey === 'bager');
+  assert.equal(bagerTrioLimited.unlocked, false);
+  assert.equal(bagerTrioLimited.unlockedCount, 2);
+  assert.equal(bagerTrioLimited.earnedCount, 3);
+  const concreteDomainLimited = vaultLimited.setBonuses.domainSets.find((d) => d.domain === 'concrete');
+  assert.equal(concreteDomainLimited.unlocked, true);
+  assert.equal(concreteDomainLimited.unlockedCount, 3);
+  assert.equal(concreteDomainLimited.totalCount, 3);
+
+  // With fullAlbumUnlocked: true -> bager_large unlocks -> BOTH domiesavac and bager trios unlock!
+  // Adding 3 nakladače (earthworks domain = bager 3 + nakladac 3 = 6 cards) unlocks the earthworks domain too!
+  const nineMachines = [
+    ...sixSetMachines,
+    mkVerified('n1', 'Nakladače', { sizeTierOverride: 'small', createdAt: 1007 }),
+    mkVerified('n2', 'Nakladače', { sizeTierOverride: 'medium', createdAt: 1008 }),
+    mkVerified('n3', 'Nakladače', { sizeTierOverride: 'large', createdAt: 1009 }),
+  ];
+  const fullSetSummary = summarizeAllCardsForGarage(nineMachines, [], [], {
+    autoPair: false,
+    fullAlbumUnlocked: true,
+  });
+  const directBonuses = evaluateSetBonuses(fullSetSummary.machineSummaries);
+  assert.equal(directBonuses.unlockedTriosCount, 3);
+  assert.equal(directBonuses.unlockedDomainsCount, 2);
+  assert.equal(directBonuses.unlockedBonusesCount, 5);
+  assert.equal(
+    directBonuses.domainSets.find((d) => d.domain === 'earthworks').unlocked,
+    true
+  );
+
+  // 4. Verify 3D metallic sheen shader, latin-ext Google Fonts, CardsView Set Bonuses UI, and App.jsx Firestore sync wiring
+  const htmlSrc = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.match(htmlSrc, /Saira\+Condensed:wght@600;700/);
+  assert.match(htmlSrc, /Oxanium:wght@600;700/);
+  assert.match(htmlSrc, /latin-ext/);
+
+  const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
+  assert.match(cssSrc, /\.card-metallic-sheen\s*\{/);
+  assert.match(cssSrc, /--pointer-x/);
+  assert.match(cssSrc, /--pointer-y/);
+  assert.match(cssSrc, /perspective\(900px\)\s*rotateX\(/);
+  assert.match(cssSrc, /\.text-engraved\s*\{[\s\S]*?rgba\(255,\s*255,\s*255,\s*0\.44\)/);
+
+  const collectibleSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CollectibleCard.jsx'),
+    'utf8'
+  );
+  assert.match(collectibleSrc, /card-metallic-sheen/);
+  assert.match(collectibleSrc, /--pointer-x/);
+  assert.match(collectibleSrc, /--pointer-y/);
+  assert.match(collectibleSrc, /data-card-tilt-enabled/);
+
+  const cardsViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsView.jsx'),
+    'utf8'
+  );
+  assert.match(cardsViewSrc, /data-cards-set-bonuses="true"/);
+  assert.match(cardsViewSrc, /Súpravy strojov \(Set Bonusy\)/);
+  assert.match(cardsViewSrc, /data-set-bonuses-trios="true"/);
+  assert.match(cardsViewSrc, /data-set-bonuses-domains="true"/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /saveUserFullAlbumUnlocked/);
+  assert.match(appSrc, /profile\?\.fullAlbumUnlocked/);
 });

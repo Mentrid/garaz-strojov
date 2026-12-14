@@ -1348,7 +1348,7 @@ function extractMetricNumber(rawText, unit = 't') {
  * Priorita: manuálna korekcia `sizeTierOverride` → explicitný `sizeClass` → namerané parametre (t, m³, k, m) →
  * kľúčové slová → skóre hmotnosti/výkonu v `stats` → predvolená stredná trieda (`medium`).
  */
-export function classifyMachineSizeClass(machine, archetypeKey = '') {
+export function classifyMachineSizeTier(machine, archetypeKey = '') {
   if (!machine || typeof machine !== 'object') return 'medium';
 
   const manualOverride = String(machine.sizeTierOverride || '')
@@ -1426,6 +1426,8 @@ export function classifyMachineSizeClass(machine, archetypeKey = '') {
 
   return 'medium';
 }
+
+export const classifyMachineSizeClass = classifyMachineSizeTier;
 
 /**
  * Vráti kompletné informácie o zaradenej veľkostnej triede pre detail stroja
@@ -1596,6 +1598,94 @@ export function evaluateCardSets(machineSummaries = []) {
       completed: totalCount > 0 && unlockedCount >= totalCount,
     };
   });
+}
+
+/**
+ * Vyhodnotí Warframe Set Bonusy pre 54-kartový systém:
+ * 1) Trojice veľkostí (1★ + 2★ + 3★) rovnakého druhu stroja (18 súprav)
+ * 2) Celé pracovné domény (`CARD_DOMAINS`, 9 súprav)
+ *
+ * Karty zamknuté v trezore (`lockedByPaywall: true`) majú `unlocked: false`,
+ * takže súpravu odomknú až po sprístupnení plného albumu.
+ */
+export function evaluateSetBonuses(machineSummaries = []) {
+  const list = Array.isArray(machineSummaries) ? machineSummaries : [];
+
+  const machineTrios = MACHINE_TYPE_SPECS.map((spec) => {
+    const items = list.filter(
+      (s) => (s.card?.categoryId || s.card?.archetypeId) === spec.archetypeKey
+    );
+    const byTier = {
+      small: items.find((s) => (s.card?.sizeTier || s.card?.sizeClass) === 'small') || null,
+      medium: items.find((s) => (s.card?.sizeTier || s.card?.sizeClass) === 'medium') || null,
+      large: items.find((s) => (s.card?.sizeTier || s.card?.sizeClass) === 'large') || null,
+    };
+    const tiers = {
+      small: Boolean(byTier.small?.unlocked),
+      medium: Boolean(byTier.medium?.unlocked),
+      large: Boolean(byTier.large?.unlocked),
+    };
+    const unlockedCount =
+      (tiers.small ? 1 : 0) + (tiers.medium ? 1 : 0) + (tiers.large ? 1 : 0);
+    const earnedCount = items.filter((s) => s.earned || s.unlocked).length;
+    const totalCount = SIZE_CLASS_ORDER.length;
+    const unlocked = unlockedCount >= totalCount;
+
+    return {
+      id: `trio_${spec.archetypeKey}`,
+      kind: 'machine_trio',
+      archetypeKey: spec.archetypeKey,
+      categoryTitle: spec.categoryTitle,
+      name: spec.categoryTitle,
+      subtitle: '1★ + 2★ + 3★',
+      domain: spec.domain,
+      emoji: spec.emoji,
+      badgeMetal: 'gold',
+      tiers,
+      unlockedCount,
+      earnedCount,
+      totalCount,
+      unlocked,
+      completed: unlocked,
+    };
+  });
+
+  const domainSets = Object.values(CARD_DOMAINS).map((domainMeta) => {
+    const items = list.filter((s) => s.card?.domain === domainMeta.id);
+    const unlockedCount = items.filter((s) => s.unlocked).length;
+    const earnedCount = items.filter((s) => s.earned || s.unlocked).length;
+    const totalCount = items.length;
+    const unlocked = totalCount > 0 && unlockedCount >= totalCount;
+
+    return {
+      id: `domain_${domainMeta.id}`,
+      kind: 'domain',
+      domain: domainMeta.id,
+      name: domainMeta.label,
+      subtitle: 'Celá pracovná doména',
+      badgeMetal: 'platinum',
+      unlockedCount,
+      earnedCount,
+      totalCount,
+      unlocked,
+      completed: unlocked,
+    };
+  });
+
+  const unlockedTriosCount = machineTrios.filter((b) => b.unlocked).length;
+  const unlockedDomainsCount = domainSets.filter((b) => b.unlocked).length;
+
+  return {
+    machineTrios,
+    domainSets,
+    allBonuses: [...machineTrios, ...domainSets],
+    unlockedTriosCount,
+    totalTriosCount: machineTrios.length,
+    unlockedDomainsCount,
+    totalDomainsCount: domainSets.length,
+    unlockedBonusesCount: unlockedTriosCount + unlockedDomainsCount,
+    totalBonusesCount: machineTrios.length + domainSets.length,
+  };
 }
 
 /**
@@ -2386,6 +2476,7 @@ export function summarizeAllCardsForGarage(
     options
   );
   const setSummaries = evaluateCardSets(machineSummaries);
+  const setBonuses = evaluateSetBonuses(machineSummaries);
   const allSummaries = [...machineSummaries];
   const unlockedMachineCount = machineSummaries.filter((s) => s.unlocked).length;
   const earnedMachineCount = machineSummaries.filter((s) => s.earned).length;
@@ -2395,6 +2486,7 @@ export function summarizeAllCardsForGarage(
     machineSummaries,
     crewSummaries,
     setSummaries,
+    setBonuses,
     allSummaries,
     unlockedMachineCount,
     earnedMachineCount,

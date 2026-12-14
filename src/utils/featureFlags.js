@@ -199,11 +199,22 @@ export function isCardsStudioAvailable({
 /**
  * Režim „5 kariet zadarmo + Trezor“ pre 54-kartový album strojov.
  * - `FREE_MACHINE_CARDS_LIMIT = 5`: prvých 5 získaných kariet je odomknutých zadarmo.
- * - `fullAlbumUnlocked` (v `localStorage`, predvolene `false`): prepínač v Nastaveniach
- *   (testovanie / admin) na simuláciu odomknutého plného albumu 54 kariet.
+ * - `fullAlbumUnlocked` (predvolene `false`): synchronizované do používateľských nastavení
+ *   vo Firestore (`users/{uid}`) s lokálnou cache v `localStorage`.
  */
 export const FREE_MACHINE_CARDS_LIMIT = 5;
 export const FULL_ALBUM_UNLOCKED_STORAGE_KEY = 'garaz_full_album_unlocked_v1';
+
+export function hasStoredFullAlbumUnlocked(
+  storage = typeof localStorage !== 'undefined' ? localStorage : null
+) {
+  try {
+    const saved = storage?.getItem?.(FULL_ALBUM_UNLOCKED_STORAGE_KEY);
+    return saved === 'true' || saved === '1' || saved === 'false' || saved === '0';
+  } catch {
+    return false;
+  }
+}
 
 export function readFullAlbumUnlocked(
   storage = typeof localStorage !== 'undefined' ? localStorage : null
