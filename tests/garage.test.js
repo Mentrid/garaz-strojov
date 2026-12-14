@@ -9731,7 +9731,7 @@ test('65. 54-card Warframe Mod system (18 machine types × 3 size classes) + sta
     'Cestný valec',
     'Finišer',
     'Žeriav',
-    'Plošina',
+    'Vysokozdvižná plošina',
     'Snežný pluh',
     'Ratrak',
     'Smetiarske auto',
@@ -10457,7 +10457,6 @@ test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files map
   assert.match(cardCompSrc, /export function DomainPolarityIcon/);
   assert.match(cardCompSrc, /data-card-top-bar="true"/);
   assert.match(cardCompSrc, /data-card-bottom-bar="true"/);
-  assert.match(cardCompSrc, /data-card-polarity-chip="true"/);
   assert.match(cardCompSrc, /data-card-tech-title="true"/);
   assert.match(cardCompSrc, /data-card-spec-badge="true"/);
   assert.match(cardCompSrc, /data-card-rank-pips="true"/);
@@ -10548,21 +10547,24 @@ test('68. Brushed metallic card styling: rounded-2xl borderless sides, brushed b
   assert.match(cardCompSrc, /wf-bar--silver/);
   assert.match(cardCompSrc, /wf-bar--gold/);
   assert.match(cardCompSrc, /wf-bar--locked/);
-  assert.match(cardCompSrc, /font-card-condensed/);
+  assert.match(cardCompSrc, /font-tech-card/);
   assert.match(cardCompSrc, /font-tech-num/);
+  assert.match(cardCompSrc, /text-engraved/);
+  assert.match(cardCompSrc, /text-\[6cqw\]/);
+  assert.match(cardCompSrc, /text-\[3\.4cqw\]/);
   assert.match(cardCompSrc, /grayscale\(0\.95\)/);
 
   const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
-  assert.match(cssSrc, /\.font-card-condensed\s*\{[\s\S]*?'Saira Condensed'/);
+  assert.match(cssSrc, /\.font-tech-card\s*\{[\s\S]*?'Saira Condensed'/);
   assert.match(cssSrc, /\.font-tech-num\s*\{[\s\S]*?'Oxanium'/);
-  assert.match(cssSrc, /\.wf-bar--bronze\s*\{/);
-  assert.match(cssSrc, /\.wf-bar--silver\s*\{/);
-  assert.match(cssSrc, /\.wf-bar--gold\s*\{/);
+  assert.match(cssSrc, /\.text-engraved\s*\{[\s\S]*?#151921/);
+  assert.match(cssSrc, /\.wf-bar--bronze\s*\{[\s\S]*?#7b482b[\s\S]*?#df9f76/i);
+  assert.match(cssSrc, /\.wf-bar--silver\s*\{[\s\S]*?#525d6e[\s\S]*?#d6dfeb/i);
+  assert.match(cssSrc, /\.wf-bar--gold\s*\{[\s\S]*?#8f6314[\s\S]*?#f5d372/i);
   assert.match(cssSrc, /\.wf-bar--locked\s*\{/);
-  assert.match(cssSrc, /\.wf-top-bar\s*\{/);
-  assert.match(cssSrc, /\.wf-bottom-bar\s*\{/);
-  assert.match(cssSrc, /\.wf-engraved-text\s*\{[\s\S]*?#151921/);
-  assert.match(cssSrc, /\.wf-stars-capsule\s*\{/);
+  assert.match(cssSrc, /\.wf-top-clamp\s*\{[\s\S]*?12\.5cqw/);
+  assert.match(cssSrc, /\.wf-bottom-clamp\s*\{/);
+  assert.match(cssSrc, /\.wf-stars-housing\s*\{[\s\S]*?#1b2028/i);
 
   const cardsViewSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/CardsView.jsx'),
@@ -11115,11 +11117,11 @@ test('72. Fullscreen Card Lightbox & Warframe Mod chamfered integrity: podium zo
     !/collectible-card-shell[^`]*rounded-full/.test(collectibleCardSrc),
     'CollectibleCard shell must never use rounded-full'
   );
-  assert.match(cssSrc, /\.wf-bar-title--xl\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
-  assert.match(cssSrc, /\.wf-spec-badge\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
-  assert.match(cssSrc, /\.wf-rank-star\s*\{[\s\S]*?clamp\([\d.]+px,\s*[\d.]+cqw,/);
-  assert.match(cssSrc, /\.wf-polarity-chip\s*\{[\s\S]*?cqw/);
-  assert.match(cssSrc, /\.wf-count-chip\s*\{[\s\S]*?cqw/);
+  assert.match(collectibleCardSrc, /text-\[6cqw\]/);
+  assert.match(collectibleCardSrc, /text-\[3\.4cqw\]/);
+  assert.match(collectibleCardSrc, /w-\[2\.6cqw\] h-\[2\.6cqw\]/);
+  assert.match(cssSrc, /\.wf-top-clamp\s*\{[\s\S]*?cqw/);
+  assert.match(cssSrc, /\.wf-count-pill\s*\{[\s\S]*?cqw/);
 });
 
 test('73. Manual sizeTierOverride in MachineDetailModal/db.js and 5-free-cards + Vault paywall mode (FREE_MACHINE_CARDS_LIMIT = 5, fullAlbumUnlocked)', async () => {

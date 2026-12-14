@@ -515,7 +515,7 @@ export const MACHINE_TYPE_SPECS = Object.freeze([
   }),
   Object.freeze({
     archetypeKey: 'plosina',
-    categoryTitle: 'Plošina',
+    categoryTitle: 'Vysokozdvižná plošina',
     emoji: '🪜',
     domain: 'lifting',
     setId: 'heavy_lift_set',
@@ -816,7 +816,9 @@ function buildSizeTierCard(spec, sizeClass) {
 
   return Object.freeze({
     id,
+    categoryId: spec.archetypeKey,
     archetypeId: spec.archetypeKey,
+    sizeTier: sizeClass,
     sizeClass,
     stars: sizeMeta.stars,
     tier: sizeMeta.tier,
