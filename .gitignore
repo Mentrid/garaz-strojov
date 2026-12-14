@@ -26,3 +26,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Raw AI source assets (processed outputs in public/cards/ stay tracked)
+raw_assets/
+
