@@ -11472,3 +11472,123 @@ test('74. Production 54-card system: classifyMachineSizeTier + sizeTierOverride 
   assert.match(appSrc, /saveUserFullAlbumUnlocked/);
   assert.match(appSrc, /profile\?\.fullAlbumUnlocked/);
 });
+
+test('CollectibleCard frameless mode renders clean artwork without metal clamp frame or count badge', async () => {
+  const React = (await import('react')).default;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createServer } = await import('vite');
+
+  const viteServer = await createServer({
+    root: rootDir,
+    server: { middlewareMode: true, ws: false },
+    optimizeDeps: { noDiscovery: true },
+    logLevel: 'silent',
+  });
+
+  try {
+    const { default: CollectibleCard } = await viteServer.ssrLoadModule(
+      '/src/components/CollectibleCard.jsx'
+    );
+
+    const sampleCard = {
+      id: 'bager_large',
+      categoryId: 'bager',
+      sizeTier: 'large',
+      categoryTitle: 'Bager',
+      specBadge: '25+ t • Ťažký pásový',
+      rarity: 'gold',
+      stars: 3,
+      domain: 'earthworks',
+      emoji: '🚜',
+    };
+
+    // 1. Frameless unlocked card: clean 2:3 illustration, rounded-2xl, shadow-2xl, no frame / bars / count / sheen
+    const framelessHtml = renderToStaticMarkup(
+      React.createElement(CollectibleCard, {
+        card: sampleCard,
+        count: 5,
+        brandBonus: true,
+        interactive: false,
+        frameless: true,
+      })
+    );
+    assert.match(framelessHtml, /data-card-frameless="true"/);
+    assert.match(framelessHtml, /src="\/cards\/art\/bager_large\.webp"/);
+    assert.match(framelessHtml, /aspect-\[2\/3\]/);
+    assert.match(framelessHtml, /rounded-2xl/);
+    assert.match(framelessHtml, /shadow-2xl/);
+    assert.doesNotMatch(framelessHtml, /data-card-clamp-frame/);
+    assert.doesNotMatch(framelessHtml, /\/cards\/frames\/clamp-/);
+    assert.doesNotMatch(framelessHtml, /data-card-metallic-sheen/);
+    assert.doesNotMatch(framelessHtml, /data-card-top-bar/);
+    assert.doesNotMatch(framelessHtml, /data-card-bottom-bar/);
+    assert.doesNotMatch(framelessHtml, /data-card-count-chip/);
+    assert.doesNotMatch(framelessHtml, /5×/);
+    assert.doesNotMatch(framelessHtml, /data-card-brand-bonus/);
+
+    // 2. Frameless locked card: preserves grayscale brightness-75 and lock overlay, still no clamp frame
+    const framelessLockedHtml = renderToStaticMarkup(
+      React.createElement(CollectibleCard, {
+        card: sampleCard,
+        count: 0,
+        interactive: false,
+        frameless: true,
+      })
+    );
+    assert.match(framelessLockedHtml, /grayscale brightness-75/);
+    assert.match(framelessLockedHtml, /data-card-locked-overlay="true"/);
+    assert.doesNotMatch(framelessLockedHtml, /data-card-clamp-frame/);
+
+    const framelessVaultHtml = renderToStaticMarkup(
+      React.createElement(CollectibleCard, {
+        card: sampleCard,
+        count: 2,
+        lockedByPaywall: true,
+        interactive: false,
+        frameless: true,
+      })
+    );
+    assert.match(framelessVaultHtml, /grayscale brightness-75/);
+    assert.match(framelessVaultHtml, /data-card-vault-badge="true"/);
+    assert.doesNotMatch(framelessVaultHtml, /data-card-clamp-frame/);
+    assert.doesNotMatch(framelessVaultHtml, /data-card-count-chip/);
+
+    // 3. Default album grid mode (frameless=false): preserves 3-layer metallic card + count pill
+    const standardHtml = renderToStaticMarkup(
+      React.createElement(CollectibleCard, {
+        card: sampleCard,
+        count: 5,
+        interactive: false,
+        frameless: false,
+      })
+    );
+    assert.match(standardHtml, /data-card-frameless="false"/);
+    assert.match(standardHtml, /data-card-clamp-frame="true"/);
+    assert.match(standardHtml, /\/cards\/frames\/clamp-gold\.png/);
+    assert.match(standardHtml, /data-card-metallic-sheen="true"/);
+    assert.match(standardHtml, /data-card-top-bar="true"/);
+    assert.match(standardHtml, /data-card-bottom-bar="true"/);
+    assert.match(standardHtml, /data-card-count-chip="true"/);
+    assert.match(standardHtml, /5×/);
+  } finally {
+    await viteServer.close();
+  }
+
+  // 4. CardsView keeps framed cards in the album grid and uses frameless={true} in detail modal & fullscreen lightbox
+  const cardsViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsView.jsx'),
+    'utf8'
+  );
+  assert.match(
+    cardsViewSrc,
+    /data-cards-grid="true"[\s\S]*?<CollectibleCard[\s\S]*?frameless=\{false\}/
+  );
+  assert.match(
+    cardsViewSrc,
+    /data-card-detail-frame-wrap="true"[\s\S]*?<CollectibleCard[\s\S]*?frameless=\{true\}/
+  );
+  assert.match(
+    cardsViewSrc,
+    /data-card-fullscreen-card="true"[\s\S]*?<CollectibleCard[\s\S]*?frameless=\{true\}/
+  );
+});

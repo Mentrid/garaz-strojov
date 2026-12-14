@@ -372,6 +372,7 @@ export default function CardsView({
                 count={item.count}
                 lockedByPaywall={item.lockedByPaywall}
                 previewUnlocked={previewAllUnlocked}
+                frameless={false}
                 onClick={() => openCardModal(item.card.id)}
               />
             ))}
@@ -698,6 +699,7 @@ export default function CardsView({
                     lockedByPaywall={selectedItem.lockedByPaywall}
                     previewUnlocked={previewAllUnlocked}
                     interactive={false}
+                    frameless={true}
                     className="w-full h-full"
                   />
                 </button>
@@ -966,6 +968,7 @@ export default function CardsView({
                   previewUnlocked={previewAllUnlocked}
                   interactive={false}
                   enableTilt={false}
+                  frameless={true}
                   className="w-full h-full"
                 />
               </div>

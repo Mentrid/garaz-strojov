@@ -135,10 +135,14 @@ function resolveCardStars(card, rarity) {
 
 /**
  * Zberateľská karta (pomer 2:3 + rounded-2xl + container-type: inline-size):
- * - Vrstva 1 (z-0): Celoplošný obrázok stroja (`/cards/art/{categoryId}_{sizeTier}.webp` s fallbackom na `first_{categoryId}.webp`)
- * - Vrstva 2 (z-10): Priehľadný PNG rámik s brúsenou hornou a spodnou kovovou lištou (`/cards/frames/clamp-bronze|silver|gold.png`)
- * - Vrstva 3 (z-20): Ostrý gravírovaný slovenský text (`Saira Condensed`, `#151921`) nad hornou a dolnou kovovou lištou
- *   + kompaktná tmavá pilulka počtu (`2×`, `Oxanium`) v pravom dolnom rohu nad spodnou lištou
+ * - Štandardný režim (`frameless = false`):
+ *   - Vrstva 1 (z-0): Celoplošný obrázok stroja (`/cards/art/{categoryId}_{sizeTier}.webp` s fallbackom na `first_{categoryId}.webp`)
+ *   - Vrstva 2 (z-10): Priehľadný PNG rámik s brúsenou hornou a spodnou kovovou lištou (`/cards/frames/clamp-bronze|silver|gold.png`)
+ *   - Vrstva 3 (z-20): Ostrý gravírovaný slovenský text (`Saira Condensed`, `#151921`) nad hornou a dolnou kovovou lištou
+ *     + kompaktná tmavá pilulka počtu (`2×`, `Oxanium`) v pravom dolnom rohu nad spodnou lištou
+ * - Bezrámikový režim (`frameless = true`):
+ *   - Čistý neorezaný obrázok ilustrácie v pomere 2:3 (`rounded-2xl shadow-2xl`) bez kovového rámika, textov, odznakov a kovového odlesku
+ *   - Pri zamknutej karte (`!unlocked`) zachováva tlmený odtieň (`grayscale brightness-75`) a prekrytie zámku
  */
 export default function CollectibleCard({
   card,
@@ -149,6 +153,7 @@ export default function CollectibleCard({
   previewUnlocked = false,
   interactive = true,
   enableTilt = true,
+  frameless = false,
   onClick = null,
   className = '',
 }) {
@@ -169,9 +174,11 @@ export default function CollectibleCard({
   // 0 = primary ({categoryId}_{sizeTier}.webp), 1 = fallback (first_{categoryId}.webp), 2 = placeholder
   const [artStage, setArtStage] = useState(0);
 
+  const isFrameless = Boolean(frameless);
   const isPaywallLocked = Boolean(lockedByPaywall) && !previewUnlocked;
   const isUnlocked = Boolean(card) && (previewUnlocked || (count > 0 && !isPaywallLocked));
-  const tiltEnabled = Boolean(enableTilt) && isUnlocked;
+  const tiltEnabled = !isFrameless && Boolean(enableTilt) && isUnlocked;
+  const pointerEffectsEnabled = !isFrameless && isUnlocked;
 
   const resetPointerEffect = useCallback(() => {
     const el = cardRef.current;
@@ -186,7 +193,7 @@ export default function CollectibleCard({
 
   const updatePointerEffect = useCallback(
     (e) => {
-      if (!isUnlocked) return;
+      if (!pointerEffectsEnabled) return;
       const el = cardRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
@@ -211,7 +218,7 @@ export default function CollectibleCard({
         el.style.setProperty('--card-rotate-y', `${(nx * maxTilt).toFixed(2)}deg`);
       }
     },
-    [isUnlocked, tiltEnabled]
+    [pointerEffectsEnabled, tiltEnabled]
   );
 
   useEffect(() => {
@@ -219,10 +226,10 @@ export default function CollectibleCard({
   }, [card?.id, primaryArtSrc, fallbackArtSrc]);
 
   useEffect(() => {
-    if (!isUnlocked) {
+    if (!pointerEffectsEnabled) {
       resetPointerEffect();
     }
-  }, [isUnlocked, resetPointerEffect]);
+  }, [pointerEffectsEnabled, resetPointerEffect]);
 
   if (!card) return null;
 
@@ -271,23 +278,43 @@ export default function CollectibleCard({
         }
       : {};
 
+  const lockIconSvg = (
+    <svg
+      viewBox="0 0 24 24"
+      className="w-[54%] h-[54%]"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  );
+
   return (
     <WrapperTag
       ref={cardRef}
       {...wrapperProps}
-      onPointerEnter={isUnlocked ? updatePointerEffect : undefined}
-      onPointerMove={isUnlocked ? updatePointerEffect : undefined}
-      onPointerLeave={isUnlocked ? resetPointerEffect : undefined}
-      onPointerCancel={isUnlocked ? resetPointerEffect : undefined}
+      onPointerEnter={pointerEffectsEnabled ? updatePointerEffect : undefined}
+      onPointerMove={pointerEffectsEnabled ? updatePointerEffect : undefined}
+      onPointerLeave={pointerEffectsEnabled ? resetPointerEffect : undefined}
+      onPointerCancel={pointerEffectsEnabled ? resetPointerEffect : undefined}
+      style={isFrameless ? { containerType: 'inline-size' } : undefined}
       data-collectible-card={card.id}
       data-card-rarity={rarity}
       data-card-stars={stars}
       data-card-domain={domain}
-      data-card-frame={clampFrameSrc}
+      data-card-frame={isFrameless ? undefined : clampFrameSrc}
+      data-card-frameless={isFrameless ? 'true' : 'false'}
       data-card-unlocked={isUnlocked ? 'true' : 'false'}
       data-card-tilt-enabled={tiltEnabled ? 'true' : 'false'}
       data-card-paywall-locked={isPaywallLocked ? 'true' : 'false'}
-      className={`collectible-card-shell relative w-full aspect-[2/3] rounded-2xl overflow-hidden border-0 p-0 bg-[#151921] shrink-0 text-left select-none ${
+      className={`${
+        isFrameless ? 'shadow-2xl' : 'collectible-card-shell'
+      } relative w-full aspect-[2/3] rounded-2xl overflow-hidden border-0 p-0 bg-[#151921] shrink-0 text-left select-none ${
         interactive && typeof onClick === 'function'
           ? 'cursor-pointer active:scale-[0.97] hover:brightness-[1.03]'
           : ''
@@ -330,17 +357,19 @@ export default function CollectibleCard({
       )}
 
       {/* Vrstva 2 (z-10): Priehľadný PNG rámik s hornou a spodnou brúsenou kovovou lištou */}
-      <img
-        src={clampFrameSrc}
-        alt=""
-        aria-hidden="true"
-        draggable={false}
-        data-card-clamp-frame="true"
-        className={`absolute inset-0 z-10 w-full h-full object-fill block pointer-events-none select-none transition-[filter] duration-200 ${lockedFilterClass}`.trim()}
-      />
+      {!isFrameless && (
+        <img
+          src={clampFrameSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          data-card-clamp-frame="true"
+          className={`absolute inset-0 z-10 w-full h-full object-fill block pointer-events-none select-none transition-[filter] duration-200 ${lockedFilterClass}`.trim()}
+        />
+      )}
 
-      {/* Interaktívny kovový odlesk na horných a spodných lištách (len pre odomknuté karty) */}
-      {isUnlocked && (
+      {/* Interaktívny kovový odlesk na horných a spodných lištách (len pre odomknuté karty s rámikom) */}
+      {!isFrameless && isUnlocked && (
         <div
           aria-hidden="true"
           data-card-metallic-sheen="true"
@@ -353,22 +382,12 @@ export default function CollectibleCard({
       {isPaywallLocked && (
         <div
           data-card-vault-badge="true"
-          className="absolute inset-x-0 top-[15%] bottom-[10%] z-20 flex flex-col items-center justify-center gap-[2.2cqw] bg-slate-950/38 backdrop-blur-[1.5px] px-[6cqw] pointer-events-none"
+          className={`absolute ${
+            isFrameless ? 'inset-0' : 'inset-x-0 top-[15%] bottom-[10%]'
+          } z-20 flex flex-col items-center justify-center gap-[2.2cqw] bg-slate-950/38 backdrop-blur-[1.5px] px-[6cqw] pointer-events-none`}
         >
           <span className="w-[22cqw] h-[22cqw] rounded-full bg-[#151921]/90 border border-[#F5D372]/75 text-[#F5D372] flex items-center justify-center shadow-lg">
-            <svg
-              viewBox="0 0 24 24"
-              className="w-[54%] h-[54%]"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="5" y="11" width="14" height="10" rx="2" />
-              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-            </svg>
+            {lockIconSvg}
           </span>
           <span
             style={{ fontSize: 'clamp(7.5px, 5.2cqw, 24px)' }}
@@ -379,21 +398,35 @@ export default function CollectibleCard({
         </div>
       )}
 
-      {/* Vrstva 3 (z-20): Gravírovaný názov stroja v ľavej časti hornej kovovej lišty (pravých ~26 % voľných pre hviezdičky) */}
-      <div
-        data-card-top-bar="true"
-        className="absolute top-[2.6%] left-[4.8%] right-[26.5%] h-[8.6%] z-20 flex items-center pointer-events-none"
-      >
-        <span
-          data-card-tech-title="true"
-          className={`collectible-card-title font-tech-card ${engravedTextClass} text-[5.8cqw] leading-none whitespace-nowrap`}
+      {/* Prekrytie zámku pre neodomknutú kartu v bezrámikovom režime (mimo trezoru) */}
+      {isFrameless && !isUnlocked && !isPaywallLocked && (
+        <div
+          data-card-locked-overlay="true"
+          className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/35 backdrop-blur-[1.5px] pointer-events-none"
         >
-          {categoryTitle}
-        </span>
-      </div>
+          <span className="w-[22cqw] h-[22cqw] rounded-full bg-[#151921]/90 border border-white/25 text-slate-200 flex items-center justify-center shadow-lg">
+            {lockIconSvg}
+          </span>
+        </div>
+      )}
+
+      {/* Vrstva 3 (z-20): Gravírovaný názov stroja v ľavej časti hornej kovovej lišty (pravých ~26 % voľných pre hviezdičky) */}
+      {!isFrameless && (
+        <div
+          data-card-top-bar="true"
+          className="absolute top-[2.6%] left-[4.8%] right-[26.5%] h-[8.6%] z-20 flex items-center pointer-events-none"
+        >
+          <span
+            data-card-tech-title="true"
+            className={`collectible-card-title font-tech-card ${engravedTextClass} text-[5.8cqw] leading-none whitespace-nowrap`}
+          >
+            {categoryTitle}
+          </span>
+        </div>
+      )}
 
       {/* Pravý dolný roh nad spodnou lištou: kompaktná tmavá pilulka počtu (2×) */}
-      {showMultiCount && (
+      {!isFrameless && showMultiCount && (
         <span
           data-card-count-chip="true"
           className="wf-count-pill font-tech-num absolute bottom-[11cqw] right-[3cqw] z-20 rounded-full inline-flex items-center justify-center leading-none pointer-events-none"
@@ -407,7 +440,7 @@ export default function CollectibleCard({
       )}
 
       {/* Voliteľný odznak jednej značky */}
-      {showBrandBonus && !showMultiCount && (
+      {!isFrameless && showBrandBonus && !showMultiCount && (
         <span
           data-card-brand-bonus="true"
           title={
@@ -423,17 +456,19 @@ export default function CollectibleCard({
       )}
 
       {/* Vrstva 3 (z-20): Gravírovaný technický popis vycentrovaný v spodnej kovovej lište */}
-      <div
-        data-card-bottom-bar="true"
-        className="absolute bottom-[2.2%] inset-x-[6%] h-[5.6%] z-20 flex items-center justify-center pointer-events-none"
-      >
-        <span
-          data-card-spec-badge="true"
-          className={`font-tech-card ${engravedTextClass} text-[3.2cqw] uppercase tracking-[0.06em] leading-none whitespace-nowrap`}
+      {!isFrameless && (
+        <div
+          data-card-bottom-bar="true"
+          className="absolute bottom-[2.2%] inset-x-[6%] h-[5.6%] z-20 flex items-center justify-center pointer-events-none"
         >
-          {specBadge || categoryTitle}
-        </span>
-      </div>
+          <span
+            data-card-spec-badge="true"
+            className={`font-tech-card ${engravedTextClass} text-[3.2cqw] uppercase tracking-[0.06em] leading-none whitespace-nowrap`}
+          >
+            {specBadge || categoryTitle}
+          </span>
+        </div>
+      )}
     </WrapperTag>
   );
 }
