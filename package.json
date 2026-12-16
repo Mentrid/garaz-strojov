@@ -10,7 +10,8 @@
     "test": "node --test tests/*.test.js",
     "sync:lego": "node scripts/sync-lego-catalog.mjs",
     "assets:frames": "python scripts/process_card_assets.py --mode frames",
-    "assets:art": "python scripts/process_card_assets.py --mode art"
+    "assets:art": "python scripts/process_card_assets.py --mode art",
+    "cards:publish": "node scripts/publish-cards.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

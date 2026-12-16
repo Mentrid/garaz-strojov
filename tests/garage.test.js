@@ -11772,3 +11772,169 @@ test('76. Buldozér (buldozer) expansion: 19 categories / 57 cards, all 3 size v
   assert.match(identifySrc, /thinkingLevel:\s*'low'/);
 });
 
+test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions (VP8X/VP8/VP8L), validateCardFilename (valid/invalid/first_*), evaluateCardsDirectory, and package.json cards:publish', async () => {
+  const {
+    parseWebpDimensions,
+    validateCardFilename,
+    evaluateCardsDirectory,
+    getValidCardCategoryIds,
+    isApprovalConfirmed,
+  } = await import('../scripts/publish-cards.mjs');
+
+  const validCategoryIds = getValidCardCategoryIds();
+  assert.equal(validCategoryIds.length, 19);
+  assert.ok(validCategoryIds.includes('bager'));
+  assert.ok(validCategoryIds.includes('buldozer'));
+  assert.ok(validCategoryIds.includes('lesny_traktor'));
+
+  // Synthetic binary RIFF/WEBP headers (pure in-memory, zero git or network)
+  const makeVp8xBuffer = (w, h) => {
+    const buf = Buffer.alloc(30);
+    buf.write('RIFF', 0, 'ascii');
+    buf.writeUInt32LE(22, 4);
+    buf.write('WEBP', 8, 'ascii');
+    buf.write('VP8X', 12, 'ascii');
+    buf.writeUInt32LE(10, 16);
+    const wm1 = w - 1;
+    const hm1 = h - 1;
+    buf[24] = wm1 & 0xff;
+    buf[25] = (wm1 >>> 8) & 0xff;
+    buf[26] = (wm1 >>> 16) & 0xff;
+    buf[27] = hm1 & 0xff;
+    buf[28] = (hm1 >>> 8) & 0xff;
+    buf[29] = (hm1 >>> 16) & 0xff;
+    return buf;
+  };
+  const makeVp8Buffer = (w, h) => {
+    const buf = Buffer.alloc(30);
+    buf.write('RIFF', 0, 'ascii');
+    buf.writeUInt32LE(22, 4);
+    buf.write('WEBP', 8, 'ascii');
+    buf.write('VP8 ', 12, 'ascii');
+    buf.writeUInt32LE(10, 16);
+    buf[23] = 0x9d;
+    buf[24] = 0x01;
+    buf[25] = 0x2a;
+    buf.writeUInt16LE(w & 0x3fff, 26);
+    buf.writeUInt16LE(h & 0x3fff, 28);
+    return buf;
+  };
+  const makeVp8lBuffer = (w, h) => {
+    const buf = Buffer.alloc(26);
+    buf.write('RIFF', 0, 'ascii');
+    buf.writeUInt32LE(18, 4);
+    buf.write('WEBP', 8, 'ascii');
+    buf.write('VP8L', 12, 'ascii');
+    buf.writeUInt32LE(5, 16);
+    buf[20] = 0x2f;
+    const packed = (((h - 1) & 0x3fff) << 14) | ((w - 1) & 0x3fff);
+    buf.writeUInt32LE(packed >>> 0, 21);
+    return buf;
+  };
+
+  // 1. parseWebpDimensions recognizes 1400 × 2100 px from VP8X, VP8, and VP8L, and returns null on invalid data
+  assert.deepEqual(parseWebpDimensions(makeVp8xBuffer(1400, 2100)), {
+    width: 1400,
+    height: 2100,
+  });
+  assert.deepEqual(parseWebpDimensions(makeVp8Buffer(1400, 2100)), {
+    width: 1400,
+    height: 2100,
+  });
+  assert.deepEqual(parseWebpDimensions(makeVp8lBuffer(1400, 2100)), {
+    width: 1400,
+    height: 2100,
+  });
+  assert.equal(parseWebpDimensions(Buffer.from('not-a-webp-header-buffer')), null);
+  assert.equal(parseWebpDimensions(Buffer.alloc(8)), null);
+
+  // 2. validateCardFilename: valid card names, ignored first_*.webp fallbacks, and invalid names
+  const okSmall = validateCardFilename('buldozer_small.webp', validCategoryIds);
+  assert.equal(okSmall.valid, true);
+  assert.equal(okSmall.ignored, false);
+  assert.equal(okSmall.kind, 'card');
+  assert.equal(okSmall.categoryId, 'buldozer');
+  assert.equal(okSmall.sizeTier, 'small');
+
+  const okUnderscore = validateCardFilename('lesny_traktor_large.webp', validCategoryIds);
+  assert.equal(okUnderscore.valid, true);
+  assert.equal(okUnderscore.ignored, false);
+  assert.equal(okUnderscore.categoryId, 'lesny_traktor');
+  assert.equal(okUnderscore.sizeTier, 'large');
+
+  const ignoredFallback = validateCardFilename('first_bager.webp', validCategoryIds);
+  assert.equal(ignoredFallback.valid, true);
+  assert.equal(ignoredFallback.ignored, true);
+  assert.equal(ignoredFallback.kind, 'fallback');
+
+  const badCategory = validateCardFilename('lietadlo_small.webp', validCategoryIds);
+  assert.equal(badCategory.valid, false);
+  assert.equal(badCategory.ignored, false);
+
+  const badTier = validateCardFilename('bager_xl.webp', validCategoryIds);
+  assert.equal(badTier.valid, false);
+  assert.equal(badTier.ignored, false);
+
+  const badExt = validateCardFilename('bager_small.png', validCategoryIds);
+  assert.equal(badExt.valid, false);
+  assert.equal(badExt.ignored, false);
+
+  const badCase = validateCardFilename('Bager_small.webp', validCategoryIds);
+  assert.equal(badCase.valid, false);
+  assert.equal(badCase.ignored, false);
+
+  // 3. evaluateCardsDirectory: exact 1400x2100 validation, score calculation, fallback exclusion, and error reporting
+  const cleanEval = evaluateCardsDirectory(
+    [
+      { filename: 'first_buldozer.webp', buffer: makeVp8Buffer(600, 900) },
+      { filename: 'buldozer_small.webp', buffer: makeVp8xBuffer(1400, 2100) },
+      { filename: 'buldozer_medium.webp', buffer: makeVp8Buffer(1400, 2100) },
+      { filename: 'buldozer_large.webp', buffer: makeVp8lBuffer(1400, 2100) },
+    ],
+    validCategoryIds
+  );
+  assert.equal(cleanEval.ok, true);
+  assert.equal(cleanEval.totalExpected, 57);
+  assert.equal(cleanEval.readyCount, 3);
+  assert.equal(cleanEval.missingCount, 54);
+  assert.deepEqual(cleanEval.fallbackFiles, ['first_buldozer.webp']);
+  assert.equal(cleanEval.byTier.small.ready, 1);
+  assert.equal(cleanEval.byTier.medium.ready, 1);
+  assert.equal(cleanEval.byTier.large.ready, 1);
+  assert.ok(!cleanEval.missingSlots.includes('buldozer_small.webp'));
+  assert.ok(cleanEval.missingSlots.includes('bager_small.webp'));
+
+  const faultyEval = evaluateCardsDirectory(
+    [
+      { filename: 'buldozer_small.webp', buffer: makeVp8xBuffer(1024, 1536) },
+      { filename: 'neznama_kategoria_large.webp', buffer: makeVp8xBuffer(1400, 2100) },
+    ],
+    validCategoryIds
+  );
+  assert.equal(faultyEval.ok, false);
+  assert.equal(faultyEval.readyCount, 0);
+  assert.equal(faultyEval.errors.length, 2);
+  assert.ok(faultyEval.errors.some((e) => e.filename === 'buldozer_small.webp' && /1024 × 1536/.test(e.reason)));
+  assert.ok(faultyEval.errors.some((e) => e.filename === 'neznama_kategoria_large.webp'));
+
+  // 4. Approval confirmation & package.json + CLI wiring checks
+  assert.equal(isApprovalConfirmed('a'), true);
+  assert.equal(isApprovalConfirmed('ano'), true);
+  assert.equal(isApprovalConfirmed('ÁNO'), true);
+  assert.equal(isApprovalConfirmed(''), false);
+  assert.equal(isApprovalConfirmed('n'), false);
+
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  assert.equal(pkgJson.scripts['cards:publish'], 'node scripts/publish-cards.mjs');
+
+  const pubSrc = fs.readFileSync(path.join(rootDir, 'scripts/publish-cards.mjs'), 'utf8');
+  assert.match(pubSrc, /'pull',\s*'--rebase',\s*'origin',\s*'main'/);
+  assert.match(pubSrc, /'run',\s*'assets:art'/);
+  assert.match(pubSrc, /'status',\s*'--short',\s*'public\/cards\/art'/);
+  assert.match(pubSrc, /Potvrdzuješ nahratie týchto kariet na GitHub a Vercel\? \[a\/N\]/);
+  assert.match(pubSrc, /'add',\s*'public\/cards\/art'/);
+  assert.match(pubSrc, /Update machine card illustrations/);
+  assert.match(pubSrc, /'push',\s*'origin',\s*'main'/);
+});
+
+
