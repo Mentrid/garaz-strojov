@@ -12,7 +12,7 @@
  *       `validateCardFilename(filename, validCategoryIds)`
  *       `evaluateCardsDirectory(filesWithBuffers, validCategoryIds)`
  *   - CLI tok (spúšťa sa len pri priamom spustení skriptu):
- *       1. `git pull --rebase origin main`
+ *       1. `git pull --rebase --autostash origin main`
  *       2. Ak sú v `raw_assets/art/` nové obrázky (.png/.jpg/.jpeg/.webp), spustí `npm run assets:art`
  *       3. Validácia všetkých `.webp` kariet v `public/cards/art/` (`1400 × 2100 px`, platný názov)
  *       4. Overenie aplikácie cez `npm test` a `npm run build`
@@ -447,12 +447,18 @@ async function runCli() {
   console.log('==============================================================');
 
   if (!checkOnly) {
-    // 1. Synchronizácia z GitHubu
-    console.log('\n=== 1. SYNCHRONIZÁCIA Z GITHUBU (git pull --rebase origin main) ===');
-    const pullRes = runCommand('git', ['pull', '--rebase', 'origin', 'main']);
+    // 1. Synchronizácia z GitHubu (s --autostash pre bezpečné prepisovanie existujúcich kariet v public/cards/art/)
+    console.log('\n=== 1. SYNCHRONIZÁCIA Z GITHUBU (git pull --rebase --autostash origin main) ===');
+    const pullRes = runCommand('git', [
+      'pull',
+      '--rebase',
+      '--autostash',
+      'origin',
+      'main',
+    ]);
     if (pullRes.status !== 0) {
       console.error(
-        '\n[STOP] `git pull --rebase origin main` zlyhal. Vyrieš stav repozitára a skús znova.'
+        '\n[STOP] `git pull --rebase --autostash origin main` zlyhal. Vyrieš stav repozitára a skús znova.'
       );
       process.exit(pullRes.status || 1);
     }

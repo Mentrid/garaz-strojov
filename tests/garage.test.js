@@ -10348,16 +10348,21 @@ test('67. 57-card Warframe Mod assets & UI wiring: 18 staged first_*.webp + buld
   const STAGED_LOCAL_ARCHETYPES = new Set(['buldozer']);
   for (const card of MACHINE_CARDS) {
     assert.equal(card.primaryArt, `/cards/art/${card.archetypeId}_${card.sizeClass}.webp`);
-    assert.equal(card.fallbackArt, `/cards/art/first_${card.archetypeId}.webp`);
     if (STAGED_LOCAL_ARCHETYPES.has(card.archetypeId)) {
       assert.equal(card.art, `/cards/art/${card.archetypeId}_${card.sizeClass}.webp`);
+      assert.equal(card.fallbackArt, '/cards/art/first_bager.webp');
     } else {
       assert.equal(card.art, `/cards/art/first_${card.archetypeId}.webp`);
+      assert.equal(card.fallbackArt, `/cards/art/first_${card.archetypeId}.webp`);
       assert.ok(
         fs.existsSync(path.join(rootDir, 'public', card.art)),
         `Missing machine art file on disk: ${card.art}`
       );
     }
+    assert.ok(
+      fs.existsSync(path.join(rootDir, 'public', card.fallbackArt)),
+      `Missing fallback art file on disk: ${card.fallbackArt}`
+    );
     for (const slot of card.slots) {
       assert.ok(slot.medallion && slot.medallion.startsWith('/cards/medallions/'));
       if (!STAGED_LOCAL_ARCHETYPES.has(card.archetypeId)) {
@@ -11674,7 +11679,7 @@ test('76. Buldozér (buldozer) expansion: 19 categories / 57 cards, all 3 size v
     assert.equal(card.rarity, exp.rarity);
     assert.equal(card.art, exp.art);
     assert.equal(card.primaryArt, exp.art);
-    assert.equal(card.fallbackArt, '/cards/art/first_buldozer.webp');
+    assert.equal(card.fallbackArt, '/cards/art/first_bager.webp');
     assert.ok(typeof card.specBadge === 'string' && card.specBadge.length > 6);
     assert.ok(typeof card.power === 'string' && card.power.length > 3);
     assert.ok(typeof card.bladeType === 'string' && card.bladeType.length > 6);
@@ -11928,7 +11933,7 @@ test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions 
   assert.equal(pkgJson.scripts['cards:publish'], 'node scripts/publish-cards.mjs');
 
   const pubSrc = fs.readFileSync(path.join(rootDir, 'scripts/publish-cards.mjs'), 'utf8');
-  assert.match(pubSrc, /'pull',\s*'--rebase',\s*'origin',\s*'main'/);
+  assert.match(pubSrc, /'pull',\s*'--rebase',\s*'--autostash',\s*'origin',\s*'main'/);
   assert.match(pubSrc, /'run',\s*'assets:art'/);
   assert.match(pubSrc, /'status',\s*'--short',\s*'public\/cards\/art'/);
   assert.match(pubSrc, /Potvrdzuješ nahratie týchto kariet na GitHub a Vercel\? \[a\/N\]/);

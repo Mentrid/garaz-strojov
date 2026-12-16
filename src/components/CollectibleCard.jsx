@@ -159,14 +159,16 @@ export default function CollectibleCard({
     categoryId && sizeTier
       ? `/cards/art/${categoryId}_${sizeTier}.webp`
       : String(card?.art || '').trim();
-  const fallbackArtSrc = categoryId
-    ? `/cards/art/first_${categoryId}.webp`
-    : String(card?.art || '').trim();
+  const fallbackArtSrc =
+    String(card?.fallbackArt || '').trim() ||
+    (categoryId
+      ? `/cards/art/first_${categoryId}.webp`
+      : String(card?.art || '').trim());
   const hasDistinctFallback = Boolean(
     fallbackArtSrc && fallbackArtSrc !== primaryArtSrc
   );
 
-  // 0 = primary ({categoryId}_{sizeTier}.webp), 1 = fallback (first_{categoryId}.webp), 2 = placeholder
+  // 0 = primary ({categoryId}_{sizeTier}.webp), 1 = fallback (card.fallbackArt / first_{categoryId}.webp), 2 = placeholder
   const [artStage, setArtStage] = useState(0);
 
   const isPaywallLocked = Boolean(lockedByPaywall) && !previewUnlocked;
