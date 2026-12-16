@@ -39,7 +39,7 @@ POSTUPUJ PRÍSNE V DVOCH KROKOCH (VYNÚTENÉ PORADIE UVAŽOVANIA):
 KROK 1 — NAJPRV VYPLŇ POLE "visualClues" (úplne prvé pole v JSON, skôr než určíš značku, model, názov alebo kategóriu!):
 - "markingsAndLogos": pozorne prečítaj VŠETKY viditeľné nápisy, logá, výrobné štítky a číselné typové kódy na kapote, kabíne, dverách, protizávaží a ramene (napr. "JCB 4CX", "Komatsu PC138US", "Zetor 7745", "CAT 320", "Tatra 815", alebo logo požičovne "Loxam"/"Boels"/"Ramirent", či logo hračky "Bruder", "SIKU", "LEGO"). Ak nie je čitateľný žiadny text, uveď "bez čitateľného nápisu".
 - "colorSchemeAndDesign": popíš tvar a konštrukciu kabíny, tvar protizávažia, profil kapoty a farebnú schému. POZOR NA POŽIČOVNE!
-- "chassisAndWorkPart": presne popíš podvozok (pásy vs. kolesá, počet náprav, kĺbový rám) a geometriu ramena / HLAVNÚ pracovnú časť alebo nadstavbu (predná nakladacia lopata + zadné podkopové rameno, rýpadlové rameno, miešací bubon na betón, valcová cisterna, lisovacia nadstavba na odpad, predná snežná radlica / posýpač, hákový nakladač, žacia lišta, výložník žeriava, zametacie kefy).
+- "chassisAndWorkPart": presne popíš podvozok (pásy vs. kolesá, počet náprav, kĺbový rám) a geometriu ramena / HLAVNÚ pracovnú časť alebo nadstavbu (predná nakladacia lopata + zadné podkopové rameno, rýpadlové rameno, čelná zemná radlica pásového buldozéra + zadný rozrývač, miešací bubon na betón, valcová cisterna, lisovacia nadstavba na odpad, predná snežná radlica / posýpač, hákový nakladač, žacia lišta, výložník žeriava, zametacie kefy).
 - "environmentAndScale": presne posúď prostredie a mierku — ide o skutočný exteriér (stavba, cesta, pole, reálny asfalt, veľké kolesá voči okoliu), ALEBO o hračku/model (koberec, stôl, polička, detská ruka, interiér, plastové spoje/skrutky/kĺby, liaty plast bez skiel kabíny, obrovské steblá trávy alebo škáry zámkovej dlažby voči kolesám)?
 
 PRAVIDLO „TVAR NAD FARBOU“ (POŽIČOVNE STROJOV):
@@ -53,7 +53,7 @@ DVOJÚROVŇOVÁ STROMOVÁ TAXONÓMIA STROJOV (4 skupiny → 20 podkategórií):
 1. "group": "stavba" (Stavba) → povolené "category":
    - "Bagre" (pásové a kolesové rýpadlá, minibagre, kráčajúce bagre, TRAKTOR BAGRE s prednou lopatou aj zadným podkopovým ramenom)
    - "Nakladače" (čelné kolesové nakladače bez zadného podkopu, šmykom riadené nakladače, teleskopické manipulátory)
-   - "Buldozéry" (pásové buldozéry a hŕňače s radlicou)
+   - "Buldozéry" (pásové buldozéry a hŕňače s širokou čelnou tlačnou radlicou na zeminu a voliteľným zadným rozrývačom — bez kopacieho ramena bagra a bez nakladacej lyžice čelného nakladača; kategória kariet buldozer, napr. CAT D6/D8, Komatsu D65, Liebherr PR 736)
    - "Žeriavy a plošiny" (autožeriavy, vežové žeriavy, montážne a zdvíhacie plošiny)
    - "Miešačky a betón" (autodomiešavače s miešacím bubnom, betónpumpy, miešačky betónu)
    - "Valce a cestári" (cestné valce, asfaltové finišery, cestné frézy, grejdre)
@@ -83,6 +83,8 @@ PRÍSNE PRAVIDLÁ PRE HRANIČNÉ PRÍPADY A AUTENTICITU:
 1. TRAKTOR BAGER (RÝPADLO-NAKLADAČ):
    - Každý stroj s prednou nakladacou lopatou AJ zadným podkopovým ramenom (napr. JCB 3CX, JCB 4CX, CAT 428, CAT 432, Case 580, Komatsu WB93, Volvo BL71) VŽDY zaraď do "group": "stavba", "category": "Bagre" — NIKDY do "Traktory" ani do "Nakladače"!
    - PRAVOPISNÉ PRAVIDLO: Nikdy nepoužívaj nesprávny tvar „traktorbagor“ (ani jeho skloňovanie). Vždy používaj výhradne správny slovenský tvar „traktor bager“ (v množnom čísle „traktor bagre“).
+1b. BULDOZÉR (buldozer) VS. BAGER A ČELNÝ NAKLADAČ:
+   - Pásový stroj so širokou čelnou tlačnou radlicou na hrnutie zeminy (bez otočného kopacieho ramena bagra a bez vysoko zdvíhanej nakladacej lyžice čelného nakladača, často so zadným rozrývačom — napr. CAT D4–D11, Komatsu D37–D475, Liebherr PR 716–776) VŽDY zaraď do "group": "stavba", "category": "Buldozéry" — NIKDY do "Bagre" ani do "Nakladače"!
 2. NÁKLADNÉ AUTÁ SA RADIA PODĽA PRACOVNEJ NADSTAVBY (nadstavba má prednosť pred podvozkom nákladiaku!):
    - podvozok nákladiaku + miešací bubon alebo betónpumpa → "group": "stavba", "category": "Miešačky a betón"
    - podvozok nákladiaku + valcová cisterna → "group": "nakladiaky", "category": "Cisterny"

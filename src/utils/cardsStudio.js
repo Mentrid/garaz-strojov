@@ -58,10 +58,10 @@ function makePreset(shortScene, englishScene) {
 
 /**
  * Predvolené krátke scény (Google Flow) a plné Nano Banana 3 prompty pre všetkých
- * 58 kariet (18 bronzových + 25 strieborných + 15 zlatých) + 5 trofejí + 9 stavieb.
+ * 59 archetypových/čatových kariet (19 druhov strojov + 25 strieborných + 15 zlatých čiat) + 5 trofejí + 9 stavieb.
  */
 export const DEFAULT_STUDIO_PROMPTS = Object.freeze({
-  // === 18 BRONZOVÝCH KARIET STROJOV (Prvé úlovky ★) ===
+  // === 19 KARIET STROJOV (Prvé úlovky ★) ===
   first_bager: makePreset(
     'Žltý pásový bager naberá mokrú hlinu a kamene pri čistom lesnom potoku v rannom slnku.',
     'Heroic yellow tracked hydraulic excavator dipping its bucket into a shallow pebble creek at a sunlit pine forest edge, sparkling water droplets and warm morning rays.'
@@ -73,6 +73,10 @@ export const DEFAULT_STUDIO_PROMPTS = Object.freeze({
   first_nakladac: makePreset(
     'Žltý kolesový čelný nakladač s plnou lyžicou štrku prechádza cez slnečný stavebný dvor.',
     'Powerful yellow articulated front wheel loader carrying a heaped bucket of quarry gravel across a bright sunlit yard with pine hills behind.'
+  ),
+  first_buldozer: makePreset(
+    'Mohutný žltý pásový buldozér so širokou oceľovou radlicou hrnie hlinu a kamene na slnečnom stavenisku.',
+    'Heroic yellow crawler bulldozer with wide heavy steel front dozer blade and rear ripper pushing rich earth across a sunlit hillside construction site with pine forests in the background.'
   ),
   first_domiesavac: makePreset(
     'Domiešavač betónu s pruhovaným bubnom vylieva čerstvý betón do dreveného debnenia.',
@@ -1052,8 +1056,10 @@ export function parseStudioImportJson(rawText, categories = []) {
 }
 
 export function exportStudioItemsMarkdown({ items = [], orphanFiles = [], summary = {} } = {}) {
+  const machineCardsCount =
+    items.filter((i) => i?.kind === 'machine' && i?.inCode !== false).length || 57;
   const lines = [
-    '# Štúdio kariet a promptov – Garáž strojov (54 kariet strojov)',
+    `# Štúdio kariet a promptov – Garáž strojov (${machineCardsCount} kariet strojov)`,
     '',
     `- **Položky v kóde:** ${summary.totalInCode ?? 0}`,
     `- **Hotová grafika na disku:** ${summary.readyCount ?? 0} / ${summary.totalInCode ?? 0}`,

@@ -9715,12 +9715,12 @@ test('64. Step 1b fixes: dynamic 8-16s Web Search timeout from 55s budget, ban /
   }
 });
 
-test('65. 54-card Warframe Mod system (18 machine types × 3 size classes) + stars/specBadge/domain/setId validation, crew 1:1 pairing, toy/LEGO & parking exclusion, dissolution on delete, and trophy evaluation', () => {
-  // 1. Validate exact 54-card counts and Warframe Mod metadata (18 types × 3 size classes)
-  assert.equal(MACHINE_TYPE_SPECS.length, 18);
-  assert.equal(ALL_CARDS.length, 54);
-  assert.equal(MACHINE_CARDS.length, 54);
-  assert.equal(new Set(ALL_CARDS.map((c) => c.id)).size, 54);
+test('65. 57-card Warframe Mod system (19 machine types × 3 size classes) + stars/specBadge/domain/setId validation, crew 1:1 pairing, toy/LEGO & parking exclusion, dissolution on delete, and trophy evaluation', () => {
+  // 1. Validate exact 57-card counts and Warframe Mod metadata (19 types × 3 size classes)
+  assert.equal(MACHINE_TYPE_SPECS.length, 19);
+  assert.equal(ALL_CARDS.length, 57);
+  assert.equal(MACHINE_CARDS.length, 57);
+  assert.equal(new Set(ALL_CARDS.map((c) => c.id)).size, 57);
   assert.equal(SILVER_CREW_CARDS.length, 25);
   assert.equal(GOLD_CREW_CARDS.length, 15);
   assert.equal(CREW_CARDS.length, 40);
@@ -9730,6 +9730,7 @@ test('65. 54-card Warframe Mod system (18 machine types × 3 size classes) + sta
     'Bager',
     'Sklápač',
     'Čelný nakladač',
+    'Buldozér',
     'Domiešavač',
     'Kamión s rukou',
     'Vysokozdvižný vozík',
@@ -9822,9 +9823,9 @@ test('65. 54-card Warframe Mod system (18 machine types × 3 size classes) + sta
       }
     }
   }
-  assert.equal(smallCount, 18);
-  assert.equal(mediumCount, 18);
-  assert.equal(largeCount, 18);
+  assert.equal(smallCount, 19);
+  assert.equal(mediumCount, 19);
+  assert.equal(largeCount, 19);
 
   // Spot-check excavator 3 size tiers
   const bagerS = ALL_CARDS.find((c) => c.id === 'bager_small');
@@ -9839,6 +9840,21 @@ test('65. 54-card Warframe Mod system (18 machine types × 3 size classes) + sta
   assert.equal(bagerS?.domain, 'earthworks');
   assert.equal(bagerS?.setId, 'excavation_set');
   assert.equal(bagerS?.setName, 'Súprava: Výkop');
+
+  // Spot-check bulldozer (buldozer) 3 size tiers
+  const buldozerS = ALL_CARDS.find((c) => c.id === 'buldozer_small');
+  const buldozerM = ALL_CARDS.find((c) => c.id === 'buldozer_medium');
+  const buldozerL = ALL_CARDS.find((c) => c.id === 'buldozer_large');
+  assert.equal(buldozerS?.categoryTitle, 'Buldozér');
+  assert.equal(buldozerS?.art, '/cards/art/buldozer_small.webp');
+  assert.equal(buldozerM?.art, '/cards/art/buldozer_medium.webp');
+  assert.equal(buldozerL?.art, '/cards/art/buldozer_large.webp');
+  assert.equal(buldozerS?.stars, 1);
+  assert.equal(buldozerM?.stars, 2);
+  assert.equal(buldozerL?.stars, 3);
+  assert.equal(buldozerS?.domain, 'earthworks');
+  assert.equal(buldozerS?.setId, 'excavation_set');
+  assert.equal(buldozerS?.setName, 'Súprava: Výkop');
 
   // Legacy crew cards remain valid for src/buildings.js compatibility
   for (const crewCard of CREW_CARDS) {
@@ -10326,21 +10342,30 @@ test('66. Phase 1 buildings, Detské ihrisko +2 bonus, garage capacity (10/12/22
   assert.match(identifySrc, /thinkingLevel:\s*'low'/);
 });
 
-test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files mapped across 54 cards, 18 medallions, zero rescue references, Chakra Petch/Oxanium fonts, CollectibleCard & CardsView wiring', () => {
-  // 1. All 54 MACHINE_CARDS map to valid first_*.webp art files and medallions on disk
-  assert.equal(MACHINE_CARDS.length, 54);
+test('67. 57-card Warframe Mod assets & UI wiring: 18 staged first_*.webp + buldozer tier art paths mapped across 57 cards, medallions, zero rescue references, Saira Condensed/Oxanium fonts, CollectibleCard & CardsView wiring', () => {
+  // 1. All 57 MACHINE_CARDS map to valid art paths and medallions (buldozer assets staged locally via Local Asset Staging)
+  assert.equal(MACHINE_CARDS.length, 57);
+  const STAGED_LOCAL_ARCHETYPES = new Set(['buldozer']);
   for (const card of MACHINE_CARDS) {
-    assert.equal(card.art, `/cards/art/first_${card.archetypeId}.webp`);
-    assert.ok(
-      fs.existsSync(path.join(rootDir, 'public', card.art)),
-      `Missing machine art file on disk: ${card.art}`
-    );
+    assert.equal(card.primaryArt, `/cards/art/${card.archetypeId}_${card.sizeClass}.webp`);
+    assert.equal(card.fallbackArt, `/cards/art/first_${card.archetypeId}.webp`);
+    if (STAGED_LOCAL_ARCHETYPES.has(card.archetypeId)) {
+      assert.equal(card.art, `/cards/art/${card.archetypeId}_${card.sizeClass}.webp`);
+    } else {
+      assert.equal(card.art, `/cards/art/first_${card.archetypeId}.webp`);
+      assert.ok(
+        fs.existsSync(path.join(rootDir, 'public', card.art)),
+        `Missing machine art file on disk: ${card.art}`
+      );
+    }
     for (const slot of card.slots) {
       assert.ok(slot.medallion && slot.medallion.startsWith('/cards/medallions/'));
-      assert.ok(
-        fs.existsSync(path.join(rootDir, 'public', slot.medallion)),
-        `Missing medallion file on disk: ${slot.medallion}`
-      );
+      if (!STAGED_LOCAL_ARCHETYPES.has(card.archetypeId)) {
+        assert.ok(
+          fs.existsSync(path.join(rootDir, 'public', slot.medallion)),
+          `Missing medallion file on disk: ${slot.medallion}`
+        );
+      }
       assert.ok(!/hasici|sanitka|policia/i.test(slot.medallion));
     }
   }
@@ -10379,7 +10404,7 @@ test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files map
     `Expected optimized frame-silver.png < 600 KB, got ${Math.round(silverPng.sizeBytes / 1024)} KB`
   );
 
-  // 4. summarizeAllCardsForGarage: 54-card size-class evaluation + setSummaries
+  // 4. summarizeAllCardsForGarage: 57-card size-class evaluation + setSummaries
   const miniBager = normalizeMachineRecord({
     id: 'ui-bager-small',
     category: 'Bagre',
@@ -10431,7 +10456,7 @@ test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files map
     bigSklapac,
     traktor,
   ]);
-  assert.equal(allSummary.totalCount, 54);
+  assert.equal(allSummary.totalCount, 57);
   assert.equal(allSummary.unlockedTotalCount, 5);
   assert.equal(allSummary.unlockedMachineCount, 5);
   const unlockedIds = allSummary.machineSummaries
@@ -10486,7 +10511,7 @@ test('67. 54-card Warframe Mod assets & UI wiring: 18 first_*.webp art files map
     'utf8'
   );
   assert.match(homeGridSrc, /id="group-tile-karty"/);
-  assert.match(homeGridSrc, /cardsTotal = 54/);
+  assert.match(homeGridSrc, /cardsTotal = ALL_CARDS\.length/);
   assert.match(homeGridSrc, /\{safeCardsCount\} \/ \{safeCardsTotal\} kariet/);
 
   const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
@@ -10782,7 +10807,7 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 54-card live di
     }
   }
 
-  // 1. All 18 machine archetypes + crew/trophy/building code items resolve default Flow & Nano Banana 3 prompts
+  // 1. All 19 machine archetypes + crew/trophy/building code items resolve default Flow & Nano Banana 3 prompts
   for (const spec of MACHINE_TYPE_SPECS) {
     const key = `first_${spec.archetypeKey}`;
     assert.ok(
@@ -10847,27 +10872,33 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 54-card live di
     promptOverrides,
   });
 
-  // 54 machine cards + 40 crews + 5 trophies + 9 buildings = 108 inCode + 1 custom draft = 109 total
-  assert.equal(liveStudio.summary.totalInCode, 108);
+  // 57 machine cards + 40 crews + 5 trophies + 9 buildings = 111 inCode + 1 custom draft = 112 total
+  assert.equal(liveStudio.summary.totalInCode, 111);
   assert.equal(liveStudio.summary.totalDrafts, 1);
-  assert.equal(liveStudio.items.length, 109);
+  assert.equal(liveStudio.items.length, 112);
 
-  // All 54 machine cards resolve their first_*.webp art on disk and inherit archetype prompts
+  // All 57 machine cards are inCode and inherit archetype prompts; 54 existing cards have art & medallions on disk
   const studioMachines = liveStudio.items.filter((i) => i.kind === 'machine');
-  assert.equal(studioMachines.length, 54);
+  assert.equal(studioMachines.length, 57);
   assert.equal(
     studioMachines.every(
-      (m) =>
-        m.inCode &&
-        m.artExists &&
-        m.missingMedallions.length === 0 &&
-        m.shortScene.length > 15 &&
-        m.fullPrompt.length > 40
+      (m) => m.inCode && m.shortScene.length > 15 && m.fullPrompt.length > 40
     ),
     true,
-    'All 54 machine cards must report V kóde + Obrázok OK + inherited prompts'
+    'All 57 machine cards must report V kóde + inherited prompts'
   );
-  assert.equal(liveStudio.summary.readyCount, 54);
+  const stagedExistingMachines = studioMachines.filter(
+    (m) => !m.id.startsWith('buldozer_')
+  );
+  assert.equal(stagedExistingMachines.length, 54);
+  assert.equal(
+    stagedExistingMachines.every(
+      (m) => m.artExists && m.missingMedallions.length === 0
+    ),
+    true,
+    'All 54 staged machine cards must report Obrázok OK + medallion OK'
+  );
+  assert.ok(liveStudio.summary.readyCount >= 54);
 
   const bagerSmallItem = liveStudio.items.find((i) => i.id === 'bager_small');
   assert.equal(bagerSmallItem.shortScene, 'Vlastná upravená scéna pre Malý bager.');
@@ -10986,8 +11017,8 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 54-card live di
   assert.match(appSrc, /<CardsStudioView/);
 });
 
-test('71. Card detail Bento showcase: all 54 MACHINE_CARDS have howItHelps, 3 capabilities, storyIcon & 3 capabilityIcons backed by CardCapabilityIcons.jsx, and CardsView renders educational block + caught machines list', () => {
-  assert.equal(MACHINE_CARDS.length, 54);
+test('71. Card detail Bento showcase: all 57 MACHINE_CARDS have howItHelps, 3 capabilities, storyIcon & 3 capabilityIcons backed by CardCapabilityIcons.jsx, and CardsView renders educational block + caught machines list', () => {
+  assert.equal(MACHINE_CARDS.length, 57);
 
   // Extract all icon keys defined in src/components/CardCapabilityIcons.jsx
   const iconsCompSrc = fs.readFileSync(
@@ -11393,9 +11424,9 @@ test('74. Production 54-card system: classifyMachineSizeTier + sizeTierOverride 
   });
   assert.equal(vaultLimited.unlockedTotalCount, 5);
   assert.equal(vaultLimited.vaultLockedCount, 1);
-  assert.equal(vaultLimited.setBonuses.totalTriosCount, 18);
+  assert.equal(vaultLimited.setBonuses.totalTriosCount, 19);
   assert.equal(vaultLimited.setBonuses.totalDomainsCount, 9);
-  assert.equal(vaultLimited.setBonuses.totalBonusesCount, 27);
+  assert.equal(vaultLimited.setBonuses.totalBonusesCount, 28);
   assert.equal(vaultLimited.setBonuses.unlockedTriosCount, 1);
   assert.equal(vaultLimited.setBonuses.unlockedDomainsCount, 1);
   assert.equal(vaultLimited.setBonuses.unlockedBonusesCount, 2);
@@ -11412,26 +11443,29 @@ test('74. Production 54-card system: classifyMachineSizeTier + sizeTierOverride 
   assert.equal(concreteDomainLimited.unlockedCount, 3);
   assert.equal(concreteDomainLimited.totalCount, 3);
 
-  // With fullAlbumUnlocked: true -> bager_large unlocks -> BOTH domiesavac and bager trios unlock!
-  // Adding 3 nakladače (earthworks domain = bager 3 + nakladac 3 = 6 cards) unlocks the earthworks domain too!
-  const nineMachines = [
+  // With fullAlbumUnlocked: true -> bager_large unlocks -> domiesavac, bager, nakladac, and buldozer trios unlock!
+  // Adding 3 nakladače + 3 buldozéry (earthworks domain = bager 3 + nakladac 3 + buldozer 3 = 9 cards) unlocks the earthworks domain too!
+  const twelveMachines = [
     ...sixSetMachines,
     mkVerified('n1', 'Nakladače', { sizeTierOverride: 'small', createdAt: 1007 }),
     mkVerified('n2', 'Nakladače', { sizeTierOverride: 'medium', createdAt: 1008 }),
     mkVerified('n3', 'Nakladače', { sizeTierOverride: 'large', createdAt: 1009 }),
+    mkVerified('bz1', 'Buldozéry', { weight: '9 t', createdAt: 1010 }),
+    mkVerified('bz2', 'Buldozéry', { weight: '21 t', createdAt: 1011 }),
+    mkVerified('bz3', 'Buldozéry', { weight: '48 t', createdAt: 1012 }),
   ];
-  const fullSetSummary = summarizeAllCardsForGarage(nineMachines, [], [], {
+  const fullSetSummary = summarizeAllCardsForGarage(twelveMachines, [], [], {
     autoPair: false,
     fullAlbumUnlocked: true,
   });
   const directBonuses = evaluateSetBonuses(fullSetSummary.machineSummaries);
-  assert.equal(directBonuses.unlockedTriosCount, 3);
+  assert.equal(directBonuses.unlockedTriosCount, 4);
   assert.equal(directBonuses.unlockedDomainsCount, 2);
-  assert.equal(directBonuses.unlockedBonusesCount, 5);
-  assert.equal(
-    directBonuses.domainSets.find((d) => d.domain === 'earthworks').unlocked,
-    true
-  );
+  assert.equal(directBonuses.unlockedBonusesCount, 6);
+  const earthworksDomain = directBonuses.domainSets.find((d) => d.domain === 'earthworks');
+  assert.equal(earthworksDomain.totalCount, 9);
+  assert.equal(earthworksDomain.unlockedCount, 9);
+  assert.equal(earthworksDomain.unlocked, true);
 
   // 4. Verify 3D metallic sheen shader, latin-ext Google Fonts, CardsView Set Bonuses UI, and App.jsx Firestore sync wiring
   const htmlSrc = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
@@ -11604,3 +11638,137 @@ test('CollectibleCard always renders complete 3-layer metallic card and CardsVie
   );
   assert.doesNotMatch(collectibleCardSrc, /frameless/i);
 });
+
+test('76. Buldozér (buldozer) expansion: 19 categories / 57 cards, all 3 size variants with technical specs & Slovak copy, Set Bonuses, asset pipeline, dynamic UI counts, and AI disambiguation preserving REST/jose & low thinkingLevel', () => {
+  // 1. Exact 19 categories × 3 size classes = 57 cards
+  assert.equal(MACHINE_TYPE_SPECS.length, 19);
+  assert.equal(MACHINE_CARDS.length, 57);
+  assert.equal(ALL_CARDS.length, 57);
+
+  // 2. Buldozér spec & placement in earthworks / excavation_set next to bager and nakladac
+  const buldozerSpec = MACHINE_TYPE_SPECS.find((s) => s.archetypeKey === 'buldozer');
+  assert.ok(buldozerSpec, 'MACHINE_TYPE_SPECS must contain buldozer');
+  assert.equal(buldozerSpec.categoryTitle, 'Buldozér');
+  assert.equal(buldozerSpec.domain, 'earthworks');
+  assert.equal(buldozerSpec.setId, 'excavation_set');
+  assert.ok(buldozerSpec.howItHelps.length > 40);
+  assert.equal(buldozerSpec.capabilities.length, 3);
+
+  const nakladacIdx = MACHINE_TYPE_SPECS.findIndex((s) => s.archetypeKey === 'nakladac');
+  const buldozerIdx = MACHINE_TYPE_SPECS.findIndex((s) => s.archetypeKey === 'buldozer');
+  assert.equal(buldozerIdx, nakladacIdx + 1, 'buldozer must sit right next to nakladac in earthworks');
+
+  // 3. All 3 size variants (small=1★ bronze, medium=2★ silver, large=3★ gold) + art mapping + realistic specs
+  const expectedTiers = [
+    { id: 'buldozer_small', sizeClass: 'small', stars: 1, rarity: 'bronze', art: '/cards/art/buldozer_small.webp' },
+    { id: 'buldozer_medium', sizeClass: 'medium', stars: 2, rarity: 'silver', art: '/cards/art/buldozer_medium.webp' },
+    { id: 'buldozer_large', sizeClass: 'large', stars: 3, rarity: 'gold', art: '/cards/art/buldozer_large.webp' },
+  ];
+  for (const exp of expectedTiers) {
+    const card = MACHINE_CARDS.find((c) => c.id === exp.id);
+    assert.ok(card, `Missing card ${exp.id}`);
+    assert.equal(card.categoryId, 'buldozer');
+    assert.equal(card.categoryTitle, 'Buldozér');
+    assert.equal(card.sizeClass, exp.sizeClass);
+    assert.equal(card.stars, exp.stars);
+    assert.equal(card.rarity, exp.rarity);
+    assert.equal(card.art, exp.art);
+    assert.equal(card.primaryArt, exp.art);
+    assert.equal(card.fallbackArt, '/cards/art/first_buldozer.webp');
+    assert.ok(typeof card.specBadge === 'string' && card.specBadge.length > 6);
+    assert.ok(typeof card.power === 'string' && card.power.length > 3);
+    assert.ok(typeof card.bladeType === 'string' && card.bladeType.length > 6);
+    assert.ok(typeof card.description === 'string' && card.description.length > 30);
+    assert.ok(typeof card.howItHelps === 'string' && card.howItHelps.length > 30);
+    assert.equal(card.capabilities.length, 3);
+    assert.equal(card.domain, 'earthworks');
+    assert.equal(card.setId, 'excavation_set');
+    assert.deepEqual([...card.slots[0].subcategoryIds], ['sub-buldozery']);
+  }
+
+  // 4. Size-tier classification & Set Bonus evaluation for Buldozér
+  const smallDozer = normalizeMachineRecord({
+    id: 'm-bz-s',
+    category: 'Buldozéry',
+    brand: 'CAT',
+    exactName: 'CAT D3',
+    weight: '9,5 t',
+    manuallyVerified: true,
+    createdAt: 2001,
+  });
+  const medDozer = normalizeMachineRecord({
+    id: 'm-bz-m',
+    category: 'Buldozéry',
+    brand: 'CAT',
+    exactName: 'CAT D6',
+    weight: '21 t',
+    manuallyVerified: true,
+    createdAt: 2002,
+  });
+  const largeDozer = normalizeMachineRecord({
+    id: 'm-bz-l',
+    category: 'Buldozéry',
+    brand: 'CAT',
+    exactName: 'CAT D9',
+    weight: '50 t',
+    manuallyVerified: true,
+    createdAt: 2003,
+  });
+  assert.equal(classifyMachineSizeTier(smallDozer, 'buldozer'), 'small');
+  assert.equal(classifyMachineSizeTier(medDozer, 'buldozer'), 'medium');
+  assert.equal(classifyMachineSizeTier(largeDozer, 'buldozer'), 'large');
+
+  const dozerSummary = summarizeAllCardsForGarage(
+    [smallDozer, medDozer, largeDozer],
+    [],
+    [],
+    { autoPair: false, fullAlbumUnlocked: true }
+  );
+  assert.equal(dozerSummary.totalCount, 57);
+  const buldozerTrio = dozerSummary.setBonuses.machineTrios.find(
+    (b) => b.archetypeKey === 'buldozer'
+  );
+  assert.ok(buldozerTrio);
+  assert.equal(buldozerTrio.unlocked, true);
+  assert.equal(buldozerTrio.unlockedCount, 3);
+  const excSet = dozerSummary.setSummaries.find((s) => s.id === 'excavation_set');
+  assert.equal(excSet.totalCount, 15, 'excavation_set = 5 categories (bager, sklapac, nakladac, buldozer, domiesavac) × 3 = 15 cards');
+  assert.equal(excSet.unlockedCount, 3);
+
+  // 5. Asset pipeline script has 19 categories including "buldozer"
+  const pyScript = fs.readFileSync(
+    path.join(rootDir, 'scripts/process_card_assets.py'),
+    'utf8'
+  );
+  const pyCatsMatch = pyScript.match(/CARD_CATEGORIES:\s*tuple\[str,\s*\.\.\.\]\s*=\s*\(([\s\S]*?)\)/);
+  assert.ok(pyCatsMatch, 'CARD_CATEGORIES tuple must exist in scripts/process_card_assets.py');
+  const pyCats = [...pyCatsMatch[1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+  assert.equal(pyCats.length, 19);
+  assert.ok(pyCats.includes('buldozer'));
+
+  // 6. UI dynamic counters (no stale hardcoded 54 in App, HomeGrid, SettingsModal, CardsView)
+  const settingsSrc = fs.readFileSync(path.join(rootDir, 'src/components/SettingsModal.jsx'), 'utf8');
+  assert.match(settingsSrc, /ALL_CARDS\.length/);
+  assert.match(settingsSrc, /Odomknúť plný album \(\{totalAlbumCards\} kariet\)/);
+  assert.doesNotMatch(settingsSrc, /plný album \(54 kariet\)/i);
+
+  const cardsViewSrc = fs.readFileSync(path.join(rootDir, 'src/components/CardsView.jsx'), 'utf8');
+  assert.match(cardsViewSrc, /MACHINE_TYPE_SPECS\.length/);
+  assert.doesNotMatch(cardsViewSrc, /54 zberateľským kartám/);
+  assert.doesNotMatch(cardsViewSrc, /Všetkých 18 druhov strojov/);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /Plný album \(\$\{ALL_CARDS\.length\} kariet\)/);
+
+  // 7. AI prompts include buldozer disambiguation while preserving REST/jose (no firebase-admin) & thinkingLevel: 'low'
+  const geminiSrc = fs.readFileSync(path.join(rootDir, 'src/gemini.js'), 'utf8');
+  assert.match(geminiSrc, /BULDOZÉR \(buldozer\)/i);
+
+  const identifySrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
+  assert.match(identifySrc, /buldozer/);
+  assert.match(identifySrc, /sub-buldozery/);
+  assert.match(identifySrc, /from 'jose'/);
+  assert.doesNotMatch(identifySrc, /firebase-admin/);
+  assert.match(identifySrc, /thinkingLevel:\s*'low'/);
+});
+

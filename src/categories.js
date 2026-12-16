@@ -793,6 +793,27 @@ export const DETERMINISTIC_MODEL_CATEGORY_RULES = [
       return m ? m[0] : null;
     },
   },
+  {
+    id: 'hybrid-crawler-bulldozer',
+    subcategoryId: 'sub-buldozery',
+    label: 'Pásový buldozér s čelnou radlicou (CAT D / Komatsu D / Liebherr PR)',
+    match: ({ combinedText }) => {
+      if (/\b(ratrak\w*|pisten\s*bully|prinoth|zjazdovk\w*|snezn\w*\s*(?:pluh|radlic)\w*)\b/.test(combinedText)) {
+        return null;
+      }
+      const modelMatch = combinedText.match(
+        /\b(?:cat(?:erpillar)?\s*d(?:[1-9]|1[01])[a-z]?(?:\b|-)|komatsu\s*d(?:3[179]|51|61|65|71|85|155|275|375|475)[a-z]?|liebherr\s*pr\s*7\d\d|shantui\s*sd\d\d)\b/
+      );
+      if (modelMatch) return modelMatch[0];
+      if (
+        /\b(buldozer\w*|dozer\w*)\b/.test(combinedText) &&
+        !/\b(traktor\s*bager|rypadlo|bager|nakladac)\b/.test(combinedText)
+      ) {
+        return combinedText.match(/\b(buldozer\w*|dozer\w*)\b/)?.[0] || 'buldozér';
+      }
+      return null;
+    },
+  },
 ];
 
 function isToyFromStep1OrStep2(step1Result = {}, step2Result = {}) {

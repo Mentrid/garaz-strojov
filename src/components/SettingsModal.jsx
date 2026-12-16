@@ -10,6 +10,7 @@ import {
   getCachedVisionModels,
   getDailyQuotaSnapshot,
 } from '../gemini.js';
+import { ALL_CARDS } from '../cards.js';
 import {
   MAX_NICKNAME_LENGTH,
   getTopCategoryRankTitle,
@@ -55,6 +56,7 @@ export default function SettingsModal({
     user ? userNickname || '' : pendingNickname || userNickname || ''
   );
 
+  const totalAlbumCards = ALL_CARDS.length;
   const hasCustomKey = Boolean(getGeminiApiKey());
   const settingsQuota = user
     ? dailyQuota?.uid === user.uid
@@ -494,7 +496,7 @@ export default function SettingsModal({
           </div>
         )}
 
-        {/* Testovací / admin prepínač: 5 kariet zadarmo + Trezor vs. Plný album 54 kariet */}
+        {/* Testovací / admin prepínač: 5 kariet zadarmo + Trezor vs. Plný album */}
         {(testFileUploadFeatureEnabled || cardsStudioAvailable) &&
           typeof onToggleFullAlbumUnlocked === 'function' && (
             <div
@@ -518,18 +520,20 @@ export default function SettingsModal({
                       : 'bg-amber-400/20 text-brand-yellow border border-amber-400/50'
                   }`}
                 >
-                  {fullAlbumUnlocked ? 'PLNÝ ALBUM (54)' : '5 ZADARMO + TREZOR'}
+                  {fullAlbumUnlocked
+                    ? `PLNÝ ALBUM (${totalAlbumCards})`
+                    : '5 ZADARMO + TREZOR'}
                 </span>
               </div>
 
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[0.86rem] font-extrabold text-ink leading-[1.28]">
-                    Odomknúť plný album (54 kariet)
+                    Odomknúť plný album ({totalAlbumCards} kariet)
                   </div>
                   <p className="m-0 mt-1 text-[0.74rem] font-bold text-muted leading-[1.35]">
                     {fullAlbumUnlocked
-                      ? 'Všetkých 54 získaných kariet je odomknutých bez limitu trezoru.'
+                      ? `Všetkých ${totalAlbumCards} získaných kariet je odomknutých bez limitu trezoru.`
                       : 'Prvých 5 získaných kariet je zadarmo, 6. a ďalšia karta čaká v trezore.'}{' '}
                     <span className="opacity-80">
                       ({user ? 'Synchronizované s Firestore účtom' : 'Uložené lokálne v prehliadači'})
@@ -541,7 +545,7 @@ export default function SettingsModal({
                   type="button"
                   role="switch"
                   aria-checked={fullAlbumUnlocked}
-                  aria-label="Odomknúť plný album 54 kariet"
+                  aria-label={`Odomknúť plný album ${totalAlbumCards} kariet`}
                   onClick={() => onToggleFullAlbumUnlocked(!fullAlbumUnlocked)}
                   className={`relative w-14 h-8 rounded-full border-0 p-1 shrink-0 cursor-pointer transition-colors ${
                     fullAlbumUnlocked ? 'bg-emerald-500' : 'bg-elevated'

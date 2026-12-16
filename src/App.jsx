@@ -3825,7 +3825,7 @@ export default function App() {
       triggerHaptic(16);
       showToast(
         saved
-          ? 'Plný album (54 kariet) je odomknutý ✓'
+          ? `Plný album (${ALL_CARDS.length} kariet) je odomknutý ✓`
           : 'Režim 5 kariet zadarmo + Trezor zapnutý'
       );
     },

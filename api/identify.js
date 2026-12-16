@@ -2591,7 +2591,7 @@ POSTUP A POVINNÉ PORADIE POLÍ (EVIDENCE-FIRST):
 
 2. "visualCues" (objekt objektívnych pozorovaní):
    - "chassis": podvozok (gumené/oceľové pásy, kolesá + počet náprav, kĺbový podvozok, koľajnice).
-   - "workTool": hlavný pracovný nástroj/nadstavba (podkopová lyžica, predná lopata + zadný podkop = traktor bager, radlica, hák, žeriavové rameno, miešací bubon, cisterna, kosačka, lis na odpad, tiltrotátor).
+   - "workTool": hlavný pracovný nástroj/nadstavba (podkopová lyžica, predná lopata + zadný podkop = traktor bager, široká čelná tlačná radlica pásového buldozéra + zadný rozrývač bez kopacieho ramena a bez nakladacej lyžice = buldozer, hák, žeriavové rameno, miešací bubon, cisterna, kosačka, lis na odpad, tiltrotátor).
    - "dominantColor": dominantná viditeľná farba stroja z fotky.
    - "environment": prostredie (stavenisko, asfalt, hlina, pole, les, zjazdovka, pieskovisko, koberec, stôl, interiér, obrazovka).
 
@@ -3014,7 +3014,7 @@ KROK 1: ${JSON.stringify(compactStep1)}${rebrickableSection}
 TAXONÓMIA:
 ${taxonomyLines}
 
-PRIORITY: hračka/scaleAssessment→group-hracky; snežná radlica/posýpač→sub-snezne-pluhy; ratrak/PistenBully/Prinoth→sub-ratraky; traktor bager (vpredu lyžica+vzadu podkop)→sub-bagre; miešačka/betónpumpa→sub-miesacky-beton; zametacie kefy→sub-zametacie; cisterna→sub-cisterny; smetiari→sub-smetiari; LKT→sub-lesne-stroje; Locust/UNC→sub-nakladace.
+PRIORITY: hračka/scaleAssessment→group-hracky; snežná radlica/posýpač→sub-snezne-pluhy; ratrak/PistenBully/Prinoth→sub-ratraky; traktor bager (vpredu lyžica+vzadu podkop)→sub-bagre; pásový buldozér s čelnou zemnou radlicou bez kopacieho ramena a bez nakladacej lyžice (buldozer: CAT D4–D11, Komatsu D37–D475, Liebherr PR 7xx)→sub-buldozery; miešačka/betónpumpa→sub-miesacky-beton; zametacie kefy→sub-zametacie; cisterna→sub-cisterny; smetiari→sub-smetiari; LKT→sub-lesne-stroje; Locust/UNC→sub-nakladace.
 
 PRAVIDLÁ:
 ${brandRule}

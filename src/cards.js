@@ -1,6 +1,6 @@
 /**
- * 54-kartový systém zberateľských kariet v štýle Warframe Mod pre aplikáciu Garáž strojov:
- * - 18 druhov pracovných strojov × 3 veľkostné triedy (`small` 1★ bronz / `medium` 2★ striebro / `large` 3★ zlato).
+ * 57-kartový systém zberateľských kariet v štýle Warframe Mod pre aplikáciu Garáž strojov:
+ * - 19 druhov pracovných strojov × 3 veľkostné triedy (`small` 1★ bronz / `medium` 2★ striebro / `large` 3★ zlato).
  * - Každá karta má `categoryTitle`, `specBadge`, pracovnú doménu `domain` (9 domén polarity),
  *   úroveň hviezdičiek `stars` (1–3), súpravu `setId` / `setName` (7 súprav) a náučný obsah
  *   (`howItHelps`, `capabilities`, `storyIcon`, `capabilityIcons`).
@@ -34,8 +34,8 @@ export const CARD_FRAME_BY_RARITY = Object.freeze({
 export const MEDALLION_RING_PATH = '/cards/frames/medallion-ring.png';
 
 /**
- * 18 archetypov pracovných strojov presne namapovaných na `src/categories.js`
- * a na 18 medailónov v `public/cards/medallions/`.
+ * 19 archetypov pracovných strojov presne namapovaných na `src/categories.js`
+ * a na medailóny v `public/cards/medallions/`.
  */
 export const MACHINE_ARCHETYPES = Object.freeze({
   bager: Object.freeze({
@@ -55,6 +55,12 @@ export const MACHINE_ARCHETYPES = Object.freeze({
     label: 'Čelný nakladač',
     medallion: '/cards/medallions/nakladac.png',
     subcategoryIds: Object.freeze(['sub-nakladace']),
+  }),
+  buldozer: Object.freeze({
+    id: 'buldozer',
+    label: 'Buldozér',
+    medallion: '/cards/medallions/buldozer.png',
+    subcategoryIds: Object.freeze(['sub-buldozery']),
   }),
   domiesavac: Object.freeze({
     id: 'domiesavac',
@@ -221,8 +227,8 @@ export const SIZE_CLASS_META = Object.freeze({
 export const SIZE_CLASS_ORDER = Object.freeze(['small', 'medium', 'large']);
 
 /**
- * 18 druhov pracovných strojov s Warframe Mod metadátami a 3 veľkostnými triedami
- * (18 × 3 = 54 zberateľských kariet).
+ * 19 druhov pracovných strojov s Warframe Mod metadátami a 3 veľkostnými triedami
+ * (19 × 3 = 57 zberateľských kariet).
  */
 export const MACHINE_TYPE_SPECS = Object.freeze([
   Object.freeze({
@@ -318,6 +324,50 @@ export const MACHINE_TYPE_SPECS = Object.freeze([
       large: Object.freeze({
         specBadge: 'Nad 16 t • Lomový obor',
         description: 'Obrovský kolesový nakladač s veľkokapacitnou lyžicou do lomu.',
+      }),
+    }),
+  }),
+  Object.freeze({
+    archetypeKey: 'buldozer',
+    categoryTitle: 'Buldozér',
+    emoji: '🚧',
+    domain: 'earthworks',
+    setId: 'excavation_set',
+    metricUnit: 't',
+    thresholds: Object.freeze([12, 28]),
+    storyIcon: 'hardhat',
+    capabilityIcons: Object.freeze(['front-blade', 'steep-tracks', 'level-ground']),
+    howItHelps:
+      'Mocný pásový silák so širokou oceľovou radlicou vpredu. Bez námahy pred sebou hrnie celé hory hliny, kameňov aj štrku, zarovnáva terén pod nové cesty a zadným rozrývačom rozbije aj tvrdú skalu.',
+    capabilities: Object.freeze([
+      'Širokou prednou radlicou tlačí a presúva tony hliny, štrku a kameniva',
+      'Vďaka masívnym oceľovým pásom má obrovský záber v blate aj na strmom svahu',
+      'Zadným oceľovým rozrývačom (ripprom) roztrhá zmrznutú zem aj tvrdé podložie',
+    ]),
+    tiers: Object.freeze({
+      small: Object.freeze({
+        specBadge: 'Do 12 t • Terénny',
+        art: '/cards/art/buldozer_small.webp',
+        power: '80 – 110 k',
+        bladeType: '6-cestná natáčacia PAT radlica',
+        description:
+          'Obratný pásový buldozér (80–110 k) so 6-cestnou natáčacou radlicou na presné zarovnávanie dvorov, ciest a menších stavieb.',
+      }),
+      medium: Object.freeze({
+        specBadge: '12 – 28 t • Diaľničný',
+        art: '/cards/art/buldozer_medium.webp',
+        power: '150 – 265 k',
+        bladeType: 'Polouniverzálna SU radlica + rozrývač',
+        description:
+          'Silný stavebný buldozér (150–265 k) s polouniverzálnou radlicou a zadným rozrývačom pre diaľnice, násypy a veľké staveniská.',
+      }),
+      large: Object.freeze({
+        specBadge: 'Nad 28 t • Lomový obor',
+        art: '/cards/art/buldozer_large.webp',
+        power: '350 – 850 k',
+        bladeType: 'Masívna U-radlica + ťažký rozrývač',
+        description:
+          'Gigantický ťažký buldozér (350–850 k) s mohutnou U-radlicou a hlbokým rozrývačom na lámanie skál v baniach a kameňolomoch.',
       }),
     }),
   }),
@@ -813,6 +863,8 @@ function buildSizeTierCard(spec, sizeClass) {
   const setMeta = CARD_SETS[spec.setId];
   const id = `${spec.archetypeKey}_${sizeClass}`;
   const shortTierSuffix = tierSpec.specBadge.split('•')[1]?.trim() || sizeMeta.shortLabel;
+  const primaryArt = `/cards/art/${spec.archetypeKey}_${sizeClass}.webp`;
+  const fallbackArt = `/cards/art/first_${spec.archetypeKey}.webp`;
 
   return Object.freeze({
     id,
@@ -828,11 +880,15 @@ function buildSizeTierCard(spec, sizeClass) {
     name: `${spec.categoryTitle} • ${shortTierSuffix}`,
     categoryTitle: spec.categoryTitle,
     specBadge: tierSpec.specBadge,
+    ...(tierSpec.power ? { power: tierSpec.power } : {}),
+    ...(tierSpec.bladeType ? { bladeType: tierSpec.bladeType } : {}),
     domain: spec.domain,
     setId: spec.setId,
     setName: setMeta?.name || '',
     emoji: spec.emoji,
-    art: `/cards/art/first_${spec.archetypeKey}.webp`,
+    art: tierSpec.art || fallbackArt,
+    primaryArt,
+    fallbackArt,
     description: tierSpec.description,
     howItHelps: spec.howItHelps,
     capabilities: spec.capabilities,
@@ -868,8 +924,8 @@ function makeCrewCard(id, name, emoji, rarity, archetypeKeys, description) {
 }
 
 /**
- * 54 zberateľských kariet strojov vo Warframe Mod systéme:
- * 18 druhov strojov × 3 veľkostné triedy (`small` ★ / `medium` ★★ / `large` ★★★).
+ * 57 zberateľských kariet strojov vo Warframe Mod systéme:
+ * 19 druhov strojov × 3 veľkostné triedy (`small` ★ / `medium` ★★ / `large` ★★★).
  */
 export const MACHINE_CARDS = Object.freeze(
   MACHINE_TYPE_SPECS.flatMap((spec) =>
@@ -933,7 +989,7 @@ export const CREW_CARDS = Object.freeze([
 ]);
 
 /**
- * Hlavný 54-kartový katalóg (18 druhov strojov × 3 veľkostné triedy: small, medium, large).
+ * Hlavný 57-kartový katalóg (19 druhov strojov × 3 veľkostné triedy: small, medium, large).
  */
 export const ALL_CARDS = Object.freeze([...MACHINE_CARDS]);
 
@@ -1496,7 +1552,7 @@ export function getMachineSizeTierInfo(machine) {
 }
 
 /**
- * Vyhodnotí všetkých 54 kariet strojov (18 druhov × 3 veľkostné triedy).
+ * Vyhodnotí všetkých 57 kariet strojov (19 druhov × 3 veľkostné triedy).
  * Pri `fullAlbumUnlocked === false` je prvých `FREE_MACHINE_CARDS_LIMIT` (5) splnených kariet
  * odomknutých zadarmo a každá 6. a ďalšia splnená karta dostane `lockedByPaywall: true` („Čaká v trezore“).
  */
@@ -1601,8 +1657,8 @@ export function evaluateCardSets(machineSummaries = []) {
 }
 
 /**
- * Vyhodnotí Warframe Set Bonusy pre 54-kartový systém:
- * 1) Trojice veľkostí (1★ + 2★ + 3★) rovnakého druhu stroja (18 súprav)
+ * Vyhodnotí Warframe Set Bonusy pre 57-kartový systém:
+ * 1) Trojice veľkostí (1★ + 2★ + 3★) rovnakého druhu stroja (19 súprav)
  * 2) Celé pracovné domény (`CARD_DOMAINS`, 9 súprav)
  *
  * Karty zamknuté v trezore (`lockedByPaywall: true`) majú `unlocked: false`,
@@ -2447,7 +2503,7 @@ export function summarizeCrewCardsForGarage(
 }
 
 /**
- * Zostaví kompletný prehľad všetkých 54 kariet (18 druhov strojov × 3 veľkostné triedy)
+ * Zostaví kompletný prehľad všetkých 57 kariet (19 druhov strojov × 3 veľkostné triedy)
  * vrátane postupu v súpravách (`setSummaries`) a stavu trezoru (`vaultLockedCount`).
  */
 export function summarizeAllCardsForGarage(

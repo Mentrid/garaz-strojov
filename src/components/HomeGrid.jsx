@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { CATEGORY_GROUPS, TOYS_GROUP, PARKING_GROUP } from '../categories.js';
+import { ALL_CARDS } from '../cards.js';
 import { computeTaxonomyCounts } from '../utils/garageHelpers.js';
 import SvgIcon from './SvgIcon.jsx';
 
@@ -131,7 +132,7 @@ export default function HomeGrid({
   machines,
   parkedCount,
   cardsCount = 0,
-  cardsTotal = 54,
+  cardsTotal = ALL_CARDS.length,
   isOnline,
   onOpenGroup,
   onOpenCards,
@@ -140,7 +141,7 @@ export default function HomeGrid({
   onOpenCamera,
 }) {
   const counts = computeTaxonomyCounts(machines);
-  const safeCardsTotal = Math.max(1, Number(cardsTotal) || 54);
+  const safeCardsTotal = Math.max(1, Number(cardsTotal) || ALL_CARDS.length);
   const safeCardsCount = Math.max(0, Number(cardsCount) || 0);
   const progressPct = Math.min(
     100,

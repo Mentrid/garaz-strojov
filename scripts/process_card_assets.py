@@ -11,7 +11,7 @@ Podporované režimy (--mode):
   art    : Dávkovo spracuje 2K ilustrácie strojov (.png, .jpg, .jpeg, .webp) z `raw_assets/art/`,
            oreže ich na 2:3 (1400 × 2100 px, LANCZOS), jemne doostrí (UnsharpMask), uloží ako
            .webp (quality=90, method=6) do `public/cards/art/` a vypíše prehľad pripravenosti
-           všetkých 54 kariet (18 kategórií × 3 veľkosti small/medium/large).
+           všetkých 57 kariet (19 kategórií × 3 veľkosti small/medium/large).
   all    : Spustí oba režimy po sebe (frames aj art).
 
 Požiadavky:
@@ -51,11 +51,12 @@ SUPPORTED_ART_EXTENSIONS: frozenset[str] = frozenset({
     ".webp",
 })
 
-# Presný zoznam 18 kategórií (archetypov) z `src/cards.js` -> 18 × 3 = 54 kariet
+# Presný zoznam 19 kategórií (archetypov) z `src/cards.js` -> 19 × 3 = 57 kariet
 CARD_CATEGORIES: tuple[str, ...] = (
     "bager",
     "sklapac",
     "nakladac",
+    "buldozer",
     "domiesavac",
     "kamion",
     "vozik",
@@ -522,8 +523,8 @@ def _collect_raw_art_files(raw_dir: Path) -> list[Path]:
     return files
 
 
-def _print_54_card_inventory(out_art_dir: Path) -> None:
-    """Vypíše detailný prehľad, koľko z 54 kariet (18 × 3) je pripravených a ktoré chýbajú."""
+def _print_card_inventory(out_art_dir: Path) -> None:
+    """Vypíše detailný prehľad, koľko z 57 kariet (19 × 3) je pripravených a ktoré chýbajú."""
     existing_stems: set[str] = set()
     fallback_count = 0
     if out_art_dir.exists():
@@ -533,11 +534,14 @@ def _print_54_card_inventory(out_art_dir: Path) -> None:
                 if p.stem.startswith("first_"):
                     fallback_count += 1
 
-    total = len(CARD_CATEGORIES) * len(CARD_SIZES)
+    cat_count = len(CARD_CATEGORIES)
+    total = cat_count * len(CARD_SIZES)
     ready: list[str] = []
     missing_by_cat: list[tuple[str, list[str]]] = []
 
-    print("\n=== PREHĽAD 54 KARIET (18 kategórií × 3 veľkosti: small / medium / large) ===")
+    print(
+        f"\n=== PREHĽAD {total} KARIET ({cat_count} kategórií × {len(CARD_SIZES)} veľkosti: small / medium / large) ==="
+    )
     for cat in CARD_CATEGORIES:
         cat_missing: list[str] = []
         status_cells: list[str] = []
@@ -572,7 +576,7 @@ def _print_54_card_inventory(out_art_dir: Path) -> None:
         for cat, files in missing_by_cat:
             print(f"  - {cat}: {', '.join(files)}")
     else:
-        print("\nVšetkých 54 ilustrácií kariet je kompletne pripravených!")
+        print(f"\nVšetkých {total} ilustrácií kariet je kompletne pripravených!")
 
 
 def run_art_mode(*, webp_quality: int = 90, webp_method: int = 6) -> int:
@@ -629,7 +633,7 @@ def run_art_mode(*, webp_quality: int = 90, webp_method: int = 6) -> int:
 
         print(f"\nSpracovaných ilustrácií: {converted}")
 
-    _print_54_card_inventory(OUT_ART_DIR)
+    _print_card_inventory(OUT_ART_DIR)
     return 0
 
 

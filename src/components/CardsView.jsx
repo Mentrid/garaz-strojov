@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CARD_DOMAINS,
+  MACHINE_TYPE_SPECS,
   summarizeAllCardsForGarage,
 } from '../cards.js';
 import { readFullAlbumUnlocked } from '../utils/featureFlags.js';
@@ -139,7 +140,7 @@ export default function CardsView({
       data-cards-view="true"
       className="flex-1 min-h-0 flex flex-col overflow-hidden"
     >
-      {/* Horná lišta s tlačidlom Späť, celkovým počítadlom (54 kariet) a filtrami */}
+      {/* Horná lišta s tlačidlom Späť, celkovým počítadlom (57 kariet) a filtrami */}
       <div className="px-4 pt-2.5 pb-2 flex flex-col gap-2 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -643,10 +644,10 @@ export default function CardsView({
                     </div>
                   </div>
                   <p className="m-0 text-[0.78rem] font-semibold text-ink/90 leading-[1.42]">
-                    Prvých <strong>{summary.freeCardsLimit} získaných kariet</strong> máš zadarmo. Odomknutím plného albumu získaš okamžitý prístup ku všetkým <strong>54 zberateľským kartám</strong> bez limitu:
+                    Prvých <strong>{summary.freeCardsLimit} získaných kariet</strong> máš zadarmo. Odomknutím plného albumu získaš okamžitý prístup ku všetkým <strong>{summary.totalCount} zberateľským kartám</strong> bez limitu:
                   </p>
                   <ul className="m-0 pl-4 flex flex-col gap-1 text-[0.74rem] font-bold text-ink/90 leading-[1.35]">
-                    <li>Všetkých 18 druhov strojov v 3 veľkostných triedach (1★, 2★, 3★)</li>
+                    <li>Všetkých {MACHINE_TYPE_SPECS.length} druhov strojov v 3 veľkostných triedach (1★, 2★, 3★)</li>
                     <li>Všetky karty z tvojho trezoru ({summary.vaultLockedCount}×) sa hneď odomknú</li>
                     <li>Kompletných 7 pracovných súprav a neobmedzený zberateľský postup</li>
                   </ul>
