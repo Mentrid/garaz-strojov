@@ -11922,7 +11922,7 @@ test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions 
   assert.ok(faultyEval.errors.some((e) => e.filename === 'buldozer_small.webp' && /1024 × 1536/.test(e.reason)));
   assert.ok(faultyEval.errors.some((e) => e.filename === 'neznama_kategoria_large.webp'));
 
-  // 4. Approval confirmation & package.json + CLI wiring checks
+  // 4. Approval confirmation & package.json + CLI wiring checks (pure Node.js + sharp, no Python in assets:art/cards:publish)
   assert.equal(isApprovalConfirmed('a'), true);
   assert.equal(isApprovalConfirmed('ano'), true);
   assert.equal(isApprovalConfirmed('ÁNO'), true);
@@ -11931,15 +11931,90 @@ test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions 
 
   const pkgJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   assert.equal(pkgJson.scripts['cards:publish'], 'node scripts/publish-cards.mjs');
+  assert.equal(
+    pkgJson.scripts['assets:art'],
+    'node scripts/publish-cards.mjs --convert-only'
+  );
+  assert.ok(pkgJson.devDependencies?.sharp, 'sharp must be listed in devDependencies');
 
   const pubSrc = fs.readFileSync(path.join(rootDir, 'scripts/publish-cards.mjs'), 'utf8');
   assert.match(pubSrc, /'pull',\s*'--rebase',\s*'--autostash',\s*'origin',\s*'main'/);
-  assert.match(pubSrc, /'run',\s*'assets:art'/);
+  assert.match(pubSrc, /processRawArtDirectory\(/);
+  assert.match(pubSrc, /--convert-only/);
+  assert.doesNotMatch(pubSrc, /'run',\s*'assets:art'/);
   assert.match(pubSrc, /'status',\s*'--short',\s*'public\/cards\/art'/);
   assert.match(pubSrc, /Potvrdzuješ nahratie týchto kariet na GitHub a Vercel\? \[a\/N\]/);
   assert.match(pubSrc, /'add',\s*'public\/cards\/art'/);
   assert.match(pubSrc, /Update machine card illustrations/);
   assert.match(pubSrc, /'push',\s*'origin',\s*'main'/);
+
+  // 5. Offline sharp conversion test: synthetic PNG buffer -> 1400 × 2100 px WebP verified via parseWebpDimensions
+  const os = await import('node:os');
+  const { default: sharp } = await import('sharp');
+  const { convertImageBufferToCardWebp, processRawArtDirectory } = await import(
+    '../scripts/publish-cards.mjs'
+  );
+
+  // Create a synthetic square 240×240 RGBA PNG buffer (non-2:3 ratio to verify center-crop to 2:3 + resize to 1400×2100)
+  const syntheticPngBuffer = await sharp({
+    create: {
+      width: 240,
+      height: 240,
+      channels: 4,
+      background: { r: 235, g: 185, b: 35, alpha: 0.9 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  const convertedWebpBuffer = await convertImageBufferToCardWebp(syntheticPngBuffer);
+  assert.ok(Buffer.isBuffer(convertedWebpBuffer) && convertedWebpBuffer.length > 100);
+  assert.deepEqual(parseWebpDimensions(convertedWebpBuffer), {
+    width: 1400,
+    height: 2100,
+  });
+
+  // 6. processRawArtDirectory: converts valid PNG, ignores _preview.png, skips up-to-date target on 2nd run, rejects invalid filename
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'garaz-sharp-art-'));
+  const tmpRaw = path.join(tmpRoot, 'raw');
+  const tmpOut = path.join(tmpRoot, 'out');
+  fs.mkdirSync(tmpRaw, { recursive: true });
+  fs.mkdirSync(tmpOut, { recursive: true });
+  try {
+    fs.writeFileSync(path.join(tmpRaw, 'buldozer_small.png'), syntheticPngBuffer);
+    fs.writeFileSync(path.join(tmpRaw, '_ignored_preview.png'), syntheticPngBuffer);
+
+    const firstRun = await processRawArtDirectory(tmpRaw, tmpOut, validCategoryIds);
+    assert.equal(firstRun.ok, true);
+    assert.equal(firstRun.totalFound, 1);
+    assert.equal(firstRun.converted.length, 1);
+    assert.equal(firstRun.converted[0].targetFile, 'buldozer_small.webp');
+    assert.equal(firstRun.skippedUpToDate.length, 0);
+
+    const outWebpPath = path.join(tmpOut, 'buldozer_small.webp');
+    assert.equal(fs.existsSync(outWebpPath), true);
+    assert.deepEqual(parseWebpDimensions(fs.readFileSync(outWebpPath)), {
+      width: 1400,
+      height: 2100,
+    });
+
+    // 2nd run without modifying source must skip already up-to-date target
+    const secondRun = await processRawArtDirectory(tmpRaw, tmpOut, validCategoryIds);
+    assert.equal(secondRun.ok, true);
+    assert.equal(secondRun.converted.length, 0);
+    assert.equal(secondRun.skippedUpToDate.length, 1);
+    assert.equal(secondRun.skippedUpToDate[0].targetFile, 'buldozer_small.webp');
+
+    // Invalid category name in raw_assets/art/ must be rejected cleanly
+    fs.writeFileSync(path.join(tmpRaw, 'raketa_large.png'), syntheticPngBuffer);
+    const badRun = await processRawArtDirectory(tmpRaw, tmpOut, validCategoryIds);
+    assert.equal(badRun.ok, false);
+    assert.equal(badRun.errors.length, 1);
+    assert.equal(badRun.errors[0].filename, 'raketa_large.png');
+    assert.equal(fs.existsSync(path.join(tmpOut, 'raketa_large.webp')), false);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 

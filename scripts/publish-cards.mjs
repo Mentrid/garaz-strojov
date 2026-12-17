@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 /**
- * Produkčný lokálny publikovací skript pre nové `.webp` karty v `public/cards/art/`.
+ * Produkčný lokálny konverzný a publikovací skript pre `.webp` karty v `public/cards/art/`.
+ * Čisté Node.js riešenie so `sharp` (bez závislosti na externom Pythone).
  *
  * Použitie:
- *   npm run cards:publish
- *   node scripts/publish-cards.mjs --check-only   (offline kontrola bez git pull/push)
+ *   npm run assets:art                            (`--convert-only`: konverzia z raw_assets/art/ + kontrola)
+ *   npm run cards:publish                         (plný tok: git pull -> sharp konverzia -> validácia -> testy/build -> potvrdenie -> push)
+ *   node scripts/publish-cards.mjs --check-only   (offline kontrola WebP kariet bez konverzie a bez git)
  *
  * Architektúra:
- *   - Exportované čisté funkcie bez volania git alebo siete:
+ *   - Exportované čisté/testovateľné funkcie bez volania git alebo siete:
  *       `parseWebpDimensions(buffer)`
  *       `validateCardFilename(filename, validCategoryIds)`
  *       `evaluateCardsDirectory(filesWithBuffers, validCategoryIds)`
+ *       `convertImageBufferToCardWebp(inputBuffer, options)`
+ *       `processRawArtDirectory(rawDir, outputDir, validCategoryIds)`
  *   - CLI tok (spúšťa sa len pri priamom spustení skriptu):
  *       1. `git pull --rebase --autostash origin main`
- *       2. Ak sú v `raw_assets/art/` nové obrázky (.png/.jpg/.jpeg/.webp), spustí `npm run assets:art`
+ *       2. Interná Node.js konverzia nových/zmenených obrázkov z `raw_assets/art/` cez `sharp` (1400×2100 px, lanczos3, sharpen, WebP q=90)
  *       3. Validácia všetkých `.webp` kariet v `public/cards/art/` (`1400 × 2100 px`, platný názov)
  *       4. Overenie aplikácie cez `npm test` a `npm run build`
  *       5. Výpis `git status --short public/cards/art` + interaktívne potvrdenie `[a/N]`
@@ -25,6 +29,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import sharp from 'sharp';
 import { ALL_SUBCATEGORY_IDS } from '../src/categories.js';
 import { MACHINE_TYPE_SPECS, SIZE_CLASS_ORDER } from '../src/cards.js';
 
@@ -36,8 +41,10 @@ export const CARDS_ART_DIR = path.join(REPO_ROOT, 'public', 'cards', 'art');
 
 export const EXPECTED_WIDTH = 1400;
 export const EXPECTED_HEIGHT = 2100;
+export const WEBP_QUALITY = 90;
 export const COMMIT_MESSAGE = 'Update machine card illustrations';
 
+const CARD_BG_RGB = Object.freeze({ r: 0x15, g: 0x19, b: 0x21 });
 const SUPPORTED_RAW_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 const VALID_SIZE_TIERS = [...SIZE_CLASS_ORDER]; // ['small', 'medium', 'large']
 const VALID_SIZE_SET = new Set(VALID_SIZE_TIERS);
@@ -216,6 +223,162 @@ export function validateCardFilename(
 }
 
 /**
+ * Skonvertuje obrázkový buffer (PNG/JPG/WebP) cez `sharp` na finálnu WebP kartu:
+ * - rešpektuje EXIF orientáciu,
+ * - zlúči prípadný alfa kanál na tmavé pozadie karty `#151921`,
+ * - stredový orez na pomer 2:3 + resize na presne `1400 × 2100 px` (jadro `lanczos3`),
+ * - jemné doostrenie (`sharpen`) a uloženie ako WebP (`quality: 90`).
+ */
+export async function convertImageBufferToCardWebp(
+  inputBuffer,
+  {
+    width = EXPECTED_WIDTH,
+    height = EXPECTED_HEIGHT,
+    quality = WEBP_QUALITY,
+  } = {}
+) {
+  return sharp(inputBuffer)
+    .rotate()
+    .flatten({ background: CARD_BG_RGB })
+    .resize(width, height, {
+      fit: 'cover',
+      position: 'centre',
+      kernel: sharp.kernel.lanczos3,
+    })
+    .sharpen({ sigma: 1.0 })
+    .webp({ quality, effort: 6 })
+    .toBuffer();
+}
+
+/**
+ * Spracuje všetky zdrojové obrázky (`.png`, `.jpg`, `.jpeg`, `.webp`) z `rawDir`
+ * do `outputDir` pomocou čistého Node.js + `sharp`:
+ * - ignoruje skryté súbory (`.`) a súbory začínajúce na `_`,
+ * - overí názov `<categoryId>_<small|medium|large>.*` proti platným ID kategóriám,
+ * - konvertuje iba chýbajúce alebo novšie súbory (podľa `mtimeMs`),
+ * - nevolá žiadne externé Python ani git procesy.
+ */
+export async function processRawArtDirectory(
+  rawDir = RAW_ART_DIR,
+  outputDir = CARDS_ART_DIR,
+  validCategoryIds = getValidCardCategoryIds(),
+  {
+    width = EXPECTED_WIDTH,
+    height = EXPECTED_HEIGHT,
+    quality = WEBP_QUALITY,
+  } = {}
+) {
+  const validSet =
+    validCategoryIds instanceof Set ? validCategoryIds : new Set(validCategoryIds || []);
+
+  const converted = [];
+  const skippedUpToDate = [];
+  const errors = [];
+
+  if (!fs.existsSync(rawDir)) {
+    return {
+      ok: true,
+      rawDirExists: false,
+      totalFound: 0,
+      converted,
+      skippedUpToDate,
+      errors,
+    };
+  }
+
+  const rawFiles = fs
+    .readdirSync(rawDir, { withFileTypes: true })
+    .filter((entry) => {
+      if (!entry.isFile()) return false;
+      if (entry.name.startsWith('.') || entry.name.startsWith('_')) return false;
+      return SUPPORTED_RAW_EXTENSIONS.has(path.extname(entry.name).toLowerCase());
+    })
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b));
+
+  if (rawFiles.length === 0) {
+    return {
+      ok: true,
+      rawDirExists: true,
+      totalFound: 0,
+      converted,
+      skippedUpToDate,
+      errors,
+    };
+  }
+
+  fs.mkdirSync(outputDir, { recursive: true });
+
+  for (const sourceFile of rawFiles) {
+    const ext = path.extname(sourceFile);
+    const stem = sourceFile.slice(0, sourceFile.length - ext.length);
+    const virtualWebpName = `${stem}.webp`;
+    const nameCheck = validateCardFilename(virtualWebpName, validSet);
+
+    if (!nameCheck.valid || nameCheck.ignored) {
+      errors.push({
+        filename: sourceFile,
+        reason: nameCheck.ignored
+          ? 'Záložný názov `first_*` nepatrí do `raw_assets/art/` — použi `<categoryId>_<small|medium|large>.<ext>`.'
+          : nameCheck.reason,
+      });
+      continue;
+    }
+
+    const srcPath = path.join(rawDir, sourceFile);
+    const targetFile = `${nameCheck.categoryId}_${nameCheck.sizeTier}.webp`;
+    const targetPath = path.join(outputDir, targetFile);
+
+    const srcStat = fs.statSync(srcPath);
+    if (fs.existsSync(targetPath)) {
+      const outStat = fs.statSync(targetPath);
+      if (outStat.mtimeMs >= srcStat.mtimeMs) {
+        skippedUpToDate.push({
+          sourceFile,
+          targetFile,
+          categoryId: nameCheck.categoryId,
+          sizeTier: nameCheck.sizeTier,
+        });
+        continue;
+      }
+    }
+
+    try {
+      const inputBuffer = fs.readFileSync(srcPath);
+      const webpBuffer = await convertImageBufferToCardWebp(inputBuffer, {
+        width,
+        height,
+        quality,
+      });
+      fs.writeFileSync(targetPath, webpBuffer);
+      converted.push({
+        sourceFile,
+        targetFile,
+        categoryId: nameCheck.categoryId,
+        sizeTier: nameCheck.sizeTier,
+        width,
+        height,
+        sizeBytes: webpBuffer.length,
+      });
+    } catch (err) {
+      errors.push({
+        filename: sourceFile,
+        reason: `Konverzia cez sharp zlyhala: ${err?.message || err}`,
+      });
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    rawDirExists: true,
+    totalFound: rawFiles.length,
+    converted,
+    skippedUpToDate,
+    errors,
+  };
+}
+
+/**
  * Čistá vyhodnocovacia funkcia (bez I/O, git ani siete):
  * skontroluje všetky poskytnuté `.webp` súbory s ich buffermi, overí presné rozlíšenie
  * 1400 × 2100 px, vypočíta skóre kompletizácie a zoznam chýbajúcich slotov.
@@ -343,19 +506,6 @@ export function isApprovalConfirmed(rawInput) {
   return normalized === 'a' || normalized === 'ano';
 }
 
-function listRawArtFiles(rawDir = RAW_ART_DIR) {
-  if (!fs.existsSync(rawDir)) return [];
-  return fs
-    .readdirSync(rawDir, { withFileTypes: true })
-    .filter((entry) => {
-      if (!entry.isFile()) return false;
-      if (entry.name.startsWith('.') || entry.name.startsWith('_')) return false;
-      return SUPPORTED_RAW_EXTENSIONS.has(path.extname(entry.name).toLowerCase());
-    })
-    .map((entry) => entry.name)
-    .sort((a, b) => a.localeCompare(b));
-}
-
 function readCardWebpHeaders(artDir = CARDS_ART_DIR) {
   if (!fs.existsSync(artDir)) {
     throw new Error(`Priečinok neexistuje: ${artDir}`);
@@ -394,6 +544,41 @@ function runCommand(command, args, { capture = false, useShellOnWin = false } = 
     );
   }
   return result;
+}
+
+function printRawConversionReport(conv) {
+  console.log('\n=== 2. KONVERZIA OBRÁZKOV Z raw_assets/art/ (Node.js + sharp) ===');
+  if (!conv.rawDirExists) {
+    console.log('Priečinok `raw_assets/art/` zatiaľ neexistuje — nič na konverziu.');
+    return;
+  }
+  if (conv.totalFound === 0) {
+    console.log('V `raw_assets/art/` sa nenašli žiadne zdrojové obrázky.');
+    return;
+  }
+
+  for (const item of conv.converted) {
+    const kb = (item.sizeBytes / 1024).toFixed(1);
+    console.log(
+      `  [OK] ${item.sourceFile} -> public/cards/art/${item.targetFile} (${item.width}×${item.height} px, ${kb} KB)`
+    );
+  }
+  if (conv.skippedUpToDate.length > 0) {
+    console.log(
+      `  [SKIP] Aktuálne bez zmeny (${conv.skippedUpToDate.length}): ${conv.skippedUpToDate
+        .map((s) => s.targetFile)
+        .join(', ')}`
+    );
+  }
+  if (conv.errors.length > 0) {
+    console.error(`\n[CHYBA] Problémy pri konverzii (${conv.errors.length}):`);
+    for (const err of conv.errors) {
+      console.error(`  [ERR] ${err.filename}: ${err.reason}`);
+    }
+  }
+  console.log(
+    `Súhrn konverzie: skonvertovaných ${conv.converted.length}, preskočených (aktuálnych) ${conv.skippedUpToDate.length}, chýb ${conv.errors.length}.`
+  );
 }
 
 function printEvaluationReport(report) {
@@ -441,12 +626,14 @@ function printEvaluationReport(report) {
 async function runCli() {
   const cliArgs = new Set(process.argv.slice(2));
   const checkOnly = cliArgs.has('--check-only');
+  const convertOnly = cliArgs.has('--convert-only');
+  const validCategoryIds = getValidCardCategoryIds();
 
   console.log('==============================================================');
-  console.log(' Garáž strojov — Lokálne publikovanie zberateľských kariet');
+  console.log(' Garáž strojov — Lokálna konverzia a publikovanie kariet');
   console.log('==============================================================');
 
-  if (!checkOnly) {
+  if (!checkOnly && !convertOnly) {
     // 1. Synchronizácia z GitHubu (s --autostash pre bezpečné prepisovanie existujúcich kariet v public/cards/art/)
     console.log('\n=== 1. SYNCHRONIZÁCIA Z GITHUBU (git pull --rebase --autostash origin main) ===');
     const pullRes = runCommand('git', [
@@ -462,26 +649,25 @@ async function runCli() {
       );
       process.exit(pullRes.status || 1);
     }
+  }
 
-    // 2. Spracovanie nespracovaných obrázkov v raw_assets/art/ (ak existujú)
-    const rawFiles = listRawArtFiles(RAW_ART_DIR);
-    if (rawFiles.length > 0) {
-      console.log(
-        `\n=== 2. SPRACOVANIE SUROVÝCH OBRÁZKOV V raw_assets/art/ (${rawFiles.length} ks) ===`
+  if (!checkOnly) {
+    // 2. Interná Node.js konverzia nových/zmenených obrázkov z raw_assets/art/ cez sharp
+    const convReport = await processRawArtDirectory(
+      RAW_ART_DIR,
+      CARDS_ART_DIR,
+      validCategoryIds
+    );
+    printRawConversionReport(convReport);
+    if (!convReport.ok) {
+      console.error(
+        '\n[STOP] Spracovanie obrázkov v `raw_assets/art/` našlo chyby. Končím bez commitu.'
       );
-      const artRes = runCommand('npm', ['run', 'assets:art'], { useShellOnWin: true });
-      if (artRes.status !== 0) {
-        console.error('\n[STOP] `npm run assets:art` zlyhal. Commit a push boli zrušené.');
-        process.exit(artRes.status || 1);
-      }
-    } else {
-      console.log('\n=== 2. KONTROLA raw_assets/art/ ===');
-      console.log('Žiadne nové nespracované obrázky v `raw_assets/art/` — preskakujem `npm run assets:art`.');
+      process.exit(1);
     }
   }
 
   // 3. Validácia všetkých .webp kariet v public/cards/art/
-  const validCategoryIds = getValidCardCategoryIds();
   const filesWithBuffers = readCardWebpHeaders(CARDS_ART_DIR);
   const report = evaluateCardsDirectory(filesWithBuffers, validCategoryIds);
   printEvaluationReport(report);
@@ -493,8 +679,10 @@ async function runCli() {
     process.exit(1);
   }
 
-  if (checkOnly) {
-    console.log('\n[OK] Režim --check-only dokončený bez chýb.');
+  if (checkOnly || convertOnly) {
+    console.log(
+      `\n[OK] Režim ${convertOnly ? '--convert-only' : '--check-only'} dokončený bez chýb.`
+    );
     return;
   }
 
