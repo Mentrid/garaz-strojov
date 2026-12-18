@@ -22,6 +22,85 @@ const TIER_TABS = [
   { id: 'large', label: '★★★ Veľké', shortLabel: '★★★ Veľké' },
 ];
 
+function TechnicalReticleBg({ tier = 'bronze', unlocked = true }) {
+  const strokeColor =
+    tier === 'diamond'
+      ? 'var(--tier-diamond)'
+      : tier === 'gold'
+        ? 'var(--tier-gold)'
+        : tier === 'silver'
+          ? 'var(--tier-silver)'
+          : 'var(--tier-bronze)';
+
+  return (
+    <svg
+      viewBox="0 0 360 360"
+      data-card-tech-reticle="true"
+      aria-hidden="true"
+      className={`w-[320px] h-[320px] sm:w-[350px] sm:h-[350px] pointer-events-none select-none ${
+        unlocked ? 'opacity-45' : 'opacity-20'
+      }`}
+      fill="none"
+    >
+      {/* Vonkajšia prerušovaná kalibračná kružnica */}
+      <g className="card-tech-reticle-ring">
+        <circle
+          cx="180"
+          cy="180"
+          r="154"
+          stroke={strokeColor}
+          strokeWidth="1"
+          strokeDasharray="6 10"
+          opacity="0.55"
+        />
+        <path
+          d="M180 18v12M180 330v12M18 180h12M330 180h12"
+          stroke={strokeColor}
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          opacity="0.75"
+        />
+      </g>
+
+      {/* Vnútorný presný technický okruh */}
+      <g className="card-tech-reticle-ring--reverse">
+        <circle
+          cx="180"
+          cy="180"
+          r="124"
+          stroke={strokeColor}
+          strokeWidth="0.9"
+          strokeDasharray="24 12 4 12"
+          opacity="0.45"
+        />
+        <circle
+          cx="180"
+          cy="180"
+          r="92"
+          stroke={strokeColor}
+          strokeWidth="0.75"
+          opacity="0.3"
+        />
+      </g>
+
+      {/* Jemné krížové osi a rohové zameriavače */}
+      <path
+        d="M36 180h52M272 180h52M180 36v38M180 286v38"
+        stroke={strokeColor}
+        strokeWidth="0.85"
+        opacity="0.35"
+      />
+      <path
+        d="M78 70h16M78 70v16M282 70h-16M282 70v16M78 290h16M78 290v-16M282 290h-16M282 290v-16"
+        stroke={strokeColor}
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        opacity="0.6"
+      />
+    </svg>
+  );
+}
+
 export default function CardsView({
   machines = [],
   fullAlbumUnlocked = undefined,
@@ -119,17 +198,21 @@ export default function CardsView({
   const selectedStatusPillClass =
     !selectedItem?.unlocked || isSelectedVaultLocked
       ? 'card-status-pill--locked'
-      : selectedTier === 'gold'
-        ? 'card-status-pill--gold-unlocked'
-        : selectedTier === 'silver'
-          ? 'card-status-pill--silver-unlocked'
-          : 'card-status-pill--bronze-unlocked';
+      : selectedTier === 'diamond'
+        ? 'card-status-pill--diamond-unlocked'
+        : selectedTier === 'gold'
+          ? 'card-status-pill--gold-unlocked'
+          : selectedTier === 'silver'
+            ? 'card-status-pill--silver-unlocked'
+            : 'card-status-pill--bronze-unlocked';
   const selectedPodiumGlowClass =
-    selectedTier === 'gold'
-      ? 'card-podium-glow--gold'
-      : selectedTier === 'silver'
-        ? 'card-podium-glow--silver'
-        : 'card-podium-glow--bronze';
+    selectedTier === 'diamond'
+      ? 'card-podium-glow--diamond'
+      : selectedTier === 'gold'
+        ? 'card-podium-glow--gold'
+        : selectedTier === 'silver'
+          ? 'card-podium-glow--silver'
+          : 'card-podium-glow--bronze';
   const selectedDomainMeta = selectedItem?.card?.domain
     ? CARD_DOMAINS[selectedItem.card.domain] || null
     : null;
@@ -140,26 +223,26 @@ export default function CardsView({
       data-cards-view="true"
       className="flex-1 min-h-0 flex flex-col overflow-hidden"
     >
-      {/* Horná lišta s tlačidlom Späť, celkovým počítadlom (57 kariet) a filtrami */}
+      {/* Horná lišta s tlačidlom Späť, celkovým počítadlom (57 kariet) a kovovými filtrami */}
       <div className="px-4 pt-2.5 pb-2 flex flex-col gap-2 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <button
             id="btn-cards-back"
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface/90 border border-highest/80 text-[0.82rem] font-extrabold text-ink shadow-sm cursor-pointer active:translate-y-[1px]"
+            className="pill-filter font-hangar-heading inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[0.82rem] font-bold cursor-pointer active:translate-y-[1px]"
           >
             <span aria-hidden="true">←</span>
             <span>Garáž</span>
           </button>
 
           <div className="flex items-center gap-2 min-w-0">
-            <h2 className="m-0 text-[1.02rem] font-black text-heading truncate">
+            <h2 className="m-0 font-hangar-heading text-[1.06rem] font-bold tracking-[0.02em] text-heading truncate">
               Karty strojov
             </h2>
             <span
               data-cards-unlocked-counter="true"
-              className="font-tech-num px-2.5 py-0.5 rounded-full bg-[#3A2E25] border border-[#E5C170]/85 text-[0.75rem] font-black text-[#FFF6E0] shadow-sm shrink-0"
+              className="bg-[#3A2E25] text-[#FFF6E0] border border-[#F2B644]/85 font-hangar-num font-tech-num tabular-nums px-2.5 py-0.5 rounded-full text-[0.75rem] font-bold shadow-sm shrink-0"
             >
               {previewAllUnlocked
                 ? summary.totalCount
@@ -169,7 +252,7 @@ export default function CardsView({
           </div>
         </div>
 
-        {/* Filtre veľkostných tried: Všetky / ★ Malé / ★★ Stredné / ★★★ Veľké */}
+        {/* Filtre veľkostných tried: kovové pill tlačidlá */}
         <div
           role="tablist"
           aria-label="Veľkostné triedy kariet"
@@ -187,18 +270,16 @@ export default function CardsView({
                 aria-selected={active}
                 data-cards-tab={tab.id}
                 onClick={() => setActiveTierTab(tab.id)}
-                className={`px-1.5 py-1.5 rounded-[12px] text-center border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#3A2E25] text-[#FFF6E0] border-[#E5C170] shadow-sm'
-                    : 'bg-surface/85 text-ink border-highest/80'
+                className={`px-1.5 py-1.5 rounded-[14px] text-center cursor-pointer ${
+                  active ? 'pill-filter-active' : 'pill-filter'
                 }`}
               >
-                <div className="text-[0.68rem] font-black leading-tight truncate">
+                <div className="font-hangar-heading text-[0.68rem] font-bold leading-tight truncate">
                   {tab.shortLabel}
                 </div>
                 <div
-                  className={`font-tech-num text-[0.62rem] font-bold mt-0.5 ${
-                    active ? 'text-[#f3d89b]' : 'text-muted'
+                  className={`font-hangar-num font-tech-num tabular-nums text-[0.62rem] font-bold mt-0.5 ${
+                    active ? 'text-[#F5C451]' : 'text-muted'
                   }`}
                 >
                   {previewAllUnlocked ? c.total : c.unlocked}/{c.total}
@@ -213,16 +294,16 @@ export default function CardsView({
           role="group"
           aria-label="Režim zobrazenia kariet"
           data-cards-preview-toggle="true"
-          className="grid grid-cols-2 gap-1 p-1 rounded-[16px] bg-surface/85 border border-highest/80 shadow-sm"
+          className="glass-panel grid grid-cols-2 gap-1 p-1 rounded-[16px]"
         >
           <button
             type="button"
             aria-pressed={!previewAllUnlocked}
             onClick={() => setPreviewAllUnlocked(false)}
-            className={`px-2.5 py-1.5 rounded-[12px] text-[0.74rem] font-black transition-colors cursor-pointer ${
+            className={`font-hangar-heading px-2.5 py-1.5 rounded-[12px] text-[0.74rem] font-bold transition-colors cursor-pointer ${
               !previewAllUnlocked
-                ? 'bg-[#f5ecd9] text-[#3A2E25] shadow-sm border border-[#d6b779]'
-                : 'text-muted hover:text-ink'
+                ? 'pill-filter-active'
+                : 'text-muted hover:text-ink bg-transparent border border-transparent'
             }`}
           >
             Moja garáž ({summary.unlockedTotalCount})
@@ -231,10 +312,10 @@ export default function CardsView({
             type="button"
             aria-pressed={previewAllUnlocked}
             onClick={() => setPreviewAllUnlocked(true)}
-            className={`px-2.5 py-1.5 rounded-[12px] text-[0.74rem] font-black transition-colors cursor-pointer ${
+            className={`font-hangar-heading px-2.5 py-1.5 rounded-[12px] text-[0.74rem] font-bold transition-colors cursor-pointer ${
               previewAllUnlocked
-                ? 'bg-[#f5ecd9] text-[#3A2E25] shadow-sm border border-[#d6b779]'
-                : 'text-muted hover:text-ink'
+                ? 'pill-filter-active'
+                : 'text-muted hover:text-ink bg-transparent border border-transparent'
             }`}
           >
             Náhľad všetkých odomknutých
@@ -247,14 +328,14 @@ export default function CardsView({
         {!previewAllUnlocked && !resolvedFullAlbum && summary.vaultLockedCount > 0 && (
           <div
             data-cards-vault-banner="true"
-            className="mb-3 rounded-[16px] bg-[#3A2E25]/92 border border-[#E5C170]/75 px-3.5 py-2.5 flex items-center justify-between gap-2.5 shadow-sm"
+            className="glass-panel mb-3 rounded-[16px] border-[#F2B644]/55 px-3.5 py-2.5 flex items-center justify-between gap-2.5"
           >
             <div className="flex items-center gap-2 min-w-0">
               <span aria-hidden="true" className="text-[1rem] shrink-0">
                 🔒
               </span>
               <div className="min-w-0">
-                <div className="text-[0.78rem] font-black text-[#FFF6E0] leading-tight">
+                <div className="font-hangar-heading text-[0.8rem] font-bold text-[#F5C451] leading-tight">
                   V trezore čaká {summary.vaultLockedCount}{' '}
                   {summary.vaultLockedCount === 1
                     ? 'karta'
@@ -262,7 +343,7 @@ export default function CardsView({
                       ? 'karty'
                       : 'kariet'}
                 </div>
-                <div className="text-[0.68rem] font-semibold text-[#f3d89b]/90 leading-snug">
+                <div className="text-[0.68rem] font-medium text-muted leading-snug">
                   Prvých {summary.freeCardsLimit} získaných kariet máš zadarmo. Ťukni na kartu v trezore pre viac info.
                 </div>
               </div>
@@ -273,21 +354,21 @@ export default function CardsView({
         {visibleCards.length === 0 ? (
           <div
             data-cards-empty-state="true"
-            className="mt-4 rounded-[22px] bg-[#f8ecd2]/95 border-2 border-[#d6b779] px-5 py-7 text-center shadow-lg flex flex-col items-center gap-3"
+            className="glass-panel mt-4 rounded-[22px] border-[#F2B644]/35 px-5 py-7 text-center flex flex-col items-center gap-3"
           >
-            <div className="w-14 h-14 rounded-full bg-[#3A2E25] border-2 border-[#E5C170] flex items-center justify-center text-[1.6rem] shadow-md">
+            <div className="w-14 h-14 rounded-full telemetry-bar border-[#F2B644]/60 flex items-center justify-center text-[1.6rem] shadow-md">
               🚜
             </div>
-            <h3 className="m-0 text-[1.02rem] font-black text-[#3A2E25]">
+            <h3 className="m-0 font-hangar-heading text-[1.06rem] font-bold text-heading">
               Zatiaľ nemáš žiadnu kartu v tejto triede
             </h3>
-            <p className="m-0 text-[0.8rem] font-semibold text-[#574536] leading-[1.45] max-w-[290px]">
+            <p className="m-0 text-[0.8rem] font-medium text-muted leading-[1.48] max-w-[290px]">
               Odfoť skutočné stroje do garáže — každá kategória má 3 úrovne kariet podľa veľkosti: bronzovú ★, striebornú ★★ a zlatú ★★★.
             </p>
             <button
               type="button"
               onClick={onBack}
-              className="mt-1 px-4 py-2 rounded-full bg-[#3A2E25] border border-[#E5C170] text-[#FFF6E0] text-[0.78rem] font-black shadow-sm cursor-pointer active:translate-y-[1px]"
+              className="btn-amber-primary font-hangar-heading mt-1 px-5 py-2 rounded-full text-[0.8rem] font-bold uppercase tracking-[0.04em] cursor-pointer"
             >
               Späť do Garáže
             </button>
@@ -327,20 +408,20 @@ export default function CardsView({
             <section
               aria-label="Súpravy strojov (Set Bonusy)"
               data-cards-set-bonuses="true"
-              className="mt-5 rounded-[22px] bg-surface/88 border border-highest/80 p-3.5 flex flex-col gap-3 shadow-sm"
+              className="glass-panel mt-5 rounded-[22px] p-3.5 flex flex-col gap-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <h3 className="m-0 font-tech-card text-[0.98rem] font-bold uppercase tracking-[0.03em] text-heading leading-tight">
+                  <h3 className="m-0 font-hangar-heading font-tech-card text-[0.98rem] font-bold uppercase tracking-[0.03em] text-heading leading-tight">
                     Súpravy strojov (Set Bonusy)
                   </h3>
-                  <p className="m-0 mt-0.5 text-[0.7rem] font-semibold text-muted leading-snug">
+                  <p className="m-0 mt-0.5 text-[0.7rem] font-medium text-muted leading-snug">
                     Skompletizuj trojicu veľkostí (1★ + 2★ + 3★) alebo celú pracovnú doménu a odomkni kovový odznak.
                   </p>
                 </div>
                 <span
                   data-set-bonuses-counter="true"
-                  className="font-tech-num px-2.5 py-0.5 rounded-full bg-[#3A2E25] border border-[#E5C170]/85 text-[0.72rem] font-black text-[#FFF6E0] shrink-0"
+                  className="telemetry-bar font-hangar-num font-tech-num tabular-nums px-2.5 py-0.5 rounded-full border-[#F2B644]/55 text-[0.72rem] font-bold text-[#F5C451] shrink-0"
                 >
                   {unlockedTotalBadges} / {bonuses.totalBonusesCount}
                 </span>
@@ -349,10 +430,10 @@ export default function CardsView({
               {/* 1. Trojice veľkostí rovnakého stroja (1★ + 2★ + 3★) */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[0.68rem] font-black uppercase tracking-[0.05em] text-muted">
+                  <span className="font-hangar-heading text-[0.68rem] font-semibold uppercase tracking-[0.06em] text-muted">
                     Trojice strojov (1★ + 2★ + 3★)
                   </span>
-                  <span className="font-tech-num text-[0.68rem] font-bold text-muted">
+                  <span className="font-hangar-num font-tech-num tabular-nums text-[0.68rem] font-bold text-muted">
                     {previewAllUnlocked
                       ? bonuses.totalTriosCount
                       : bonuses.unlockedTriosCount}
@@ -384,29 +465,29 @@ export default function CardsView({
                           aria-hidden="true"
                           className={`w-8 h-8 rounded-full flex items-center justify-center text-[0.95rem] shrink-0 border ${
                             isBadgeUnlocked
-                              ? 'bg-[#F5D372]/25 border-[#F5D372]/80 shadow-sm'
+                              ? 'bg-[#F5C451]/20 border-[#F5C451]/75 shadow-sm'
                               : 'bg-app/60 border-highest/70 grayscale opacity-75'
                           }`}
                         >
                           {trio.emoji}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="font-tech-card text-[0.78rem] font-bold uppercase tracking-[0.02em] leading-tight truncate">
+                          <div className="font-hangar-heading text-[0.76rem] font-bold uppercase tracking-[0.02em] leading-tight truncate">
                             {trio.categoryTitle}
                           </div>
                           <div className="mt-0.5 flex items-center justify-between gap-1">
-                            <span className="text-[0.62rem] font-extrabold tracking-[0.03em] opacity-90">
-                              <span className={previewAllUnlocked || trio.tiers.small ? 'text-[#DF9F76]' : 'opacity-35'}>
+                            <span className="text-[0.62rem] font-bold tracking-[0.03em] opacity-90">
+                              <span className={previewAllUnlocked || trio.tiers.small ? 'text-[#C87D55]' : 'opacity-35'}>
                                 1★
                               </span>{' '}
-                              <span className={previewAllUnlocked || trio.tiers.medium ? 'text-[#D6DFEB]' : 'opacity-35'}>
+                              <span className={previewAllUnlocked || trio.tiers.medium ? 'text-[#9FB0C2]' : 'opacity-35'}>
                                 2★
                               </span>{' '}
-                              <span className={previewAllUnlocked || trio.tiers.large ? 'text-[#F5D372]' : 'opacity-35'}>
+                              <span className={previewAllUnlocked || trio.tiers.large ? 'text-[#F5C451]' : 'opacity-35'}>
                                 3★
                               </span>
                             </span>
-                            <span className="font-tech-num text-[0.64rem] font-black opacity-90">
+                            <span className="font-hangar-num font-tech-num tabular-nums text-[0.64rem] font-bold opacity-90">
                               {isBadgeUnlocked ? '✓' : `${countShown}/3`}
                             </span>
                           </div>
@@ -421,7 +502,7 @@ export default function CardsView({
                     type="button"
                     data-toggle-all-trios="true"
                     onClick={() => setShowAllTrioBonuses(true)}
-                    className="self-start text-[0.7rem] font-extrabold text-brand-yellow hover:underline cursor-pointer bg-transparent border-0 p-0"
+                    className="self-start font-hangar-heading text-[0.72rem] font-bold text-[#F2B644] hover:underline cursor-pointer bg-transparent border-0 p-0"
                   >
                     Zobraziť všetkých {bonuses.totalTriosCount} trojíc strojov →
                   </button>
@@ -431,7 +512,7 @@ export default function CardsView({
                     type="button"
                     data-toggle-all-trios="true"
                     onClick={() => setShowAllTrioBonuses(false)}
-                    className="self-start text-[0.7rem] font-extrabold text-muted hover:text-ink cursor-pointer bg-transparent border-0 p-0"
+                    className="self-start font-hangar-heading text-[0.72rem] font-bold text-muted hover:text-ink cursor-pointer bg-transparent border-0 p-0"
                   >
                     Zbaliť nezačaté trojice ↑
                   </button>
@@ -439,12 +520,12 @@ export default function CardsView({
               </div>
 
               {/* 2. Celé pracovné domény (9 domén) */}
-              <div className="flex flex-col gap-2 pt-1 border-t border-highest/50">
+              <div className="flex flex-col gap-2 pt-2 border-t border-highest/45">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[0.68rem] font-black uppercase tracking-[0.05em] text-muted">
+                  <span className="font-hangar-heading text-[0.68rem] font-semibold uppercase tracking-[0.06em] text-muted">
                     Pracovné domény
                   </span>
-                  <span className="font-tech-num text-[0.68rem] font-bold text-muted">
+                  <span className="font-hangar-num font-tech-num tabular-nums text-[0.68rem] font-bold text-muted">
                     {previewAllUnlocked
                       ? bonuses.totalDomainsCount
                       : bonuses.unlockedDomainsCount}
@@ -476,7 +557,7 @@ export default function CardsView({
                           aria-hidden="true"
                           className={`w-8 h-8 rounded-full p-1.5 flex items-center justify-center shrink-0 border ${
                             isBadgeUnlocked
-                              ? 'bg-[#D6DFEB]/20 border-[#D6DFEB]/80 text-[#F5D372] shadow-sm'
+                              ? 'bg-[#9FB0C2]/20 border-[#9FB0C2]/75 text-[#F5C451] shadow-sm'
                               : 'bg-app/60 border-highest/70 text-muted opacity-75'
                           }`}
                         >
@@ -486,14 +567,14 @@ export default function CardsView({
                           />
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="font-tech-card text-[0.76rem] font-bold uppercase tracking-[0.02em] leading-tight truncate">
+                          <div className="font-hangar-heading text-[0.74rem] font-bold uppercase tracking-[0.02em] leading-tight truncate">
                             {dom.name}
                           </div>
                           <div className="mt-0.5 flex items-center justify-between gap-1">
-                            <span className="text-[0.62rem] font-bold opacity-80 truncate">
+                            <span className="text-[0.62rem] font-medium opacity-80 truncate">
                               {isBadgeUnlocked ? 'Kovový odznak' : 'Doména'}
                             </span>
-                            <span className="font-tech-num text-[0.64rem] font-black shrink-0">
+                            <span className="font-hangar-num font-tech-num tabular-nums text-[0.64rem] font-bold shrink-0">
                               {countShown}/{dom.totalCount}
                             </span>
                           </div>
@@ -508,7 +589,7 @@ export default function CardsView({
         })()}
       </div>
 
-      {/* Detail zväčšenej karty */}
+      {/* Detail zväčšenej karty — Trezorový modal s technickým zameriavačom a telemetriou */}
       {selectedItem && (
         <div
           role="dialog"
@@ -516,25 +597,25 @@ export default function CardsView({
           aria-label={`Detail karty ${selectedItem.card.categoryTitle || selectedItem.card.name}`}
           data-card-detail-modal="true"
           onClick={closeCardModal}
-          className="absolute inset-0 z-50 bg-black/75 backdrop-blur-[4px] p-3 sm:p-4 flex items-center justify-center"
+          className="absolute inset-0 z-50 bg-[#070B11]/82 backdrop-blur-[8px] p-3 sm:p-4 flex items-center justify-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[392px] max-h-[92dvh] rounded-[26px] bg-surface border border-highest/90 shadow-2xl flex flex-col overflow-hidden"
+            className="glass-panel w-full max-w-[392px] max-h-[92dvh] rounded-[26px] border-[#F2B644]/25 shadow-2xl flex flex-col overflow-hidden"
           >
             {/* 1. Pevná hlavička modalu */}
             <div
               data-card-modal-header="true"
-              className="shrink-0 px-4 pt-4 pb-3 border-b border-highest/50 flex items-start justify-between gap-2.5"
+              className="shrink-0 px-4 pt-4 pb-3 border-b border-highest/45 flex items-start justify-between gap-2.5"
             >
               <div className="min-w-0 flex-1">
-                <h3 className="m-0 font-tech-card text-[1.16rem] font-bold uppercase tracking-[0.02em] text-heading leading-tight truncate">
+                <h3 className="m-0 font-hangar-heading font-tech-card text-[1.16rem] font-bold uppercase tracking-[0.03em] text-heading leading-tight truncate">
                   {selectedItem.card.categoryTitle || selectedItem.card.name}
                 </h3>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <span
                     data-card-status-pill="true"
-                    className={`${selectedStatusPillClass} px-2.5 py-0.5 rounded-full text-[0.68rem] font-extrabold tracking-[0.01em] inline-flex items-center shrink-0`}
+                    className={`${selectedStatusPillClass} px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold tracking-[0.02em] inline-flex items-center shrink-0`}
                   >
                     {RARITY_LABELS[selectedTier] || '★ Bronzová'} •{' '}
                     {isSelectedVaultLocked
@@ -546,7 +627,7 @@ export default function CardsView({
 
                   <span
                     data-bronze-garage-count="true"
-                    className="bronze-garage-count-pill font-tech-num px-2.5 py-0.5 rounded-full text-[0.68rem] font-extrabold inline-flex items-center shrink-0"
+                    className="bronze-garage-count-pill font-hangar-num font-tech-num tabular-nums px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold inline-flex items-center shrink-0"
                   >
                     {matchedGarageCount > 0
                       ? `V garáži: ${matchedGarageCount}×`
@@ -556,11 +637,11 @@ export default function CardsView({
                   {selectedItem.card.setName && (
                     <span
                       data-card-set-pill="true"
-                      className="bronze-garage-count-pill px-2.5 py-0.5 rounded-full text-[0.66rem] font-bold inline-flex items-center gap-1 shrink-0"
+                      className="bronze-garage-count-pill px-2.5 py-0.5 rounded-full text-[0.66rem] font-semibold inline-flex items-center gap-1 shrink-0"
                     >
                       <span>{selectedItem.card.setName}</span>
                       {selectedSetInfo && (
-                        <span className="font-tech-num opacity-80">
+                        <span className="font-hangar-num tabular-nums opacity-85">
                           {selectedSetInfo.unlockedCount}/{selectedSetInfo.totalCount}
                         </span>
                       )}
@@ -573,7 +654,7 @@ export default function CardsView({
                 type="button"
                 onClick={closeCardModal}
                 aria-label="Zavrieť detail karty"
-                className="bento-header-btn w-8 h-8 rounded-full font-black text-[1.05rem] leading-none inline-flex items-center justify-center cursor-pointer shrink-0"
+                className="bento-header-btn w-8 h-8 rounded-full font-bold text-[1.05rem] leading-none inline-flex items-center justify-center cursor-pointer shrink-0"
               >
                 ×
               </button>
@@ -601,14 +682,9 @@ export default function CardsView({
                         : 'card-podium-glow--locked'
                     }`}
                   />
-                  <span
-                    className={`card-podium-rays ${
-                      selectedTier === 'silver' ? 'card-podium-rays--silver' : ''
-                    } ${
-                      selectedItem.unlocked || previewAllUnlocked
-                        ? ''
-                        : 'card-podium-rays--locked'
-                    }`}
+                  <TechnicalReticleBg
+                    tier={selectedTier}
+                    unlocked={Boolean(selectedItem.unlocked || previewAllUnlocked)}
                   />
                 </div>
 
@@ -633,51 +709,87 @@ export default function CardsView({
               {isSelectedVaultLocked && (
                 <div
                   data-card-vault-modal="true"
-                  className="shrink-0 rounded-[20px] bg-amber-400/12 border-2 border-amber-400/50 p-3.5 flex flex-col gap-2"
+                  className="glass-panel shrink-0 rounded-[20px] border-[#F2B644]/55 p-3.5 flex flex-col gap-2"
                 >
                   <div className="flex items-center gap-2">
                     <span aria-hidden="true" className="text-[1.15rem]">
                       🔒
                     </span>
-                    <div className="text-[0.88rem] font-black text-heading leading-tight">
+                    <div className="font-hangar-heading text-[0.9rem] font-bold text-[#F5C451] leading-tight">
                       Karta je ulovená a čaká v trezore!
                     </div>
                   </div>
-                  <p className="m-0 text-[0.78rem] font-semibold text-ink/90 leading-[1.42]">
+                  <p className="m-0 text-[0.78rem] font-medium text-ink/90 leading-[1.45]">
                     Prvých <strong>{summary.freeCardsLimit} získaných kariet</strong> máš zadarmo. Odomknutím plného albumu získaš okamžitý prístup ku všetkým <strong>{summary.totalCount} zberateľským kartám</strong> bez limitu:
                   </p>
-                  <ul className="m-0 pl-4 flex flex-col gap-1 text-[0.74rem] font-bold text-ink/90 leading-[1.35]">
+                  <ul className="m-0 pl-4 flex flex-col gap-1 text-[0.74rem] font-semibold text-ink/90 leading-[1.38]">
                     <li>Všetkých {MACHINE_TYPE_SPECS.length} druhov strojov v 3 veľkostných triedach (1★, 2★, 3★)</li>
                     <li>Všetky karty z tvojho trezoru ({summary.vaultLockedCount}×) sa hneď odomknú</li>
                     <li>Kompletných 7 pracovných súprav a neobmedzený zberateľský postup</li>
                   </ul>
-                  <p className="m-0 text-[0.7rem] font-bold text-muted">
+                  <p className="m-0 text-[0.7rem] font-medium text-muted">
                     Tip pre testovanie: plný album vieš prepnúť v Rodičovských nastaveniach.
                   </p>
                 </div>
               )}
 
-              {/* Podnadpis, technický parameter a doména */}
-              <div className="shrink-0 flex flex-col items-center gap-2 text-center">
-                <p className="m-0 text-[0.82rem] font-semibold text-ink/90 leading-[1.38] max-w-[320px]">
-                  {selectedItem.card.description}
-                </p>
-
-                <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {/* Sklenený panel telemetrie a vlastností pod kartou */}
+              <div
+                data-card-telemetry-panel="true"
+                className="telemetry-bar shrink-0 rounded-[18px] p-3 flex flex-col gap-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-hangar-heading text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-muted">
+                    Telemetria & špecifikácia
+                  </span>
                   {selectedItem.card.specBadge && (
-                    <span className="bronze-unlock-pill font-tech-card uppercase px-3 py-1 rounded-full text-[0.7rem] font-bold tracking-[0.03em] inline-flex items-center gap-1.5">
-                      <span>{selectedItem.card.specBadge}</span>
+                    <span className="bronze-unlock-pill font-hangar-heading uppercase px-2.5 py-0.5 rounded-full text-[0.66rem] font-bold tracking-[0.04em] inline-flex items-center">
+                      {selectedItem.card.specBadge}
                     </span>
                   )}
-                  {selectedDomainMeta && (
-                    <span className="bronze-garage-count-pill px-2.5 py-1 rounded-full text-[0.68rem] font-bold inline-flex items-center gap-1.5">
-                      <DomainPolarityIcon
-                        domain={selectedDomainMeta.id}
-                        className="w-3.5 h-3.5 shrink-0"
-                      />
-                      <span>{selectedDomainMeta.label}</span>
+                </div>
+
+                {selectedItem.card.description && (
+                  <p className="m-0 text-[0.8rem] font-medium text-ink/92 leading-[1.42]">
+                    {selectedItem.card.description}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-highest/40">
+                  <div className="rounded-[12px] bg-app/50 border border-highest/35 px-2 py-1.5 flex flex-col gap-0.5">
+                    <span className="text-[0.6rem] font-semibold uppercase tracking-[0.05em] text-muted">
+                      Trieda
                     </span>
-                  )}
+                    <span className="font-hangar-heading text-[0.72rem] font-bold text-heading truncate">
+                      {RARITY_LABELS[selectedTier] || '★ Bronzová'}
+                    </span>
+                  </div>
+
+                  <div className="rounded-[12px] bg-app/50 border border-highest/35 px-2 py-1.5 flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[0.6rem] font-semibold uppercase tracking-[0.05em] text-muted">
+                      Doména
+                    </span>
+                    <span className="font-hangar-heading text-[0.72rem] font-bold text-heading inline-flex items-center gap-1 min-w-0">
+                      {selectedDomainMeta && (
+                        <DomainPolarityIcon
+                          domain={selectedDomainMeta.id}
+                          className="w-3.5 h-3.5 shrink-0 text-[#F2B644]"
+                        />
+                      )}
+                      <span className="truncate">
+                        {selectedDomainMeta ? selectedDomainMeta.label : 'Stroj'}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="rounded-[12px] bg-app/50 border border-highest/35 px-2 py-1.5 flex flex-col gap-0.5">
+                    <span className="text-[0.6rem] font-semibold uppercase tracking-[0.05em] text-muted">
+                      Úlovky
+                    </span>
+                    <span className="font-hangar-num tabular-nums text-[0.74rem] font-bold text-[#F5C451]">
+                      {matchedGarageCount}× v garáži
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -688,7 +800,7 @@ export default function CardsView({
               >
                 {selectedItem.card.howItHelps && (
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-[0.72rem] font-black uppercase tracking-[0.05em] text-muted px-0.5">
+                    <span className="font-hangar-heading text-[0.72rem] font-bold uppercase tracking-[0.06em] text-muted px-0.5">
                       Ako pomáha a čo dokáže
                     </span>
                     <div
@@ -704,7 +816,7 @@ export default function CardsView({
                           className="w-5 h-5"
                         />
                       </span>
-                      <p className="m-0 text-[0.82rem] font-semibold leading-[1.48] flex-1">
+                      <p className="m-0 text-[0.82rem] font-medium leading-[1.48] flex-1">
                         {selectedItem.card.howItHelps}
                       </p>
                     </div>
@@ -714,7 +826,7 @@ export default function CardsView({
                 {Array.isArray(selectedItem.card.capabilities) &&
                   selectedItem.card.capabilities.length > 0 && (
                     <div className="flex flex-col gap-2">
-                      <span className="text-[0.72rem] font-black uppercase tracking-[0.05em] text-muted px-0.5">
+                      <span className="font-hangar-heading text-[0.72rem] font-bold uppercase tracking-[0.06em] text-muted px-0.5">
                         Čo dokáže
                       </span>
                       <ul
@@ -739,7 +851,7 @@ export default function CardsView({
                                   className="w-[18px] h-[18px]"
                                 />
                               </span>
-                              <span className="text-[0.79rem] font-bold leading-[1.36] flex-1">
+                              <span className="text-[0.79rem] font-semibold leading-[1.38] flex-1">
                                 {capability}
                               </span>
                             </li>
@@ -756,7 +868,7 @@ export default function CardsView({
                 className="shrink-0 flex flex-col gap-2"
               >
                 <div className="flex items-center justify-between gap-2 px-0.5">
-                  <span className="text-[0.72rem] font-black uppercase tracking-[0.05em] text-muted">
+                  <span className="font-hangar-heading text-[0.72rem] font-bold uppercase tracking-[0.06em] text-muted">
                     Ulovené stroje v garáži ({matchedGarageCount})
                   </span>
                 </div>
@@ -769,7 +881,7 @@ export default function CardsView({
                         <div
                           key={m.id}
                           data-caught-card-machine={m.id}
-                          className="rounded-[14px] bg-app/90 border border-highest/75 p-2 flex items-center gap-2.5"
+                          className="telemetry-bar rounded-[14px] p-2 flex items-center gap-2.5"
                         >
                           {thumb ? (
                             <img
@@ -783,10 +895,10 @@ export default function CardsView({
                             </div>
                           )}
                           <div className="min-w-0 flex-1">
-                            <div className="text-[0.82rem] font-black text-ink truncate">
+                            <div className="font-hangar-heading text-[0.84rem] font-bold text-ink truncate">
                               {m.exactName || m.name || 'Stroj'}
                             </div>
-                            <div className="text-[0.68rem] font-semibold text-muted truncate">
+                            <div className="text-[0.68rem] font-medium text-muted truncate">
                               {m.weight ? `${m.weight} • ` : ''}
                               {m.category}
                             </div>
@@ -796,7 +908,7 @@ export default function CardsView({
                     })}
                   </div>
                 ) : (
-                  <div className="rounded-[14px] bg-elevated/70 border border-dashed border-highest/80 px-3 py-2.5 text-[0.74rem] font-semibold text-muted text-center leading-[1.4]">
+                  <div className="telemetry-bar rounded-[14px] border-dashed px-3 py-2.5 text-[0.74rem] font-medium text-muted text-center leading-[1.42]">
                     Odfoť stroj kategórie{' '}
                     <strong className="text-ink">
                       {selectedItem.card.categoryTitle}
@@ -807,15 +919,15 @@ export default function CardsView({
               </div>
             </div>
 
-            {/* 3. Pevná spodná lišta s tlačidlom Zavrieť */}
+            {/* 3. Pevná spodná lišta so zaobleným jantárovým primárnym tlačidlom */}
             <div
               data-card-modal-footer="true"
-              className="shrink-0 px-4 pt-2.5 pb-4 border-t border-highest/50"
+              className="shrink-0 px-4 pt-2.5 pb-4 border-t border-highest/45"
             >
               <button
                 type="button"
                 onClick={closeCardModal}
-                className="bento-modal-close-pill w-full py-2.5 rounded-full text-[0.88rem] font-black cursor-pointer"
+                className="bento-modal-close-pill btn-amber-primary font-hangar-heading w-full py-2.5 rounded-full text-[0.9rem] font-bold uppercase tracking-[0.04em] cursor-pointer"
               >
                 Zavrieť
               </button>

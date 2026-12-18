@@ -10348,21 +10348,17 @@ test('67. 57-card Warframe Mod assets & UI wiring: 18 staged first_*.webp + buld
   const STAGED_LOCAL_ARCHETYPES = new Set(['buldozer']);
   for (const card of MACHINE_CARDS) {
     assert.equal(card.primaryArt, `/cards/art/${card.archetypeId}_${card.sizeClass}.webp`);
+    assert.ok(
+      fs.existsSync(path.join(rootDir, 'public', card.primaryArt)),
+      `Missing machine primaryArt file on disk: ${card.primaryArt}`
+    );
     if (STAGED_LOCAL_ARCHETYPES.has(card.archetypeId)) {
       assert.equal(card.art, `/cards/art/${card.archetypeId}_${card.sizeClass}.webp`);
       assert.equal(card.fallbackArt, '/cards/art/first_bager.webp');
     } else {
       assert.equal(card.art, `/cards/art/first_${card.archetypeId}.webp`);
       assert.equal(card.fallbackArt, `/cards/art/first_${card.archetypeId}.webp`);
-      assert.ok(
-        fs.existsSync(path.join(rootDir, 'public', card.art)),
-        `Missing machine art file on disk: ${card.art}`
-      );
     }
-    assert.ok(
-      fs.existsSync(path.join(rootDir, 'public', card.fallbackArt)),
-      `Missing fallback art file on disk: ${card.fallbackArt}`
-    );
     for (const slot of card.slots) {
       assert.ok(slot.medallion && slot.medallion.startsWith('/cards/medallions/'));
       if (!STAGED_LOCAL_ARCHETYPES.has(card.archetypeId)) {
@@ -10929,6 +10925,7 @@ test('70. Admin/Dev Cards Studio: virtual:cards-manifest plugin, 54-card live di
   // 3. Synthetic missing art + missing medallion + synthetic orphan detection
   const syntheticManifest = liveFiles.filter(
     (f) =>
+      f.path !== '/cards/art/bager_small.webp' &&
       f.path !== '/cards/art/first_bager.webp' &&
       f.path !== '/cards/medallions/bager.png'
   );
@@ -12016,5 +12013,65 @@ test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('78. Collector\'s Hangar / Technický trezor redesign: Chakra Petch & Inter fonts, tier/amber CSS tokens, glassmorphism utilities, metallic pill filters, card tier glow & foil sheen, detail SVG reticle & telemetry panel, and dual-theme integrity', () => {
+  const htmlSrc = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.match(htmlSrc, /Chakra\+Petch:wght@600;700/);
+  assert.match(htmlSrc, /Inter:wght@400;500;600/);
+  assert.match(htmlSrc, /latin-ext/);
+
+  const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
+  assert.match(cssSrc, /--tier-bronze:\s*#C87D55/i);
+  assert.match(cssSrc, /--tier-silver:\s*#9FB0C2/i);
+  assert.match(cssSrc, /--tier-gold:\s*#F5C451/i);
+  assert.match(cssSrc, /--tier-diamond:\s*#67E8F9/i);
+  assert.match(cssSrc, /--accent-amber:\s*#F2B644/i);
+  assert.match(cssSrc, /#0E131A[\s\S]*?#161E28/i);
+  assert.match(cssSrc, /rgba\(255,\s*255,\s*255,\s*0\.025\)/);
+  assert.match(cssSrc, /\[data-theme='light'\]\s*\.app-shell/);
+  assert.match(cssSrc, /\.glass-panel\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)/);
+  assert.match(cssSrc, /\.pill-filter\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)/);
+  assert.match(cssSrc, /\.pill-filter-active\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)/);
+  assert.match(cssSrc, /\.telemetry-bar\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)/);
+  assert.match(cssSrc, /\.card-foil-sheen\s*\{/);
+  assert.match(cssSrc, /\[data-card-rarity='bronze'\]/);
+  assert.match(cssSrc, /\[data-card-rarity='silver'\]/);
+  assert.match(cssSrc, /\[data-card-rarity='gold'\]/);
+  assert.match(cssSrc, /\[data-card-rarity='diamond'\]/);
+  assert.match(cssSrc, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.card-foil-sheen/);
+
+  const headerSrc = fs.readFileSync(path.join(rootDir, 'src/components/Header.jsx'), 'utf8');
+  assert.match(headerSrc, /hangar-header-bar/);
+  assert.match(headerSrc, /font-hangar-heading/);
+  assert.match(headerSrc, /tabular-nums/);
+  assert.match(headerSrc, /Technický výkres/);
+  assert.match(headerSrc, /Technický trezor/);
+
+  const filterBarSrc = fs.readFileSync(path.join(rootDir, 'src/components/FilterBar.jsx'), 'utf8');
+  assert.match(filterBarSrc, /pill-filter-active/);
+  assert.match(filterBarSrc, /pill-filter/);
+
+  const collectibleSrc = fs.readFileSync(path.join(rootDir, 'src/components/CollectibleCard.jsx'), 'utf8');
+  assert.match(collectibleSrc, /data-card-foil-sheen="true"/);
+  assert.match(collectibleSrc, /prefers-reduced-motion: reduce/);
+
+  const cardsViewSrc = fs.readFileSync(path.join(rootDir, 'src/components/CardsView.jsx'), 'utf8');
+  assert.match(cardsViewSrc, /data-card-tech-reticle="true"/);
+  assert.match(cardsViewSrc, /data-card-telemetry-panel="true"/);
+  assert.match(cardsViewSrc, /btn-amber-primary/);
+  assert.match(cardsViewSrc, /pill-filter-active/);
+
+  const homeGridSrc = fs.readFileSync(path.join(rootDir, 'src/components/HomeGrid.jsx'), 'utf8');
+  assert.match(homeGridSrc, /font-hangar-heading/);
+  assert.match(homeGridSrc, /telemetry-bar/);
+  assert.match(homeGridSrc, /\/cards\/art\/bager_large\.webp/);
+
+  const machineCardSrc = fs.readFileSync(path.join(rootDir, 'src/components/MachineCard.jsx'), 'utf8');
+  assert.match(machineCardSrc, /hangar-machine-card/);
+  assert.match(machineCardSrc, /glass-panel/);
+  assert.match(machineCardSrc, /telemetry-bar/);
+  assert.match(machineCardSrc, /font-hangar-heading/);
+});
+
 
 

@@ -1,7 +1,8 @@
 @import 'tailwindcss';
 
 @theme {
-  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-display: 'Chakra Petch', 'Saira Condensed', sans-serif;
   --color-outer: var(--bg-outer);
   --color-app: var(--bg-app);
   --color-surface: var(--bg-surface);
@@ -25,195 +26,227 @@
 }
 
 /* =========================================================
-   Taktilná akvarelová garáž — Modern Bento UI (Tmavá & Svetlá téma)
+   COLLECTOR'S HANGAR / TECHNICKÝ TREZOR (Dark) & TECHNICKÝ VÝKRES (Light)
    ========================================================= */
 :root,
 [data-theme='dark'] {
-  --bg-outer: #070c17;
-  --bg-app: #0f172a;
-  --bg-surface: #1e293b;
-  --bg-surface-low: #172033;
-  --bg-elevated: #273449;
-  --bg-highest: #334155;
-  --text-primary: #f8fafc;
-  --text-heading: #f8fafc;
-  --text-secondary: #94a3b8;
-  --accent-yellow: #ffb800;
-  --ledge-yellow: #9e7200;
-  --accent-orange: #ff5500;
-  --ledge-orange: #822700;
-  --accent-cyan: #00d8f1;
-  --ledge-cyan: #007a89;
-  --pill-ledge: #0b1120;
-  --text-on-yellow: #2b1d00;
-  --text-on-orange: #ffffff;
-  --badge-toy: #c4b5fd;
-  --badge-danger: #f87171;
-  --surface-shadow: 0 14px 32px rgba(2, 6, 23, 0.45);
-  --badge-dark: rgba(15, 23, 42, 0.9);
-  --map-tile-filter: brightness(0.86) contrast(1.06) saturate(0.88);
+  /* Triedy kariet & primárny UI akcent */
+  --tier-bronze: #C87D55;
+  --tier-silver: #9FB0C2;
+  --tier-gold: #F5C451;
+  --tier-diamond: #67E8F9;
+  --accent-amber: #F2B644;
 
-  /* Bento UI tokeny — tmavý režim */
-  --bento-ink: #f8fafc;
-  --bento-muted: #94a3b8;
-  --bento-header-bg: rgba(30, 41, 59, 0.78);
-  --bento-header-border: rgba(148, 163, 184, 0.2);
-  --bento-header-shadow: 0 8px 24px rgba(2, 6, 23, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --bento-icon-btn-bg: rgba(15, 23, 42, 0.56);
-  --bento-icon-btn-border: rgba(148, 163, 184, 0.22);
-  --bento-icon-btn-hover: rgba(51, 65, 85, 0.8);
-  --bento-icon-btn-ink: #e2e8f0;
-  --bento-medallion-bg: rgba(255, 251, 243, 0.92);
-  --bento-medallion-border: rgba(255, 255, 255, 0.28);
-  --bento-count-zero-bg: rgba(15, 23, 42, 0.52);
-  --bento-count-zero-ink: #94a3b8;
+  /* Základné povrchy Hangáru (#0E131A → #161E28) */
+  --bg-outer: #080C12;
+  --bg-app: #0E131A;
+  --bg-app-deep: #161E28;
+  --bg-surface: #151D27;
+  --bg-surface-low: #111821;
+  --bg-elevated: #1E2937;
+  --bg-highest: #2C3A4C;
+  --text-primary: #EEF2F7;
+  --text-heading: #F8FAFC;
+  --text-secondary: #93A4B8;
+  --accent-yellow: #F2B644;
+  --ledge-yellow: #9E6E14;
+  --accent-orange: #E86A2C;
+  --ledge-orange: #8A340E;
+  --accent-cyan: #67E8F9;
+  --ledge-cyan: #0E7490;
+  --pill-ledge: #0A0F16;
+  --text-on-yellow: #141820;
+  --text-on-orange: #FFFFFF;
+  --badge-toy: #C4B5FD;
+  --badge-danger: #F87171;
+  --surface-shadow: 0 14px 34px rgba(4, 8, 15, 0.56);
+  --badge-dark: rgba(14, 19, 26, 0.92);
+  --map-tile-filter: brightness(0.84) contrast(1.08) saturate(0.84);
 
-  /* Kategórie — tmavý režim (tónovaný matný bridlicový povrch) */
-  --bento-stavba-bg: rgba(66, 48, 18, 0.78);
-  --bento-stavba-border: rgba(251, 191, 36, 0.28);
-  --bento-stavba-ledge: #b45309;
-  --bento-stavba-badge-bg: #f59e0b;
-  --bento-stavba-badge-ink: #1e1300;
+  /* Glassmorphism & Hangar UI tokeny — tmavý režim (Technický trezor) */
+  --glass-bg: linear-gradient(165deg, rgba(28, 37, 50, 0.78) 0%, rgba(16, 22, 31, 0.88) 100%);
+  --glass-border: rgba(159, 176, 194, 0.16);
+  --glass-inner-rim: rgba(255, 255, 255, 0.08);
+  --glass-shadow: 0 12px 28px rgba(4, 8, 14, 0.48), inset 0 1px 0 var(--glass-inner-rim);
 
-  --bento-nakladiaky-bg: rgba(68, 32, 22, 0.78);
-  --bento-nakladiaky-border: rgba(251, 146, 60, 0.28);
-  --bento-nakladiaky-ledge: #c2410c;
-  --bento-nakladiaky-badge-bg: #fb923c;
-  --bento-nakladiaky-badge-ink: #1f0d04;
+  --telemetry-bg: rgba(11, 16, 23, 0.74);
+  --telemetry-border: rgba(159, 176, 194, 0.15);
 
-  --bento-pole-bg: rgba(18, 54, 38, 0.78);
-  --bento-pole-border: rgba(74, 222, 128, 0.26);
-  --bento-pole-ledge: #15803d;
-  --bento-pole-badge-bg: #4ade80;
-  --bento-pole-badge-ink: #052e16;
+  --bento-ink: #F3F6FA;
+  --bento-muted: #93A4B8;
+  --bento-header-bg: linear-gradient(180deg, rgba(22, 30, 41, 0.84) 0%, rgba(14, 19, 26, 0.9) 100%);
+  --bento-header-border: rgba(159, 176, 194, 0.16);
+  --bento-header-shadow: 0 10px 26px rgba(4, 8, 14, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --bento-icon-btn-bg: rgba(15, 21, 30, 0.72);
+  --bento-icon-btn-border: rgba(159, 176, 194, 0.18);
+  --bento-icon-btn-hover: rgba(34, 45, 60, 0.9);
+  --bento-icon-btn-ink: #DCE5F0;
+  --bento-medallion-bg: linear-gradient(145deg, rgba(35, 46, 62, 0.94) 0%, rgba(19, 26, 36, 0.96) 100%);
+  --bento-medallion-border: rgba(255, 255, 255, 0.14);
+  --bento-count-zero-bg: rgba(11, 16, 23, 0.72);
+  --bento-count-zero-ink: #7F91A6;
 
-  --bento-mesto-bg: rgba(18, 46, 72, 0.8);
-  --bento-mesto-border: rgba(56, 189, 248, 0.28);
-  --bento-mesto-ledge: #0369a1;
-  --bento-mesto-badge-bg: #38bdf8;
-  --bento-mesto-badge-ink: #082f49;
+  /* Kategórie — tmavé sklenené hangárové karty s jemným kovovým tónovaním */
+  --bento-stavba-bg: linear-gradient(155deg, rgba(44, 38, 26, 0.76) 0%, rgba(19, 25, 34, 0.9) 100%);
+  --bento-stavba-border: rgba(242, 182, 68, 0.24);
+  --bento-stavba-ledge: rgba(242, 182, 68, 0.52);
+  --bento-stavba-badge-bg: rgba(242, 182, 68, 0.18);
+  --bento-stavba-badge-ink: #F5C451;
 
-  --bento-hracky-bg: rgba(46, 31, 74, 0.8);
-  --bento-hracky-border: rgba(167, 139, 250, 0.28);
-  --bento-hracky-ledge: #6d28d9;
-  --bento-hracky-badge-bg: #a78bfa;
-  --bento-hracky-badge-ink: #1e1038;
+  --bento-nakladiaky-bg: linear-gradient(155deg, rgba(46, 31, 25, 0.76) 0%, rgba(19, 25, 34, 0.9) 100%);
+  --bento-nakladiaky-border: rgba(200, 125, 85, 0.26);
+  --bento-nakladiaky-ledge: rgba(200, 125, 85, 0.54);
+  --bento-nakladiaky-badge-bg: rgba(200, 125, 85, 0.2);
+  --bento-nakladiaky-badge-ink: #E5A07A;
 
-  --bento-parking-idle-bg: rgba(30, 41, 59, 0.74);
-  --bento-parking-idle-border: rgba(148, 163, 184, 0.22);
-  --bento-parking-idle-ledge: #334155;
+  --bento-pole-bg: linear-gradient(155deg, rgba(22, 42, 34, 0.76) 0%, rgba(18, 25, 33, 0.9) 100%);
+  --bento-pole-border: rgba(74, 222, 128, 0.22);
+  --bento-pole-ledge: rgba(52, 211, 153, 0.45);
+  --bento-pole-badge-bg: rgba(52, 211, 153, 0.16);
+  --bento-pole-badge-ink: #6EE7B7;
 
-  --bento-parking-active-bg: rgba(72, 38, 16, 0.82);
-  --bento-parking-active-border: rgba(251, 146, 60, 0.38);
-  --bento-parking-active-ledge: #ea580c;
-  --bento-parking-active-badge-bg: #f97316;
-  --bento-parking-active-badge-ink: #ffffff;
-  --bento-parking-active-sub: #fdba74;
+  --bento-mesto-bg: linear-gradient(155deg, rgba(20, 38, 52, 0.78) 0%, rgba(18, 25, 34, 0.9) 100%);
+  --bento-mesto-border: rgba(103, 232, 249, 0.22);
+  --bento-mesto-ledge: rgba(103, 232, 249, 0.44);
+  --bento-mesto-badge-bg: rgba(103, 232, 249, 0.14);
+  --bento-mesto-badge-ink: #67E8F9;
 
-  /* Album kariet hero banner — tmavý režim */
-  --bento-album-bg: linear-gradient(135deg, rgba(56, 44, 26, 0.9) 0%, rgba(39, 32, 24, 0.92) 100%);
-  --bento-album-border: rgba(234, 179, 8, 0.34);
-  --bento-album-ledge: #92671d;
-  --bento-album-title: #fef3c7;
-  --bento-album-sub: #d6c3a5;
-  --bento-album-track: rgba(255, 248, 225, 0.14);
-  --bento-album-fill: linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%);
-  --bento-album-arrow-bg: rgba(251, 191, 36, 0.16);
-  --bento-album-arrow-ink: #fde68a;
+  --bento-hracky-bg: linear-gradient(155deg, rgba(35, 31, 52, 0.76) 0%, rgba(18, 24, 34, 0.9) 100%);
+  --bento-hracky-border: rgba(159, 176, 194, 0.24);
+  --bento-hracky-ledge: rgba(159, 176, 194, 0.44);
+  --bento-hracky-badge-bg: rgba(159, 176, 194, 0.16);
+  --bento-hracky-badge-ink: #D8E2EE;
+
+  --bento-parking-idle-bg: linear-gradient(155deg, rgba(25, 33, 45, 0.72) 0%, rgba(16, 22, 31, 0.88) 100%);
+  --bento-parking-idle-border: rgba(159, 176, 194, 0.16);
+  --bento-parking-idle-ledge: rgba(100, 116, 139, 0.4);
+
+  --bento-parking-active-bg: linear-gradient(155deg, rgba(56, 36, 18, 0.82) 0%, rgba(24, 22, 24, 0.92) 100%);
+  --bento-parking-active-border: rgba(242, 182, 68, 0.42);
+  --bento-parking-active-ledge: rgba(242, 182, 68, 0.72);
+  --bento-parking-active-badge-bg: #F2B644;
+  --bento-parking-active-badge-ink: #141820;
+  --bento-parking-active-sub: #F5C451;
+
+  /* Album kariet hero banner — Trezorový panel */
+  --bento-album-bg: linear-gradient(135deg, rgba(42, 34, 22, 0.86) 0%, rgba(20, 27, 37, 0.92) 55%, rgba(28, 36, 48, 0.88) 100%);
+  --bento-album-border: rgba(242, 182, 68, 0.34);
+  --bento-album-ledge: rgba(242, 182, 68, 0.65);
+  --bento-album-title: #FDF6E3;
+  --bento-album-sub: #B8C5D6;
+  --bento-album-track: rgba(255, 255, 255, 0.08);
+  --bento-album-fill: linear-gradient(90deg, #C87D55 0%, #F2B644 58%, #F5C451 100%);
+  --bento-album-arrow-bg: rgba(242, 182, 68, 0.15);
+  --bento-album-arrow-ink: #F5C451;
 }
 
+/* Svetlý režim — čistý „Technický výkres“ (Architectural Blueprint Paper) */
 [data-theme='light'] {
-  --bg-outer: #e9e2d4;
-  --bg-app: #fbf6ec;
-  --bg-surface: #ffffff;
-  --bg-surface-low: #fffdf8;
-  --bg-elevated: #f3ede0;
-  --bg-highest: #e5dccb;
-  --text-primary: #1e293b;
-  --text-heading: #1e293b;
-  --text-secondary: #526072;
-  --accent-yellow: #ffb800;
-  --ledge-yellow: #d99800;
-  --accent-orange: #ff5500;
-  --ledge-orange: #c43800;
-  --accent-cyan: #0284c7;
-  --ledge-cyan: #0369a1;
-  --pill-ledge: #d5cbb8;
-  --text-on-yellow: #1e293b;
-  --text-on-orange: #ffffff;
-  --badge-toy: #6d28d9;
-  --badge-danger: #dc2626;
-  --surface-shadow: 0 12px 28px rgba(30, 41, 59, 0.08);
+  --tier-bronze: #B5683D;
+  --tier-silver: #64748B;
+  --tier-gold: #C88A16;
+  --tier-diamond: #0891B2;
+  --accent-amber: #D9951C;
+
+  --bg-outer: #DDE4EE;
+  --bg-app: #F3F6FA;
+  --bg-app-deep: #E8EEF6;
+  --bg-surface: #FFFFFF;
+  --bg-surface-low: #F8FAFC;
+  --bg-elevated: #EAF0F7;
+  --bg-highest: #CFD9E6;
+  --text-primary: #141E2B;
+  --text-heading: #0F172A;
+  --text-secondary: #4E6075;
+  --accent-yellow: #E5A122;
+  --ledge-yellow: #B4780D;
+  --accent-orange: #D95724;
+  --ledge-orange: #A33A11;
+  --accent-cyan: #0284C7;
+  --ledge-cyan: #0369A1;
+  --pill-ledge: #C2CEDE;
+  --text-on-yellow: #141820;
+  --text-on-orange: #FFFFFF;
+  --badge-toy: #5B21B6;
+  --badge-danger: #DC2626;
+  --surface-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
   --badge-dark: rgba(255, 255, 255, 0.94);
   --map-tile-filter: none;
 
-  /* Bento UI tokeny — svetlý režim */
-  --bento-ink: #1e293b;
-  --bento-muted: #526072;
-  --bento-header-bg: rgba(255, 253, 248, 0.82);
-  --bento-header-border: rgba(168, 146, 114, 0.26);
-  --bento-header-shadow: 0 6px 20px rgba(30, 41, 59, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --bento-icon-btn-bg: rgba(245, 239, 228, 0.88);
-  --bento-icon-btn-border: rgba(168, 146, 114, 0.24);
-  --bento-icon-btn-hover: rgba(237, 229, 214, 0.98);
-  --bento-icon-btn-ink: #334155;
-  --bento-medallion-bg: #fffdf9;
-  --bento-medallion-border: rgba(30, 41, 59, 0.08);
-  --bento-count-zero-bg: rgba(30, 41, 59, 0.07);
-  --bento-count-zero-ink: #64748b;
+  --glass-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.88) 0%, rgba(244, 248, 252, 0.92) 100%);
+  --glass-border: rgba(30, 52, 82, 0.14);
+  --glass-inner-rim: rgba(255, 255, 255, 0.92);
+  --glass-shadow: 0 8px 22px rgba(15, 23, 42, 0.07), inset 0 1px 0 var(--glass-inner-rim);
 
-  /* Kategórie — svetlý režim (jemný matný akvarelový tón) */
-  --bento-stavba-bg: rgba(254, 243, 199, 0.92);
-  --bento-stavba-border: rgba(217, 119, 6, 0.28);
-  --bento-stavba-ledge: #e0a010;
-  --bento-stavba-badge-bg: #b45309;
-  --bento-stavba-badge-ink: #fffbeb;
+  --telemetry-bg: rgba(235, 241, 248, 0.85);
+  --telemetry-border: rgba(30, 52, 82, 0.14);
 
-  --bento-nakladiaky-bg: rgba(255, 235, 224, 0.92);
-  --bento-nakladiaky-border: rgba(234, 88, 12, 0.25);
-  --bento-nakladiaky-ledge: #e8692c;
-  --bento-nakladiaky-badge-bg: #c2410c;
-  --bento-nakladiaky-badge-ink: #fff7ed;
+  --bento-ink: #0F172A;
+  --bento-muted: #4E6075;
+  --bento-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(245, 248, 252, 0.92) 100%);
+  --bento-header-border: rgba(30, 52, 82, 0.15);
+  --bento-header-shadow: 0 6px 18px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --bento-icon-btn-bg: rgba(236, 242, 249, 0.92);
+  --bento-icon-btn-border: rgba(30, 52, 82, 0.14);
+  --bento-icon-btn-hover: rgba(224, 233, 244, 0.98);
+  --bento-icon-btn-ink: #1E293B;
+  --bento-medallion-bg: linear-gradient(145deg, #FFFFFF 0%, #EDF2F8 100%);
+  --bento-medallion-border: rgba(30, 52, 82, 0.14);
+  --bento-count-zero-bg: rgba(15, 23, 42, 0.06);
+  --bento-count-zero-ink: #64748B;
 
-  --bento-pole-bg: rgba(232, 246, 236, 0.92);
-  --bento-pole-border: rgba(22, 163, 74, 0.24);
-  --bento-pole-ledge: #3aa765;
-  --bento-pole-badge-bg: #15803d;
-  --bento-pole-badge-ink: #f0fdf4;
+  /* Kategórie — čistý Technický výkres */
+  --bento-stavba-bg: linear-gradient(155deg, rgba(255, 251, 238, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
+  --bento-stavba-border: rgba(200, 138, 22, 0.28);
+  --bento-stavba-ledge: #D69B24;
+  --bento-stavba-badge-bg: #B4690E;
+  --bento-stavba-badge-ink: #FFFBEB;
 
-  --bento-mesto-bg: rgba(231, 244, 254, 0.92);
+  --bento-nakladiaky-bg: linear-gradient(155deg, rgba(255, 244, 238, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
+  --bento-nakladiaky-border: rgba(181, 104, 61, 0.28);
+  --bento-nakladiaky-ledge: #C87D55;
+  --bento-nakladiaky-badge-bg: #B4532A;
+  --bento-nakladiaky-badge-ink: #FFF7ED;
+
+  --bento-pole-bg: linear-gradient(155deg, rgba(238, 251, 244, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
+  --bento-pole-border: rgba(21, 128, 61, 0.24);
+  --bento-pole-ledge: #2F9E64;
+  --bento-pole-badge-bg: #15803D;
+  --bento-pole-badge-ink: #F0FDF4;
+
+  --bento-mesto-bg: linear-gradient(155deg, rgba(236, 248, 254, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
   --bento-mesto-border: rgba(2, 132, 199, 0.24);
-  --bento-mesto-ledge: #3898d8;
-  --bento-mesto-badge-bg: #0369a1;
-  --bento-mesto-badge-ink: #f0f9ff;
+  --bento-mesto-ledge: #2A8BC4;
+  --bento-mesto-badge-bg: #0369A1;
+  --bento-mesto-badge-ink: #F0F9FF;
 
-  --bento-hracky-bg: rgba(242, 235, 255, 0.92);
-  --bento-hracky-border: rgba(139, 92, 246, 0.24);
-  --bento-hracky-ledge: #9271e8;
-  --bento-hracky-badge-bg: #6d28d9;
-  --bento-hracky-badge-ink: #f5f3ff;
+  --bento-hracky-bg: linear-gradient(155deg, rgba(244, 241, 254, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
+  --bento-hracky-border: rgba(100, 116, 139, 0.26);
+  --bento-hracky-ledge: #8294AA;
+  --bento-hracky-badge-bg: #475569;
+  --bento-hracky-badge-ink: #F8FAFC;
 
-  --bento-parking-idle-bg: rgba(239, 243, 248, 0.9);
+  --bento-parking-idle-bg: linear-gradient(155deg, rgba(241, 245, 249, 0.92) 0%, rgba(255, 255, 255, 0.9) 100%);
   --bento-parking-idle-border: rgba(100, 116, 139, 0.22);
-  --bento-parking-idle-ledge: #b8c5d4;
+  --bento-parking-idle-ledge: #94A3B8;
 
-  --bento-parking-active-bg: rgba(255, 241, 224, 0.95);
-  --bento-parking-active-border: rgba(234, 88, 12, 0.34);
-  --bento-parking-active-ledge: #ea7521;
-  --bento-parking-active-badge-bg: #ea580c;
-  --bento-parking-active-badge-ink: #ffffff;
-  --bento-parking-active-sub: #c2410c;
+  --bento-parking-active-bg: linear-gradient(155deg, rgba(255, 246, 229, 0.96) 0%, rgba(255, 252, 244, 0.94) 100%);
+  --bento-parking-active-border: rgba(217, 149, 28, 0.42);
+  --bento-parking-active-ledge: #D9951C;
+  --bento-parking-active-badge-bg: #C88A16;
+  --bento-parking-active-badge-ink: #FFFFFF;
+  --bento-parking-active-sub: #9A5B0B;
 
-  /* Album kariet hero banner — svetlý režim */
-  --bento-album-bg: linear-gradient(135deg, #f8f0df 0%, #f1e3c4 100%);
-  --bento-album-border: rgba(186, 141, 61, 0.42);
-  --bento-album-ledge: #c49644;
-  --bento-album-title: #3a2918;
-  --bento-album-sub: #6f5534;
-  --bento-album-track: rgba(92, 66, 30, 0.14);
-  --bento-album-fill: linear-gradient(90deg, #d97706 0%, #f59e0b 100%);
-  --bento-album-arrow-bg: rgba(255, 252, 244, 0.82);
-  --bento-album-arrow-ink: #7c4a12;
+  /* Album kariet hero banner — svetlý Technický výkres */
+  --bento-album-bg: linear-gradient(135deg, #FFFFFF 0%, #F4EFE2 100%);
+  --bento-album-border: rgba(200, 138, 22, 0.36);
+  --bento-album-ledge: #C88A16;
+  --bento-album-title: #1E293B;
+  --bento-album-sub: #526378;
+  --bento-album-track: rgba(15, 23, 42, 0.1);
+  --bento-album-fill: linear-gradient(90deg, #C87D55 0%, #D9951C 60%, #F2B644 100%);
+  --bento-album-arrow-bg: rgba(217, 149, 28, 0.14);
+  --bento-album-arrow-ink: #925B0B;
 }
 
 @layer base {
@@ -232,7 +265,7 @@
     min-height: 100dvh;
     background-color: var(--bg-outer);
     color: var(--text-primary);
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     overflow-x: hidden;
     user-select: none;
   }
@@ -250,11 +283,14 @@
       align-items: center;
       justify-content: center;
       padding: 16px;
+      background-image:
+        radial-gradient(circle at 50% 0%, rgba(242, 182, 68, 0.08) 0%, transparent 55%),
+        linear-gradient(180deg, var(--bg-outer) 0%, var(--bg-app) 100%);
     }
   }
 }
 
-/* Mobilný rámec aplikácie (430px) + čistý desktop náhľad */
+/* Mobilný rámec aplikácie (430px) — Collector's Hangar s jemnou blueprint mriežkou a teplým osvetlením zhora */
 .app-shell {
   width: 100%;
   max-width: 430px;
@@ -262,13 +298,13 @@
   max-height: 100dvh;
   margin: 0 auto;
   background-color: var(--bg-app);
-  /* Tmavý bridlicový základ (#0F172A) s jemným prekrytím akvarelového pozadia */
   background-image:
-    linear-gradient(rgba(15, 23, 42, 0.88), rgba(15, 23, 42, 0.93)),
-    url('/bg-watercolor.jpg');
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
+    radial-gradient(ellipse 88% 40% at 50% -4%, rgba(242, 182, 68, 0.14) 0%, rgba(242, 182, 68, 0.04) 44%, transparent 74%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(180deg, #0E131A 0%, #121923 52%, #161E28 100%);
+  background-size: 100% 100%, 28px 28px, 28px 28px, 100% 100%;
+  background-position: 0 0, -1px -1px, -1px -1px, 0 0;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -276,11 +312,16 @@
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-/* Svetlý režim — teplý akvarelový základ (#FBF6EC) s jemnou textúrou */
+/* Svetlý režim — čistý Technický výkres (blueprint drafting paper) */
 [data-theme='light'] .app-shell {
+  background-color: #F3F6FA;
   background-image:
-    linear-gradient(rgba(251, 246, 236, 0.8), rgba(251, 246, 236, 0.87)),
-    url('/bg-watercolor.jpg');
+    radial-gradient(ellipse 86% 36% at 50% -4%, rgba(242, 182, 68, 0.14) 0%, rgba(242, 182, 68, 0.03) 48%, transparent 72%),
+    linear-gradient(to right, rgba(15, 23, 42, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.04) 1px, transparent 1px),
+    linear-gradient(180deg, #F6F8FC 0%, #EFF4FA 56%, #E7EEF7 100%);
+  background-size: 100% 100%, 28px 28px, 28px 28px, 100% 100%;
+  background-position: 0 0, -1px -1px, -1px -1px, 0 0;
 }
 
 @media (min-width: 500px) {
@@ -288,14 +329,154 @@
     min-height: min(868px, 95dvh);
     height: min(868px, 95dvh);
     border-radius: 36px;
-    box-shadow: 0 28px 70px rgba(15, 23, 42, 0.34);
+    border: 1px solid rgba(159, 176, 194, 0.14);
+    box-shadow:
+      0 32px 80px rgba(2, 6, 12, 0.65),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  [data-theme='light'] .app-shell {
+    border-color: rgba(30, 52, 82, 0.15);
+    box-shadow:
+      0 26px 64px rgba(15, 23, 42, 0.16),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9);
   }
 }
 
 /* =========================================================
-   MODERN BENTO UI — PLÁVAJÚCA HLAVIČKA, KARTY A DOCK
+   TYPOGRAFIA & GLASSMORPHISM UTILITY TRIEDY (HANGAR / TREZOR)
+   ========================================================= */
+.font-hangar-heading {
+  font-family: 'Chakra Petch', 'Saira Condensed', sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-hangar-num {
+  font-family: 'Chakra Petch', 'Oxanium', sans-serif;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.glass-panel {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.pill-filter {
+  background: linear-gradient(180deg, rgba(31, 41, 56, 0.82) 0%, rgba(19, 26, 36, 0.9) 100%);
+  border: 1px solid rgba(159, 176, 194, 0.22);
+  color: #CBD5E1;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 4px 12px rgba(4, 8, 14, 0.34);
+  transition:
+    transform 0.14s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.pill-filter:hover {
+  border-color: rgba(242, 182, 68, 0.42);
+  color: #F8FAFC;
+}
+
+.pill-filter:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+}
+
+[data-theme='light'] .pill-filter {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(238, 244, 250, 0.94) 100%);
+  border-color: rgba(30, 52, 82, 0.16);
+  color: #334155;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 8px rgba(15, 23, 42, 0.06);
+}
+
+[data-theme='light'] .pill-filter:hover {
+  border-color: rgba(217, 149, 28, 0.52);
+  color: #0F172A;
+}
+
+.pill-filter-active {
+  background: linear-gradient(160deg, rgba(56, 42, 20, 0.94) 0%, rgba(30, 26, 20, 0.96) 100%);
+  border: 1px solid rgba(242, 182, 68, 0.85);
+  color: #FDF3D0;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 241, 198, 0.34),
+    0 0 16px rgba(242, 182, 68, 0.24),
+    0 4px 12px rgba(4, 8, 14, 0.4);
+  transition:
+    transform 0.14s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.pill-filter-active:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+}
+
+[data-theme='light'] .pill-filter-active {
+  background: linear-gradient(160deg, #FFF7DF 0%, #FCE8B2 100%);
+  border-color: rgba(200, 138, 22, 0.85);
+  color: #3B2506;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 0 14px rgba(217, 149, 28, 0.22),
+    0 3px 8px rgba(146, 91, 11, 0.12);
+}
+
+.telemetry-bar {
+  background: var(--telemetry-bg);
+  border: 1px solid var(--telemetry-border);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: inset 0 1px 0 var(--glass-inner-rim);
+}
+
+.btn-amber-primary {
+  background: linear-gradient(135deg, #F5C451 0%, #F2B644 52%, #DC9622 100%);
+  border: 1px solid rgba(255, 243, 204, 0.55);
+  border-bottom: 3px solid #9B640E;
+  color: #141820;
+  box-shadow:
+    0 10px 26px -4px rgba(242, 182, 68, 0.38),
+    inset 0 1px 0 rgba(255, 252, 236, 0.65);
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    border-bottom-width 0.12s ease,
+    box-shadow 0.16s ease,
+    filter 0.16s ease;
+}
+
+.btn-amber-primary:hover {
+  filter: brightness(1.04);
+  box-shadow:
+    0 12px 30px -4px rgba(242, 182, 68, 0.48),
+    inset 0 1px 0 rgba(255, 252, 236, 0.72);
+}
+
+.btn-amber-primary:active:not(:disabled) {
+  transform: translateY(1.5px);
+  border-bottom-width: 1.5px;
+}
+
+/* =========================================================
+   MODERN HANGAR UI — PLÁVAJÚCA HLAVIČKA, KARTY A DOCK
    ========================================================= */
 .bento-header-bar {
+  position: relative;
   background: var(--bento-header-bg);
   border: 1px solid var(--bento-header-border);
   box-shadow: var(--bento-header-shadow);
@@ -303,15 +484,46 @@
   backdrop-filter: blur(14px);
 }
 
+.hangar-header-bar::after {
+  content: '';
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(242, 182, 68, 0.58) 28%,
+    rgba(245, 196, 81, 0.82) 50%,
+    rgba(242, 182, 68, 0.58) 72%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+[data-theme='light'] .hangar-header-bar::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(200, 138, 22, 0.42) 28%,
+    rgba(217, 149, 28, 0.72) 50%,
+    rgba(200, 138, 22, 0.42) 72%,
+    transparent 100%
+  );
+}
+
 .bento-header-btn {
   background: var(--bento-icon-btn-bg);
   border: 1px solid var(--bento-icon-btn-border);
   color: var(--bento-icon-btn-ink);
-  transition: transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .bento-header-btn:hover {
   background: var(--bento-icon-btn-hover);
+  border-color: rgba(242, 182, 68, 0.36);
 }
 
 .bento-header-btn:active:not(:disabled) {
@@ -319,108 +531,134 @@
 }
 
 .bento-tile {
-  border-width: 1.5px;
+  border-width: 1px;
   border-style: solid;
-  border-bottom-width: 4px;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  border-bottom-width: 3px;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow:
+    inset 0 1px 0 var(--glass-inner-rim),
+    0 8px 20px rgba(4, 8, 15, 0.38);
   transition:
     transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
     border-bottom-width 0.12s ease,
-    box-shadow 0.14s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
     filter 0.15s ease;
 }
 
-[data-theme='dark'] .bento-tile {
-  box-shadow: 0 6px 16px rgba(2, 6, 23, 0.28);
+[data-theme='light'] .bento-tile {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 16px rgba(15, 23, 42, 0.07);
 }
 
 .bento-tile:hover {
-  filter: brightness(1.015);
+  filter: brightness(1.04);
 }
 
 .bento-tile:active:not(:disabled) {
-  transform: translateY(2px);
-  border-bottom-width: 2px;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  transform: translateY(1.5px);
+  border-bottom-width: 1.5px;
 }
 
 .bento-medallion {
   background: var(--bento-medallion-bg);
   border: 1px solid var(--bento-medallion-border);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 3px 10px rgba(4, 8, 15, 0.28);
+}
+
+[data-theme='light'] .bento-medallion {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
 .bento-cat-stavba {
-  background-color: var(--bento-stavba-bg);
+  background: var(--bento-stavba-bg);
   border-color: var(--bento-stavba-border);
   border-bottom-color: var(--bento-stavba-ledge);
 }
 
 .bento-cat-nakladiaky {
-  background-color: var(--bento-nakladiaky-bg);
+  background: var(--bento-nakladiaky-bg);
   border-color: var(--bento-nakladiaky-border);
   border-bottom-color: var(--bento-nakladiaky-ledge);
 }
 
 .bento-cat-pole-les {
-  background-color: var(--bento-pole-bg);
+  background: var(--bento-pole-bg);
   border-color: var(--bento-pole-border);
   border-bottom-color: var(--bento-pole-ledge);
 }
 
 .bento-cat-mesto-zima {
-  background-color: var(--bento-mesto-bg);
+  background: var(--bento-mesto-bg);
   border-color: var(--bento-mesto-border);
   border-bottom-color: var(--bento-mesto-ledge);
 }
 
 .bento-cat-hracky {
-  background-color: var(--bento-hracky-bg);
+  background: var(--bento-hracky-bg);
   border-color: var(--bento-hracky-border);
   border-bottom-color: var(--bento-hracky-ledge);
 }
 
 .bento-cat-parkovisko-idle {
-  background-color: var(--bento-parking-idle-bg);
+  background: var(--bento-parking-idle-bg);
   border-color: var(--bento-parking-idle-border);
   border-bottom-color: var(--bento-parking-idle-ledge);
 }
 
 .bento-cat-parkovisko-active {
-  background-color: var(--bento-parking-active-bg);
+  background: var(--bento-parking-active-bg);
   border-color: var(--bento-parking-active-border);
   border-bottom-color: var(--bento-parking-active-ledge);
 }
 
 .bento-album-banner {
   background: var(--bento-album-bg);
-  border: 1.5px solid var(--bento-album-border);
-  border-bottom: 4px solid var(--bento-album-ledge);
-  box-shadow: 0 6px 18px rgba(130, 92, 32, 0.12);
+  border: 1px solid var(--bento-album-border);
+  border-bottom: 3px solid var(--bento-album-ledge);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 241, 198, 0.14),
+    0 12px 28px rgba(4, 8, 15, 0.45);
   transition:
     transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
     border-bottom-width 0.12s ease,
-    box-shadow 0.14s ease;
+    box-shadow 0.16s ease,
+    filter 0.15s ease;
 }
 
-[data-theme='dark'] .bento-album-banner {
-  box-shadow: 0 8px 22px rgba(2, 6, 23, 0.34);
+[data-theme='light'] .bento-album-banner {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 8px 22px rgba(146, 91, 11, 0.12);
+}
+
+.bento-album-banner:hover {
+  filter: brightness(1.03);
 }
 
 .bento-album-banner:active:not(:disabled) {
-  transform: translateY(2px);
-  border-bottom-width: 2px;
+  transform: translateY(1.5px);
+  border-bottom-width: 1.5px;
 }
 
 .bento-cta-pill {
   border-radius: 9999px;
-  background: linear-gradient(135deg, #ff7043 0%, #f4511e 100%);
-  border: 1.5px solid rgba(255, 255, 255, 0.3);
-  border-bottom: 4px solid #c63a11;
-  color: #ffffff;
+  background: linear-gradient(135deg, #F5C451 0%, #F2B644 52%, #DC9622 100%);
+  border: 1px solid rgba(255, 243, 204, 0.55);
+  border-bottom: 3.5px solid #9A630E;
+  color: #141820;
   box-shadow:
-    0 12px 26px -4px rgba(244, 81, 30, 0.44),
-    0 4px 10px rgba(15, 23, 42, 0.14);
+    0 14px 30px -4px rgba(242, 182, 68, 0.38),
+    0 4px 12px rgba(4, 8, 15, 0.35),
+    inset 0 1px 0 rgba(255, 252, 236, 0.7);
   transition:
     transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
     border-bottom-width 0.12s ease,
@@ -429,15 +667,36 @@
 }
 
 .bento-cta-pill:hover {
-  filter: brightness(1.03);
+  filter: brightness(1.04);
 }
 
 .bento-cta-pill:active:not(:disabled) {
   transform: translateY(2px);
   border-bottom-width: 2px;
   box-shadow:
-    0 6px 14px -2px rgba(244, 81, 30, 0.38),
-    0 2px 6px rgba(15, 23, 42, 0.12);
+    0 6px 14px -2px rgba(242, 182, 68, 0.34),
+    0 2px 6px rgba(4, 8, 15, 0.28);
+}
+
+/* Sklenená karta stroja v mriežke Garáže */
+.hangar-machine-card {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--glass-shadow);
+  transition:
+    transform 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.hangar-machine-card:hover {
+  border-color: rgba(242, 182, 68, 0.36);
+}
+
+.hangar-machine-card:active:not(:disabled) {
+  transform: translateY(1.5px) scale(0.985);
 }
 
 /* Stagger vstupné animácie pre Bento dlaždice */
@@ -470,51 +729,56 @@
   }
 }
 
-/* Navigačné pilulky a prázdne podkategórie (SubcategoriesView — Modern Bento UI) */
+/* Navigačné pilulky a prázdne podkategórie (SubcategoriesView) */
 .bento-back-pill {
-  background: rgba(255, 253, 248, 0.9);
-  border: 1px solid rgba(168, 146, 114, 0.3);
-  color: #1e293b;
-  box-shadow: 0 2px 8px rgba(30, 41, 59, 0.06);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(241, 246, 252, 0.92) 100%);
+  border: 1px solid rgba(30, 52, 82, 0.16);
+  color: #0F172A;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .bento-back-pill:hover {
-  background: rgba(255, 253, 248, 1);
+  border-color: rgba(217, 149, 28, 0.48);
 }
 
 .bento-back-pill:active:not(:disabled) {
   transform: translateY(1px);
-  box-shadow: 0 1px 3px rgba(30, 41, 59, 0.05);
 }
 
 [data-theme='dark'] .bento-back-pill {
-  background: rgba(30, 41, 59, 0.8);
-  border-color: rgba(148, 163, 184, 0.24);
-  color: #f8fafc;
-  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.28);
+  background: linear-gradient(180deg, rgba(28, 37, 50, 0.84) 0%, rgba(16, 22, 31, 0.9) 100%);
+  border-color: rgba(159, 176, 194, 0.2);
+  color: #F3F6FA;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 12px rgba(4, 8, 15, 0.36);
 }
 
 [data-theme='dark'] .bento-back-pill:hover {
-  background: rgba(51, 65, 85, 0.86);
+  border-color: rgba(242, 182, 68, 0.45);
 }
 
 .bento-group-pill {
-  border-width: 1.5px;
+  border-width: 1px;
   border-style: solid;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
 }
 
 [data-theme='dark'] .bento-group-pill {
-  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.26);
+  box-shadow: 0 4px 12px rgba(4, 8, 15, 0.34);
 }
 
 .bento-tile-empty {
-  background-color: rgba(255, 255, 255, 0.55);
-  border: 1.5px dashed rgba(100, 116, 139, 0.34);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px dashed rgba(71, 85, 105, 0.32);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
   transition:
     transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.16s ease,
@@ -522,8 +786,8 @@
 }
 
 .bento-tile-empty:hover {
-  background-color: rgba(255, 255, 255, 0.72);
-  border-color: rgba(100, 116, 139, 0.5);
+  background: rgba(255, 255, 255, 0.8);
+  border-color: rgba(71, 85, 105, 0.5);
 }
 
 .bento-tile-empty:active:not(:disabled) {
@@ -531,14 +795,14 @@
 }
 
 [data-theme='dark'] .bento-tile-empty {
-  background-color: rgba(30, 41, 59, 0.45);
-  border-color: rgba(148, 163, 184, 0.28);
-  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.18);
+  background: rgba(19, 26, 36, 0.54);
+  border-color: rgba(159, 176, 194, 0.2);
+  box-shadow: 0 4px 12px rgba(4, 8, 15, 0.22);
 }
 
 [data-theme='dark'] .bento-tile-empty:hover {
-  background-color: rgba(30, 41, 59, 0.62);
-  border-color: rgba(148, 163, 184, 0.42);
+  background: rgba(26, 35, 48, 0.72);
+  border-color: rgba(242, 182, 68, 0.34);
 }
 
 /* Skrytie scrollbarov na mobilných zónach */
@@ -714,8 +978,37 @@
   flex-shrink: 0;
   container-type: inline-size;
   box-shadow:
-    0 10px 22px rgba(10, 14, 22, 0.36),
-    0 2px 6px rgba(10, 14, 22, 0.24);
+    0 12px 24px rgba(5, 9, 16, 0.46),
+    0 2px 6px rgba(5, 9, 16, 0.3);
+}
+
+/* Farebný glow tieň pod odomknutou kartou podľa triedy (bronz / oceľ / zlato / diamant) */
+.collectible-card-shell[data-card-unlocked='true'][data-card-rarity='bronze'] {
+  box-shadow:
+    0 14px 28px -6px rgba(200, 125, 85, 0.42),
+    0 4px 12px rgba(6, 10, 18, 0.48),
+    0 0 0 1px rgba(200, 125, 85, 0.24);
+}
+
+.collectible-card-shell[data-card-unlocked='true'][data-card-rarity='silver'] {
+  box-shadow:
+    0 14px 28px -6px rgba(159, 176, 194, 0.38),
+    0 4px 12px rgba(6, 10, 18, 0.48),
+    0 0 0 1px rgba(159, 176, 194, 0.24);
+}
+
+.collectible-card-shell[data-card-unlocked='true'][data-card-rarity='gold'] {
+  box-shadow:
+    0 15px 30px -5px rgba(245, 196, 81, 0.45),
+    0 4px 12px rgba(6, 10, 18, 0.5),
+    0 0 0 1px rgba(245, 196, 81, 0.3);
+}
+
+.collectible-card-shell[data-card-unlocked='true'][data-card-rarity='diamond'] {
+  box-shadow:
+    0 15px 32px -5px rgba(103, 232, 249, 0.46),
+    0 4px 12px rgba(6, 10, 18, 0.5),
+    0 0 0 1px rgba(103, 232, 249, 0.34);
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-tilt-enabled='true'] {
@@ -732,9 +1025,34 @@
   transition:
     transform 0.08s linear,
     box-shadow 0.18s ease;
+}
+
+.collectible-card-shell[data-card-unlocked='true'][data-card-rarity='bronze'][data-card-tilting='true'] {
   box-shadow:
-    0 16px 32px rgba(10, 14, 22, 0.48),
-    0 4px 10px rgba(10, 14, 22, 0.28);
+    0 20px 38px -6px rgba(200, 125, 85, 0.56),
+    0 6px 14px rgba(6, 10, 18, 0.52),
+    0 0 0 1px rgba(200, 125, 85, 0.42);
+}
+
+.collectible-card-shell[data-card-unlocked='true'][data-card-rarity='silver'][data-card-tilting='true'] {
+  box-shadow:
+    0 20px 38px -6px rgba(159, 176, 194, 0.52),
+    0 6px 14px rgba(6, 10, 18, 0.52),
+    0 0 0 1px rgba(159, 176, 194, 0.42);
+}
+
+.collectible-card-shell[data-card-unlocked='true'][data-card-rarity='gold'][data-card-tilting='true'] {
+  box-shadow:
+    0 20px 40px -6px rgba(245, 196, 81, 0.62),
+    0 6px 14px rgba(6, 10, 18, 0.54),
+    0 0 0 1px rgba(245, 196, 81, 0.5);
+}
+
+.collectible-card-shell[data-card-unlocked='true'][data-card-rarity='diamond'][data-card-tilting='true'] {
+  box-shadow:
+    0 20px 40px -6px rgba(103, 232, 249, 0.62),
+    0 6px 14px rgba(6, 10, 18, 0.54),
+    0 0 0 1px rgba(103, 232, 249, 0.52);
 }
 
 .collectible-card-shell[data-card-unlocked='false'] {
@@ -772,10 +1090,33 @@
     );
 }
 
+/* Jemný diagonálny foil sheen lesk cez plochu karty pri interakcii */
+.card-foil-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: calc(var(--sheen-opacity, 0) * 0.42);
+  transition: opacity 0.32s ease;
+  mix-blend-mode: soft-light;
+  background-image: linear-gradient(
+    125deg,
+    transparent calc(var(--pointer-x, 50%) - 32%),
+    rgba(255, 255, 255, 0.08) calc(var(--pointer-x, 50%) - 16%),
+    rgba(255, 249, 224, 0.48) var(--pointer-x, 50%),
+    rgba(255, 255, 255, 0.08) calc(var(--pointer-x, 50%) + 16%),
+    transparent calc(var(--pointer-x, 50%) + 32%)
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .collectible-card-shell[data-card-unlocked='true'][data-card-tilt-enabled='true'] {
     transform: none;
     transition: box-shadow 0.2s ease, filter 0.18s ease;
+  }
+  .card-metallic-sheen,
+  .card-foil-sheen {
+    opacity: 0;
+    transition: none;
   }
 }
 
@@ -788,7 +1129,7 @@
 
 .set-bonus-badge--gold {
   background: linear-gradient(135deg, rgba(84, 62, 22, 0.92) 0%, rgba(44, 34, 18, 0.96) 52%, rgba(74, 54, 19, 0.92) 100%);
-  border: 1.5px solid rgba(245, 211, 114, 0.72);
+  border: 1.5px solid rgba(245, 196, 81, 0.72);
   box-shadow:
     inset 0 1px 0 rgba(255, 245, 204, 0.35),
     0 6px 16px rgba(10, 14, 22, 0.34);
@@ -806,7 +1147,7 @@
 
 .set-bonus-badge--domain {
   background: linear-gradient(135deg, rgba(46, 58, 76, 0.94) 0%, rgba(26, 34, 48, 0.96) 52%, rgba(52, 66, 86, 0.92) 100%);
-  border: 1.5px solid rgba(214, 223, 235, 0.68);
+  border: 1.5px solid rgba(159, 176, 194, 0.68);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.32),
     0 6px 16px rgba(10, 14, 22, 0.34);
@@ -823,20 +1164,20 @@
 }
 
 .set-bonus-badge--locked {
-  background: rgba(30, 41, 59, 0.54);
-  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(19, 26, 36, 0.62);
+  border: 1px solid rgba(159, 176, 194, 0.18);
   color: #cbd5e1;
 }
 
 [data-theme='light'] .set-bonus-badge--locked {
-  background: rgba(255, 252, 245, 0.78);
-  border-color: rgba(168, 146, 114, 0.32);
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(30, 52, 82, 0.16);
   color: #475569;
 }
 
 /* Kompaktná tmavá pilulka počtu (2×) v pravom dolnom rohu nad spodnou lištou */
 .wf-count-pill {
-  background: rgba(21, 25, 33, 0.9);
+  background: rgba(14, 19, 26, 0.92);
   border: max(1px, 0.45cqw) solid rgba(255, 255, 255, 0.24);
   padding: 1.1cqw 2.6cqw;
   font-size: clamp(8.5px, 4.6cqw, 26px);
@@ -844,69 +1185,81 @@
 }
 
 /* =========================================================
-   DETAIL KARTY — BENTO PÓDIUM, STAVOVÉ PILULKY A SCHOPNOSTI
+   DETAIL KARTY — TECHNICKÝ TREZOR, ZAMERIAVAČE A TELEMETRIA
    ========================================================= */
 .card-status-pill--bronze-unlocked {
-  background-color: rgba(180, 118, 46, 0.24);
-  border: 1px solid rgba(217, 155, 76, 0.45);
-  color: #f5d098;
+  background-color: rgba(200, 125, 85, 0.2);
+  border: 1px solid rgba(200, 125, 85, 0.48);
+  color: #F2BE9E;
 }
 
 [data-theme='light'] .card-status-pill--bronze-unlocked {
-  background-color: #f7e6cb;
-  border-color: rgba(180, 118, 46, 0.42);
-  color: #6e4114;
+  background-color: #FBF0E8;
+  border-color: rgba(181, 104, 61, 0.42);
+  color: #7C3D1B;
 }
 
 .card-status-pill--silver-unlocked {
-  background-color: rgba(148, 163, 184, 0.22);
-  border: 1px solid rgba(203, 213, 225, 0.4);
-  color: #e2e8f0;
+  background-color: rgba(159, 176, 194, 0.18);
+  border: 1px solid rgba(159, 176, 194, 0.44);
+  color: #E2EAF2;
 }
 
 [data-theme='light'] .card-status-pill--silver-unlocked {
-  background-color: #eef2f7;
-  border-color: rgba(100, 116, 139, 0.35);
+  background-color: #EEF3F8;
+  border-color: rgba(100, 116, 139, 0.38);
   color: #334155;
 }
 
 .card-status-pill--gold-unlocked {
-  background-color: rgba(234, 179, 8, 0.22);
-  border: 1px solid rgba(250, 204, 21, 0.45);
-  color: #fde68a;
+  background-color: rgba(245, 196, 81, 0.2);
+  border: 1px solid rgba(245, 196, 81, 0.5);
+  color: #FCE09B;
 }
 
 [data-theme='light'] .card-status-pill--gold-unlocked {
-  background-color: #fef3c7;
-  border-color: rgba(217, 119, 6, 0.4);
-  color: #92400e;
+  background-color: #FEF6DC;
+  border-color: rgba(200, 138, 22, 0.45);
+  color: #8A5408;
+}
+
+.card-status-pill--diamond-unlocked {
+  background-color: rgba(103, 232, 249, 0.18);
+  border: 1px solid rgba(103, 232, 249, 0.48);
+  color: #A5F3FC;
+}
+
+[data-theme='light'] .card-status-pill--diamond-unlocked {
+  background-color: #ECFEFF;
+  border-color: rgba(8, 145, 178, 0.42);
+  color: #155E75;
 }
 
 .card-status-pill--locked {
-  background-color: rgba(51, 65, 85, 0.52);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  color: #cbd5e1;
+  background-color: rgba(30, 41, 59, 0.62);
+  border: 1px solid rgba(159, 176, 194, 0.24);
+  color: #CBD5E1;
 }
 
 [data-theme='light'] .card-status-pill--locked {
-  background-color: #f0ece4;
-  border-color: rgba(148, 163, 184, 0.36);
-  color: #64748b;
-}
-
-.bronze-garage-count-pill {
-  background-color: rgba(148, 163, 184, 0.14);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  color: #e2e8f0;
-}
-
-[data-theme='light'] .bronze-garage-count-pill {
-  background-color: #f6f0e4;
-  border-color: rgba(168, 146, 114, 0.36);
+  background-color: #EEF2F7;
+  border-color: rgba(100, 116, 139, 0.3);
   color: #475569;
 }
 
-/* Pódium pre zberateľskú kartu (Hero Showcase) */
+.bronze-garage-count-pill {
+  background-color: rgba(159, 176, 194, 0.12);
+  border: 1px solid rgba(159, 176, 194, 0.24);
+  color: #DCE5F0;
+}
+
+[data-theme='light'] .bronze-garage-count-pill {
+  background-color: #EEF3F8;
+  border-color: rgba(30, 52, 82, 0.18);
+  color: #334155;
+}
+
+/* Pódium pre zberateľskú kartu (Hero Showcase s technickým zameriavačom) */
 .card-detail-podium {
   position: relative;
   display: flex;
@@ -921,15 +1274,15 @@
   inset: -4px 10px;
   border-radius: 9999px;
   pointer-events: none;
-  filter: blur(20px);
+  filter: blur(22px);
   opacity: 0.78;
 }
 
 .card-podium-glow--bronze {
   background: radial-gradient(
     circle at 50% 50%,
-    rgba(235, 168, 72, 0.44) 0%,
-    rgba(196, 120, 44, 0.22) 45%,
+    rgba(200, 125, 85, 0.46) 0%,
+    rgba(165, 92, 54, 0.22) 45%,
     transparent 74%
   );
 }
@@ -937,8 +1290,8 @@
 .card-podium-glow--silver {
   background: radial-gradient(
     circle at 50% 50%,
-    rgba(186, 212, 240, 0.38) 0%,
-    rgba(125, 152, 186, 0.18) 48%,
+    rgba(159, 176, 194, 0.42) 0%,
+    rgba(116, 138, 164, 0.18) 48%,
     transparent 74%
   );
 }
@@ -946,15 +1299,51 @@
 .card-podium-glow--gold {
   background: radial-gradient(
     circle at 50% 50%,
-    rgba(250, 204, 21, 0.44) 0%,
-    rgba(217, 119, 6, 0.22) 46%,
+    rgba(245, 196, 81, 0.46) 0%,
+    rgba(217, 149, 28, 0.22) 46%,
+    transparent 74%
+  );
+}
+
+.card-podium-glow--diamond {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(103, 232, 249, 0.44) 0%,
+    rgba(14, 165, 233, 0.2) 46%,
     transparent 74%
   );
 }
 
 .card-podium-glow--locked {
-  opacity: 0.3;
+  opacity: 0.26;
   filter: blur(18px) saturate(0.35);
+}
+
+/* Jemné SVG technické zameriavače/kružnice za kartou v detaile */
+@keyframes reticleSlowSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.card-tech-reticle-ring {
+  transform-origin: 180px 180px;
+  animation: reticleSlowSpin 48s linear infinite;
+}
+
+.card-tech-reticle-ring--reverse {
+  transform-origin: 180px 180px;
+  animation: reticleSlowSpin 64s linear infinite reverse;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-tech-reticle-ring,
+  .card-tech-reticle-ring--reverse {
+    animation: none;
+  }
 }
 
 .card-podium-rays {
@@ -965,7 +1354,7 @@
   pointer-events: none;
   background: repeating-conic-gradient(
     from 0deg,
-    rgba(251, 191, 36, 0.16) 0deg 12deg,
+    rgba(245, 196, 81, 0.12) 0deg 12deg,
     transparent 12deg 30deg
   );
   -webkit-mask-image: radial-gradient(circle, rgba(0, 0, 0, 0.85) 16%, transparent 70%);
@@ -975,37 +1364,31 @@
 .card-podium-rays--silver {
   background: repeating-conic-gradient(
     from 0deg,
-    rgba(203, 213, 225, 0.16) 0deg 12deg,
+    rgba(159, 176, 194, 0.14) 0deg 12deg,
     transparent 12deg 30deg
   );
 }
 
 .card-podium-rays--locked {
-  opacity: 0.28;
+  opacity: 0.24;
 }
 
 @keyframes cardPodiumReveal {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.94) rotate(-3deg);
+    transform: translateY(10px) scale(0.94) rotate(-2deg);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1) rotate(-1.5deg);
+    transform: translateY(0) scale(1) rotate(0deg);
   }
 }
 
 .card-podium-tilt {
   position: relative;
   z-index: 1;
-  transform: rotate(-1.5deg);
   animation: cardPodiumReveal 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.card-podium-tilt:hover,
-.card-podium-tilt:active {
-  transform: rotate(0deg) scale(1.02);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1014,159 +1397,157 @@
   }
 }
 
-/* Mätovo-zelená kompaktná pilulka nezamykania */
+/* Mätovo-zelená kompaktná pilulka parametrov */
 .bronze-unlock-pill {
-  background-color: rgba(16, 185, 129, 0.16);
-  border: 1px solid rgba(52, 211, 153, 0.36);
-  color: #6ee7b7;
+  background-color: rgba(242, 182, 68, 0.14);
+  border: 1px solid rgba(242, 182, 68, 0.38);
+  color: #F5C451;
 }
 
 [data-theme='light'] .bronze-unlock-pill {
-  background-color: #e8f8f0;
-  border-color: #86efac;
-  color: #047857;
+  background-color: #FEF6DC;
+  border-color: rgba(200, 138, 22, 0.4);
+  color: #8A5408;
 }
 
-/* Príbehová Bento karta s hrubším ľavým farebným lemom */
+/* Príbehová sklenená karta v detaile karty */
 .bronze-story-card {
-  background: linear-gradient(135deg, rgba(64, 49, 30, 0.82) 0%, rgba(45, 36, 26, 0.86) 100%);
-  border: 1px solid rgba(217, 170, 82, 0.26);
-  border-left: 4px solid #d99b4c;
-  color: #f7f1e6;
+  background: linear-gradient(155deg, rgba(28, 37, 50, 0.84) 0%, rgba(16, 22, 31, 0.9) 100%);
+  border: 1px solid rgba(242, 182, 68, 0.22);
+  border-left: 3.5px solid var(--accent-amber);
+  color: #E8EEF5;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 [data-theme='light'] .bronze-story-card {
-  background: linear-gradient(135deg, #fdf7ea 0%, #f6ead2 100%);
-  border-color: rgba(196, 148, 68, 0.32);
-  border-left: 4px solid #c27824;
-  color: #2b2118;
+  background: linear-gradient(155deg, #FFFFFF 0%, #F4F7FB 100%);
+  border-color: rgba(30, 52, 82, 0.16);
+  border-left: 3.5px solid var(--accent-amber);
+  color: #141E2B;
 }
 
 .bronze-story-icon-badge {
-  background-color: rgba(217, 155, 76, 0.2);
-  border: 1px solid rgba(245, 198, 124, 0.36);
-  color: #f8d294;
+  background-color: rgba(242, 182, 68, 0.16);
+  border: 1px solid rgba(242, 182, 68, 0.36);
+  color: #F5C451;
 }
 
 [data-theme='light'] .bronze-story-icon-badge {
-  background-color: #fffaf0;
-  border-color: rgba(194, 120, 36, 0.3);
-  color: #9a5514;
+  background-color: #FEF6DC;
+  border-color: rgba(200, 138, 22, 0.32);
+  color: #9A5B0B;
 }
 
-/* 3 farebné taktilné mini-karty schopností (jantárová, modrá, zelená) */
+/* 3 technické sklenené mini-karty schopností */
 .bronze-cap-card {
   border-width: 1px;
   border-style: solid;
-  border-bottom-width: 2.5px;
-  transition: transform 0.14s ease;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: transform 0.14s ease, border-color 0.16s ease;
 }
 
 .bronze-cap-card-0 {
-  background-color: rgba(68, 48, 18, 0.72);
-  border-color: rgba(251, 191, 36, 0.26);
-  border-bottom-color: #b45309;
-  color: #fef3c7;
+  background: linear-gradient(155deg, rgba(42, 36, 24, 0.78) 0%, rgba(18, 24, 33, 0.88) 100%);
+  border-color: rgba(245, 196, 81, 0.24);
+  color: #F6EFE0;
 }
 
 .bronze-cap-icon-0 {
-  background-color: rgba(245, 158, 11, 0.22);
-  border: 1px solid rgba(251, 191, 36, 0.38);
-  color: #fcd34d;
+  background-color: rgba(245, 196, 81, 0.18);
+  border: 1px solid rgba(245, 196, 81, 0.38);
+  color: #F5C451;
 }
 
 [data-theme='light'] .bronze-cap-card-0 {
-  background-color: #fef7e6;
-  border-color: rgba(217, 119, 6, 0.24);
-  border-bottom-color: #e2a41f;
-  color: #1e293b;
+  background: linear-gradient(155deg, #FFFBF0 0%, #FFFFFF 100%);
+  border-color: rgba(200, 138, 22, 0.26);
+  color: #141E2B;
 }
 
 [data-theme='light'] .bronze-cap-icon-0 {
-  background-color: #fde68a;
-  border-color: rgba(217, 119, 6, 0.28);
-  color: #92400e;
+  background-color: #FEF0C7;
+  border-color: rgba(200, 138, 22, 0.3);
+  color: #925B0B;
 }
 
 .bronze-cap-card-1 {
-  background-color: rgba(18, 48, 76, 0.74);
-  border-color: rgba(56, 189, 248, 0.26);
-  border-bottom-color: #0284c7;
-  color: #e0f2fe;
+  background: linear-gradient(155deg, rgba(20, 36, 52, 0.78) 0%, rgba(18, 24, 33, 0.88) 100%);
+  border-color: rgba(103, 232, 249, 0.24);
+  color: #E6F7FA;
 }
 
 .bronze-cap-icon-1 {
-  background-color: rgba(56, 189, 248, 0.2);
-  border: 1px solid rgba(125, 211, 252, 0.36);
-  color: #7dd3fc;
+  background-color: rgba(103, 232, 249, 0.16);
+  border: 1px solid rgba(103, 232, 249, 0.36);
+  color: #67E8F9;
 }
 
 [data-theme='light'] .bronze-cap-card-1 {
-  background-color: #edf7fe;
-  border-color: rgba(2, 132, 199, 0.22);
-  border-bottom-color: #46a3df;
-  color: #1e293b;
+  background: linear-gradient(155deg, #F0FAFE 0%, #FFFFFF 100%);
+  border-color: rgba(8, 145, 178, 0.24);
+  color: #141E2B;
 }
 
 [data-theme='light'] .bronze-cap-icon-1 {
-  background-color: #bae6fd;
-  border-color: rgba(2, 132, 199, 0.26);
-  color: #0369a1;
+  background-color: #CFFAFE;
+  border-color: rgba(8, 145, 178, 0.28);
+  color: #0E7490;
 }
 
 .bronze-cap-card-2 {
-  background-color: rgba(18, 56, 39, 0.74);
-  border-color: rgba(74, 222, 128, 0.24);
-  border-bottom-color: #15803d;
-  color: #dcfce7;
+  background: linear-gradient(155deg, rgba(20, 42, 34, 0.78) 0%, rgba(18, 24, 33, 0.88) 100%);
+  border-color: rgba(52, 211, 153, 0.24);
+  color: #E2F8EE;
 }
 
 .bronze-cap-icon-2 {
-  background-color: rgba(74, 222, 128, 0.18);
-  border: 1px solid rgba(134, 239, 172, 0.36);
-  color: #86efac;
+  background-color: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  color: #6EE7B7;
 }
 
 [data-theme='light'] .bronze-cap-card-2 {
-  background-color: #ecf9f0;
-  border-color: rgba(22, 163, 74, 0.22);
-  border-bottom-color: #42ad6a;
-  color: #1e293b;
+  background: linear-gradient(155deg, #EFFBF4 0%, #FFFFFF 100%);
+  border-color: rgba(21, 128, 61, 0.24);
+  color: #141E2B;
 }
 
 [data-theme='light'] .bronze-cap-icon-2 {
-  background-color: #bbf7d0;
-  border-color: rgba(22, 163, 74, 0.26);
-  color: #15803d;
+  background-color: #D1FAE5;
+  border-color: rgba(21, 128, 61, 0.28);
+  color: #047857;
 }
 
-/* Taktilné spodné pilulkové tlačidlo Zavrieť */
+/* Zaoblené jantárové primárne tlačidlo v detaile karty */
 .bento-modal-close-pill {
-  background-color: rgba(51, 65, 85, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  border-bottom: 2.5px solid rgba(15, 23, 42, 0.78);
-  color: #f8fafc;
-  transition: transform 0.12s ease, background-color 0.15s ease, border-bottom-width 0.12s ease;
+  background: linear-gradient(135deg, #F5C451 0%, #F2B644 52%, #DC9622 100%);
+  border: 1px solid rgba(255, 243, 204, 0.55);
+  border-bottom: 3px solid #9B640E;
+  color: #141820;
+  box-shadow:
+    0 10px 24px -4px rgba(242, 182, 68, 0.34),
+    inset 0 1px 0 rgba(255, 252, 236, 0.65);
+  transition: transform 0.12s ease, filter 0.15s ease, border-bottom-width 0.12s ease, box-shadow 0.16s ease;
 }
 
 .bento-modal-close-pill:hover {
-  background-color: rgba(71, 85, 105, 0.85);
+  filter: brightness(1.04);
 }
 
 .bento-modal-close-pill:active:not(:disabled) {
-  transform: translateY(1px);
-  border-bottom-width: 1px;
+  transform: translateY(1.5px);
+  border-bottom-width: 1.5px;
 }
 
 [data-theme='light'] .bento-modal-close-pill {
-  background-color: #f6f0e4;
-  border-color: rgba(168, 146, 114, 0.38);
-  border-bottom-color: rgba(146, 118, 78, 0.5);
-  color: #1e293b;
-}
-
-[data-theme='light'] .bento-modal-close-pill:hover {
-  background-color: #efe6d5;
+  background: linear-gradient(135deg, #F5C451 0%, #E5A122 100%);
+  border-color: rgba(255, 245, 214, 0.65);
+  border-bottom-color: #9B640E;
+  color: #141820;
 }
 
 /* Nenápadná lupa v pravom dolnom rohu pódia karty */

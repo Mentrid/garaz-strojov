@@ -607,12 +607,16 @@ export function buildStudioItems({
     if (!card?.id || existingCodeIds.has(card.id)) return;
     existingCodeIds.add(card.id);
     const kind = explicitKind || (card.kind === 'machine' ? 'machine' : 'crew');
-    const expectedArtPath = normalizePathKey(
+    const primaryArtPath = card.primaryArt ? normalizePathKey(card.primaryArt) : '';
+    const fallbackArtPath = normalizePathKey(
       card.art || `/cards/art/${card.id.replace(/-/g, '_')}.webp`
     );
-    referencedInCodePaths.add(expectedArtPath);
+    const primaryFileInfo = primaryArtPath ? fileByPath.get(primaryArtPath) || null : null;
+    const expectedArtPath = primaryArtPath && primaryFileInfo ? primaryArtPath : fallbackArtPath;
+    if (primaryArtPath) referencedInCodePaths.add(primaryArtPath);
+    if (fallbackArtPath) referencedInCodePaths.add(fallbackArtPath);
 
-    const artFileInfo = fileByPath.get(expectedArtPath) || null;
+    const artFileInfo = primaryFileInfo || fileByPath.get(fallbackArtPath) || null;
     const artExists = Boolean(artFileInfo);
 
     const slots = (Array.isArray(card.slots) ? card.slots : []).map((slot) => {

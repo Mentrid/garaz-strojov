@@ -51,14 +51,14 @@ function ArrowLeftIcon() {
   );
 }
 
-function WhiteCameraIcon() {
+function CameraActionIcon() {
   return (
     <svg
       viewBox="0 0 24 24"
-      className="w-6 h-6 text-white shrink-0"
+      className="w-5 h-5 text-[#141820] shrink-0"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2.2"
+      strokeWidth="2.3"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -91,7 +91,7 @@ export default function SubcategoriesView({
           type="button"
           onClick={onBack}
           aria-label="Späť na hlavné kategórie"
-          className="bento-back-pill rounded-full py-2 pr-3.5 pl-3 text-[0.86rem] font-extrabold tracking-[-0.01em] inline-flex items-center gap-1.5 cursor-pointer shrink-0 active:translate-y-[1px]"
+          className="bento-back-pill font-hangar-heading rounded-full py-2 pr-3.5 pl-3 text-[0.86rem] font-bold tracking-[0.015em] inline-flex items-center gap-1.5 cursor-pointer shrink-0 active:translate-y-[1px]"
         >
           <ArrowLeftIcon />
           <span>Kategórie</span>
@@ -99,14 +99,14 @@ export default function SubcategoriesView({
 
         <span
           style={{
-            backgroundColor: themeSpec.pillBg,
+            background: themeSpec.pillBg,
             borderColor: themeSpec.pillBorder,
             color: 'var(--bento-ink)',
           }}
           aria-label={`Kategória ${group.label}, počet strojov: ${groupCount}`}
-          className="bento-group-pill rounded-full py-1.5 pr-3 pl-2 text-[0.84rem] font-extrabold tracking-[-0.01em] inline-flex items-center gap-2 max-w-[62%] min-w-0"
+          className="bento-group-pill font-hangar-heading rounded-full py-1.5 pr-3 pl-2 text-[0.84rem] font-bold tracking-[0.015em] inline-flex items-center gap-2 max-w-[62%] min-w-0"
         >
-          <span className="w-6 h-6 rounded-full bento-medallion p-1 flex items-center justify-center shrink-0">
+          <span className="w-6 h-6 rounded-lg bento-medallion p-1 flex items-center justify-center shrink-0">
             <SvgIcon name={group.icon} className="w-full h-full" />
           </span>
           <span className="truncate">{group.label}</span>
@@ -116,7 +116,7 @@ export default function SubcategoriesView({
           >
             ·
           </span>
-          <span className="tabular-nums font-black shrink-0">{groupCount}</span>
+          <span className="font-hangar-num tabular-nums font-bold shrink-0">{groupCount}</span>
         </span>
       </div>
 
@@ -142,7 +142,7 @@ export default function SubcategoriesView({
                 onClick={() => onOpenSubcategory(sub.name)}
                 aria-label={`Otvoriť podkategóriu ${sub.name} (${subCount})`}
                 style={{ animationDelay: `${staggerDelayMs}ms` }}
-                className={`bento-enter relative rounded-[22px] p-3.5 min-h-[114px] flex flex-col justify-between cursor-pointer text-left ${
+                className={`bento-enter relative rounded-[20px] p-3.5 min-h-[114px] flex flex-col justify-between cursor-pointer text-left ${
                   isActive
                     ? `bento-tile ${themeSpec.tileClass}`
                     : 'bento-tile-empty'
@@ -151,7 +151,7 @@ export default function SubcategoriesView({
                 {/* Horný riadok vnútri karty: medailón ikony vľavo + odznak počtu vpravo */}
                 <div className="flex items-start justify-between gap-2 w-full">
                   <span
-                    className={`w-11 h-11 rounded-full bento-medallion p-2 flex items-center justify-center shrink-0 ${
+                    className={`w-11 h-11 rounded-xl bento-medallion p-2 flex items-center justify-center shrink-0 ${
                       isActive ? '' : 'opacity-75'
                     }`}
                   >
@@ -170,7 +170,7 @@ export default function SubcategoriesView({
                             color: 'var(--bento-count-zero-ink)',
                           }
                     }
-                    className={`min-w-[28px] h-[26px] px-2 rounded-full text-[0.76rem] font-extrabold tabular-nums inline-flex items-center justify-center shrink-0 ${
+                    className={`font-hangar-num min-w-[28px] h-[26px] px-2 rounded-full text-[0.76rem] font-bold tabular-nums inline-flex items-center justify-center shrink-0 border border-white/10 ${
                       isActive ? '' : 'opacity-80'
                     }`}
                   >
@@ -182,7 +182,7 @@ export default function SubcategoriesView({
                 <div className="mt-2.5 min-w-0 w-full">
                   <span
                     style={{ color: 'var(--bento-ink)' }}
-                    className={`block text-[0.96rem] font-black leading-[1.18] tracking-[-0.015em] break-words ${
+                    className={`font-hangar-heading block text-[0.98rem] font-bold leading-[1.18] tracking-[0.015em] break-words ${
                       isActive ? '' : 'opacity-90'
                     }`}
                   >
@@ -194,17 +194,17 @@ export default function SubcategoriesView({
           })}
         </section>
 
-        {/* 3. Spodné plávajúce akčné tlačidlo („Pridať stroj“) — moderný pill dock */}
+        {/* 3. Spodné plávajúce akčné tlačidlo („Pridať stroj“) — jantárový pill dock */}
         <div className="sticky bottom-4 mt-auto pt-2 pb-[env(safe-area-inset-bottom,0px)] flex justify-center pointer-events-none z-10">
           <button
             id="btn-open-camera"
             type="button"
             onClick={onOpenCamera}
             aria-label="Pridať stroj"
-            className="pointer-events-auto bento-cta-pill w-full max-w-[280px] min-h-[56px] px-6 rounded-full inline-flex items-center justify-center gap-2.5 cursor-pointer"
+            className="pointer-events-auto bento-cta-pill btn-amber-primary w-full max-w-[280px] min-h-[54px] px-6 rounded-full inline-flex items-center justify-center gap-2.5 cursor-pointer"
           >
-            <WhiteCameraIcon />
-            <span className="text-[1.06rem] font-black tracking-[-0.015em] text-white">
+            <CameraActionIcon />
+            <span className="font-hangar-heading text-[1.04rem] font-bold uppercase tracking-[0.04em] text-[#141820]">
               Pridať stroj
             </span>
           </button>

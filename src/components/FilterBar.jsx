@@ -118,7 +118,7 @@ export function HorizontalChipRow({
           type="button"
           onClick={() => scrollByDir(-1)}
           aria-label="Posunúť doľava"
-          className="absolute -left-1 top-1/2 -translate-y-[54%] z-[3] w-[30px] h-[30px] rounded-full border border-slate-400/35 bg-surface text-heading shadow-lg text-[1.15rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5 hover:bg-brand-yellow hover:text-on-yellow hover:border-transparent active:scale-90 transition"
+          className="glass-panel absolute -left-1 top-1/2 -translate-y-[52%] z-[3] w-[30px] h-[30px] rounded-full text-heading text-[1.1rem] font-bold leading-none flex items-center justify-center cursor-pointer pb-0.5 hover:border-[#F2B644]/70 hover:text-[#F5C451] active:scale-90 transition"
         >
           ‹
         </button>
@@ -134,7 +134,7 @@ export function HorizontalChipRow({
         onPointerUp={stopDrag}
         onPointerCancel={stopDrag}
         onPointerLeave={stopDrag}
-        className={`flex gap-[7px] overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x overscroll-x-contain py-0.5 px-1 pb-1.5 min-w-0 w-full ${
+        className={`flex gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x overscroll-x-contain py-1 px-1 min-w-0 w-full ${
           dragging ? 'cursor-grabbing select-none' : 'cursor-grab'
         }`}
       >
@@ -153,13 +153,11 @@ export function HorizontalChipRow({
                 }
                 onSelect(item.value);
               }}
-              className={`border-0 rounded-full py-1.5 pr-3 pl-2 text-[0.78rem] font-black cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition ${
-                isSelected
-                  ? 'bg-brand-yellow text-on-yellow shadow-[0_3px_0_var(--ledge-yellow)]'
-                  : 'bg-elevated text-ink shadow-[0_3px_0_var(--pill-ledge)]'
+              className={`font-hangar-heading rounded-full py-1.5 pr-3.5 pl-2.5 text-[0.78rem] font-semibold tracking-[0.02em] cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                isSelected ? 'pill-filter-active' : 'pill-filter'
               }`}
             >
-              {item.icon && <SvgIcon name={item.icon} className="w-[22px] h-[22px]" />}
+              {item.icon && <SvgIcon name={item.icon} className="w-[20px] h-[20px] shrink-0" />}
               <span>{item.label}</span>
             </button>
           );
@@ -171,7 +169,7 @@ export function HorizontalChipRow({
           type="button"
           onClick={() => scrollByDir(1)}
           aria-label="Posunúť doprava"
-          className="absolute -right-1 top-1/2 -translate-y-[54%] z-[3] w-[30px] h-[30px] rounded-full border border-slate-400/35 bg-surface text-heading shadow-lg text-[1.15rem] font-black leading-none flex items-center justify-center cursor-pointer pb-0.5 hover:bg-brand-yellow hover:text-on-yellow hover:border-transparent active:scale-90 transition"
+          className="glass-panel absolute -right-1 top-1/2 -translate-y-[52%] z-[3] w-[30px] h-[30px] rounded-full text-heading text-[1.1rem] font-bold leading-none flex items-center justify-center cursor-pointer pb-0.5 hover:border-[#F2B644]/70 hover:text-[#F5C451] active:scale-90 transition"
         >
           ›
         </button>
@@ -210,7 +208,7 @@ export default function FilterBar({
   return (
     <>
       <div className="flex flex-col gap-[5px] min-w-0">
-        <label className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+        <label className="font-hangar-heading text-[0.72rem] font-semibold uppercase tracking-[0.06em] text-muted">
           {groupLabel}
         </label>
         <HorizontalChipRow
@@ -222,7 +220,7 @@ export default function FilterBar({
       </div>
 
       <div className="flex flex-col gap-[5px] min-w-0">
-        <label className="text-[0.73rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+        <label className="font-hangar-heading text-[0.72rem] font-semibold uppercase tracking-[0.06em] text-muted">
           {subcategoryLabel}
         </label>
         <HorizontalChipRow

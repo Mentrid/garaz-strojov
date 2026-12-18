@@ -144,7 +144,7 @@ export default function Header({
 
   return (
     <header className="relative px-3.5 pt-[calc(10px+env(safe-area-inset-top,0px))] pb-2.5 shrink-0 z-20">
-      <div className="bento-header-bar rounded-2xl px-2.5 py-2 flex items-center justify-between gap-2">
+      <div className="bento-header-bar hangar-header-bar glass-panel rounded-2xl px-2.5 py-2 flex items-center justify-between gap-2">
         {/* Vľavo: profil (avatar prilby, hodnosť, meno) + kompaktný odznak počtu strojov */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <button
@@ -153,7 +153,7 @@ export default function Header({
             onClick={onGoHome}
             title="Domov – hlavné kategórie"
             aria-label="Domov – hlavné kategórie"
-            className="w-10 h-10 rounded-full bento-medallion p-1.5 flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95"
+            className="w-10 h-10 rounded-xl bento-medallion p-1.5 flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95"
           >
             <SvgIcon name="ui-hardhat" className="w-full h-full" />
           </button>
@@ -162,8 +162,8 @@ export default function Header({
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 id="header-rank-title"
-                className={`text-[0.67rem] font-extrabold uppercase tracking-[0.04em] truncate ${
-                  isDark ? 'text-amber-300' : 'text-amber-700'
+                className={`font-hangar-heading text-[0.66rem] uppercase tracking-[0.06em] truncate ${
+                  isDark ? 'text-[#F2B644]' : 'text-[#9A5B0B]'
                 }`}
               >
                 {nickname ? rankTitle || 'Ahojček!' : 'Ahojček!'}
@@ -173,10 +173,10 @@ export default function Header({
                 id="header-trophy-medallion"
                 title={`Počet strojov v garáži: ${totalMachines}`}
                 aria-label={`Počet strojov v garáži: ${totalMachines}`}
-                className={`inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full text-[0.68rem] font-extrabold tabular-nums shrink-0 border ${
+                className={`telemetry-bar font-hangar-num inline-flex items-center gap-1 px-2 py-[1px] rounded-full text-[0.7rem] font-bold tabular-nums shrink-0 ${
                   isDark
-                    ? 'bg-amber-400/15 border-amber-400/30 text-amber-200'
-                    : 'bg-amber-500/14 border-amber-600/25 text-amber-900'
+                    ? 'border-[#F2B644]/40 text-[#F5C451]'
+                    : 'border-[#C88A16]/35 text-[#8A5408]'
                 }`}
               >
                 <MiniTrophyIcon />
@@ -187,7 +187,7 @@ export default function Header({
             <h1
               id="header-user-name"
               title={nickname || 'Garáž strojov'}
-              className="m-0 text-[0.98rem] font-black tracking-[-0.02em] leading-[1.18] truncate"
+              className="m-0 font-hangar-heading text-[1.04rem] font-bold tracking-[0.015em] leading-[1.15] truncate"
               style={{ color: 'var(--bento-ink)' }}
             >
               {nickname || 'Garáž strojov'}
@@ -195,7 +195,7 @@ export default function Header({
           </div>
         </div>
 
-        {/* Vpravo: čisté jednotné ikonové tlačidlá bez krikľavých gradientov */}
+        {/* Vpravo: kovové sklenené ikonové tlačidlá */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             id="btn-header-camera"
@@ -215,8 +215,8 @@ export default function Header({
             aria-label="Prepnúť tému"
             title={
               isDark
-                ? 'Prepnúť na svetlú akvarelovú tému'
-                : 'Prepnúť na tmavú nočnú tému'
+                ? 'Prepnúť na svetlý Technický výkres'
+                : 'Prepnúť na tmavý Technický trezor'
             }
             className="w-[34px] h-[34px] rounded-xl flex items-center justify-center cursor-pointer bento-header-btn"
           >
@@ -249,13 +249,13 @@ export default function Header({
                     className="w-[24px] h-[24px] rounded-lg object-cover"
                   />
                 ) : (
-                  <span className="text-[0.8rem] font-black leading-none">
+                  <span className="font-hangar-heading text-[0.8rem] font-bold leading-none">
                     {userInitial}
                   </span>
                 )}
                 <span
-                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 ${
-                    isDark ? 'border-slate-900' : 'border-[#fffdf8]'
+                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 ${
+                    isDark ? 'border-[#0E131A]' : 'border-[#F3F6FA]'
                   }`}
                   aria-hidden="true"
                 />

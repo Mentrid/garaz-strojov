@@ -82,9 +82,9 @@ export default function MachineCard({ machine, onOpen }) {
       } (${subVis.label}${photoCount > 1 ? `, ${photoCount} fotiek` : ''}) – ${
         matchStatus.label
       }`}
-      className="w-full min-w-0 bg-surface text-ink border-0 rounded-[22px] p-2.5 pb-3 flex flex-col gap-2 text-left cursor-pointer surface-card-shadow transition-transform duration-150 active:translate-y-0.5 overflow-hidden"
+      className="hangar-machine-card glass-panel w-full min-w-0 text-ink rounded-[20px] p-2.5 pb-3 flex flex-col gap-2 text-left cursor-pointer overflow-hidden"
     >
-      <div className="relative w-full aspect-[4/3] shrink-0 rounded-[16px] overflow-hidden bg-[#0e1116]">
+      <div className="relative w-full aspect-[4/3] shrink-0 rounded-[14px] overflow-hidden bg-[#0A0E14] ring-1 ring-white/10">
         <img
           src={coverPhoto}
           alt={exactName}
@@ -96,7 +96,7 @@ export default function MachineCard({ machine, onOpen }) {
           <span
             data-photo-count={photoCount}
             title={`Počet fotografií tohto modelu: ${photoCount}`}
-            className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-black/75 text-white border border-white/25 backdrop-blur-sm inline-flex items-center gap-1 text-[0.72rem] font-black leading-none shadow-sm"
+            className="font-hangar-num tabular-nums absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#0E131A]/85 text-[#F5C451] border border-[#F2B644]/40 backdrop-blur-md inline-flex items-center gap-1 text-[0.7rem] font-bold leading-none shadow-sm"
           >
             <svg
               viewBox="0 0 20 20"
@@ -128,14 +128,14 @@ export default function MachineCard({ machine, onOpen }) {
           data-match-dot={matchStatus.color}
           title={matchStatus.label}
           aria-label={matchStatus.label}
-          className={`absolute top-2 right-2 z-[2] w-3 h-3 rounded-full ring-2 ring-black/75 shadow-[0_1px_4px_rgba(0,0,0,0.6)] ${
-            matchStatus.color === 'green' ? 'bg-emerald-400' : 'bg-amber-400'
+          className={`absolute top-2 right-2 z-[2] w-3 h-3 rounded-full ring-2 ring-[#0E131A]/85 shadow-[0_1px_4px_rgba(0,0,0,0.65)] ${
+            matchStatus.color === 'green' ? 'bg-emerald-400' : 'bg-[#F2B644]'
           }`}
         />
         {isToy && (
           <span
             title="Hračka / maketa"
-            className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/65 backdrop-blur-sm flex items-center justify-center text-[0.9rem]"
+            className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-[#0E131A]/75 border border-white/15 backdrop-blur-md flex items-center justify-center text-[0.88rem]"
           >
             🧸
           </span>
@@ -143,15 +143,15 @@ export default function MachineCard({ machine, onOpen }) {
       </div>
 
       <div className="flex items-center gap-1.5 min-w-0">
-        <SvgIcon html={subVis.iconHtml} className="w-[18px] h-[18px]" />
-        <span className="text-[0.72rem] font-extrabold text-muted truncate">
+        <SvgIcon html={subVis.iconHtml} className="w-[17px] h-[17px] shrink-0" />
+        <span className="text-[0.7rem] font-semibold uppercase tracking-[0.04em] text-muted truncate">
           {subVis.label}
         </span>
       </div>
 
       <h2
         title={exactName}
-        className="m-0 w-full text-[0.94rem] font-black leading-[1.2] text-heading truncate"
+        className="m-0 w-full font-hangar-heading text-[0.98rem] font-bold leading-[1.18] tracking-[0.01em] text-heading truncate"
       >
         {exactName}
       </h2>
@@ -160,7 +160,7 @@ export default function MachineCard({ machine, onOpen }) {
         <span
           data-lego-badge="true"
           title={`LEGO • ${legoInfo}`}
-          className="inline-flex items-center gap-1 self-start max-w-full px-2 py-0.5 rounded-full bg-amber-400/20 text-heading border border-amber-500/45 text-[0.68rem] font-black leading-tight truncate"
+          className="font-hangar-num inline-flex items-center gap-1 self-start max-w-full px-2 py-0.5 rounded-full bg-[#F2B644]/15 text-heading border border-[#F2B644]/45 text-[0.68rem] font-bold leading-tight truncate"
         >
           <span className="truncate">{legoInfo}</span>
         </span>
@@ -169,7 +169,7 @@ export default function MachineCard({ machine, onOpen }) {
       {!isToy && stats.length > 0 && (
         <div
           data-card-stats="true"
-          className="machine-card-stats w-full pt-1.5 flex flex-col gap-1"
+          className="machine-card-stats telemetry-bar w-full rounded-[12px] px-2 py-1.5 flex flex-col gap-1"
         >
           {stats.map((stat, idx) => {
             const shortLabel = getShortStatLabel(stat, idx, machine.category);
@@ -179,13 +179,13 @@ export default function MachineCard({ machine, onOpen }) {
                 title={`${stat.label}: ${stat.value}`}
                 className="flex items-center justify-between gap-1.5 min-w-0 leading-none"
               >
-                <span className="inline-flex items-center gap-1 min-w-0 text-[0.67rem] font-extrabold text-muted">
+                <span className="inline-flex items-center gap-1 min-w-0 text-[0.66rem] font-semibold text-muted">
                   <StatMiniIcon statKey={stat.key} />
                   <span className="truncate">{shortLabel}</span>
                 </span>
                 <span
                   aria-label={`${stat.label}: ${stat.stars} z 5 hviezdičiek`}
-                  className="inline-flex items-center gap-[1px] shrink-0 text-[0.72rem] tracking-[-0.04em]"
+                  className="inline-flex items-center gap-[1px] shrink-0 text-[0.7rem] tracking-[-0.04em]"
                 >
                   {[1, 2, 3, 4, 5].map((starIndex) => (
                     <span

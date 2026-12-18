@@ -190,17 +190,27 @@ export default function CollectibleCard({
   const updatePointerEffect = useCallback(
     (e) => {
       if (!pointerEffectsEnabled) return;
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ) {
+        return;
+      }
       const el = cardRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
+      const clientX = e.clientX ?? e.touches?.[0]?.clientX;
+      const clientY = e.clientY ?? e.touches?.[0]?.clientY;
+      if (typeof clientX !== 'number' || typeof clientY !== 'number') return;
       const px = Math.max(
         0,
-        Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)
+        Math.min(100, ((clientX - rect.left) / rect.width) * 100)
       );
       const py = Math.max(
         0,
-        Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)
+        Math.min(100, ((clientY - rect.top) / rect.height) * 100)
       );
       el.style.setProperty('--pointer-x', `${px.toFixed(1)}%`);
       el.style.setProperty('--pointer-y', `${py.toFixed(1)}%`);
@@ -358,14 +368,21 @@ export default function CollectibleCard({
         className={`absolute inset-0 z-10 w-full h-full object-fill block pointer-events-none select-none transition-[filter] duration-200 ${lockedFilterClass}`.trim()}
       />
 
-      {/* Interaktívny kovový odlesk na horných a spodných lištách (len pre odomknuté karty) */}
+      {/* Interaktívny kovový odlesk na horných a spodných lištách + jemný diagonálny foil sheen (len pre odomknuté karty) */}
       {isUnlocked && (
-        <div
-          aria-hidden="true"
-          data-card-metallic-sheen="true"
-          className="card-metallic-sheen z-[15]"
-          style={{ '--card-frame-mask': `url("${clampFrameSrc}")` }}
-        />
+        <>
+          <div
+            aria-hidden="true"
+            data-card-metallic-sheen="true"
+            className="card-metallic-sheen z-[15]"
+            style={{ '--card-frame-mask': `url("${clampFrameSrc}")` }}
+          />
+          <div
+            aria-hidden="true"
+            data-card-foil-sheen="true"
+            className="card-foil-sheen z-[16]"
+          />
+        </>
       )}
 
       {/* Jemný zámok pre kartu čakajúcu v trezore (6.+ získaná karta pri fullAlbumUnlocked === false) */}
