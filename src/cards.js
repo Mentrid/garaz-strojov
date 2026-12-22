@@ -333,7 +333,6 @@ export const MACHINE_TYPE_SPECS = Object.freeze([
     emoji: '🚧',
     domain: 'earthworks',
     setId: 'excavation_set',
-    fallbackArt: '/cards/art/first_bager.webp',
     metricUnit: 't',
     thresholds: Object.freeze([12, 28]),
     storyIcon: 'hardhat',
@@ -865,7 +864,8 @@ function buildSizeTierCard(spec, sizeClass) {
   const id = `${spec.archetypeKey}_${sizeClass}`;
   const shortTierSuffix = tierSpec.specBadge.split('•')[1]?.trim() || sizeMeta.shortLabel;
   const primaryArt = `/cards/art/${spec.archetypeKey}_${sizeClass}.webp`;
-  const fallbackArt = spec.fallbackArt || `/cards/art/first_${spec.archetypeKey}.webp`;
+  const resolvedArt = tierSpec.art || primaryArt;
+  const fallbackArt = spec.fallbackArt || null;
 
   return Object.freeze({
     id,
@@ -887,9 +887,9 @@ function buildSizeTierCard(spec, sizeClass) {
     setId: spec.setId,
     setName: setMeta?.name || '',
     emoji: spec.emoji,
-    art: tierSpec.art || fallbackArt,
+    art: resolvedArt,
     primaryArt,
-    fallbackArt,
+    ...(fallbackArt ? { fallbackArt } : {}),
     description: tierSpec.description,
     howItHelps: spec.howItHelps,
     capabilities: spec.capabilities,

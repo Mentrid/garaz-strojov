@@ -4,8 +4,9 @@
  * Čisté Node.js riešenie so `sharp` (bez závislosti na externom Pythone).
  *
  * Použitie:
+ *   npm run cards:check                           (`--check-only`: offline kontrola WebP kariet + detekcia duplicít + prehľad 19×3)
  *   npm run assets:art                            (`--convert-only`: konverzia z raw_assets/art/ + kontrola)
- *   npm run cards:publish                         (plný tok: git pull -> sharp konverzia -> validácia -> testy/build -> potvrdenie -> push)
+ *   npm run cards:publish                         (plný tok: git pull -> sharp konverzia -> validácia + duplicity -> testy/build -> potvrdenie -> push)
  *   node scripts/publish-cards.mjs --check-only   (offline kontrola WebP kariet bez konverzie a bez git)
  *
  * Architektúra:
@@ -13,12 +14,13 @@
  *       `parseWebpDimensions(buffer)`
  *       `validateCardFilename(filename, validCategoryIds)`
  *       `evaluateCardsDirectory(filesWithBuffers, validCategoryIds)`
+ *       `detectVisualDuplicates(filesWithSources, options)`
  *       `convertImageBufferToCardWebp(inputBuffer, options)`
  *       `processRawArtDirectory(rawDir, outputDir, validCategoryIds)`
  *   - CLI tok (spúšťa sa len pri priamom spustení skriptu):
  *       1. `git pull --rebase --autostash origin main`
  *       2. Interná Node.js konverzia nových/zmenených obrázkov z `raw_assets/art/` cez `sharp` (1400×2100 px, lanczos3, sharpen, WebP q=90)
- *       3. Validácia všetkých `.webp` kariet v `public/cards/art/` (`1400 × 2100 px`, platný názov)
+ *       3. Validácia všetkých `.webp` kariet v `public/cards/art/` (`1400 × 2100 px`, platný názov, kontrola vizuálnych duplicít)
  *       4. Overenie aplikácie cez `npm test` a `npm run build`
  *       5. Výpis `git status --short public/cards/art` + interaktívne potvrdenie `[a/N]`
  *          pred `git add public/cards/art`, `git commit -m "Update machine card illustrations"` a `git push origin main`
@@ -42,6 +44,7 @@ export const CARDS_ART_DIR = path.join(REPO_ROOT, 'public', 'cards', 'art');
 export const EXPECTED_WIDTH = 1400;
 export const EXPECTED_HEIGHT = 2100;
 export const WEBP_QUALITY = 90;
+export const DEFAULT_DUPLICATE_DIFF_THRESHOLD = 2.0;
 export const COMMIT_MESSAGE = 'Update machine card illustrations';
 
 const CARD_BG_RGB = Object.freeze({ r: 0x15, g: 0x19, b: 0x21 });
@@ -497,6 +500,66 @@ export function evaluateCardsDirectory(
   };
 }
 
+/**
+ * Perceptuálne porovná všetky poskytnuté obrázky cez `sharp` (16 × 24 grayscale odtlačok)
+ * a nájde vizuálne identické alebo takmer zhodné páry (napr. omylom skopírované karty medzi kategóriami).
+ * Akceptuje záznamy `{ filename, buffer }` alebo `{ filename, filePath }`.
+ */
+export async function detectVisualDuplicates(
+  filesWithSources = [],
+  {
+    threshold = DEFAULT_DUPLICATE_DIFF_THRESHOLD,
+    sampleWidth = 16,
+    sampleHeight = 24,
+  } = {}
+) {
+  const entries = Array.isArray(filesWithSources) ? filesWithSources : [];
+  const signatures = [];
+
+  for (const entry of entries) {
+    const filename = entry?.filename ?? entry?.name ?? '';
+    const source = entry?.buffer || entry?.filePath || null;
+    if (!filename || !source) continue;
+    const raw = await sharp(source)
+      .resize(sampleWidth, sampleHeight, { fit: 'fill' })
+      .greyscale()
+      .raw()
+      .toBuffer();
+    signatures.push({ filename, raw });
+  }
+
+  const duplicates = [];
+  for (let i = 0; i < signatures.length; i += 1) {
+    const a = signatures[i];
+    for (let j = i + 1; j < signatures.length; j += 1) {
+      const b = signatures[j];
+      const len = Math.min(a.raw.length, b.raw.length);
+      if (len === 0) continue;
+      let diffSum = 0;
+      for (let k = 0; k < len; k += 1) {
+        diffSum += Math.abs(a.raw[k] - b.raw[k]);
+      }
+      const avgDiff = diffSum / len;
+      if (avgDiff <= threshold) {
+        duplicates.push({
+          fileA: a.filename,
+          fileB: b.filename,
+          avgDiff: Number(avgDiff.toFixed(3)),
+        });
+      }
+    }
+  }
+
+  duplicates.sort((x, y) => x.avgDiff - y.avgDiff || x.fileA.localeCompare(y.fileA));
+
+  return {
+    ok: duplicates.length === 0,
+    checkedCount: signatures.length,
+    threshold,
+    duplicates,
+  };
+}
+
 export function isApprovalConfirmed(rawInput) {
   const normalized = String(rawInput || '')
     .trim()
@@ -581,7 +644,7 @@ function printRawConversionReport(conv) {
   );
 }
 
-function printEvaluationReport(report) {
+function printEvaluationReport(report, duplicateReport = null) {
   console.log('\n=== 3. KONTROLA KARIET V public/cards/art/ ===');
   console.log(
     `Kompletizácia: ${report.readyCount} / ${report.totalExpected} kariet (${report.completionPct.toFixed(1)} %) — ${report.categoriesCount} kategórií × 3 triedy`
@@ -596,14 +659,26 @@ function printEvaluationReport(report) {
     console.log(`  - ${TIER_LABELS[size] || size}: ${stats.ready} / ${stats.total}`);
   }
 
-  if (report.validFiles.length > 0) {
-    console.log(`\nOverené platné karty (${EXPECTED_WIDTH} × ${EXPECTED_HEIGHT} px WebP):`);
-    for (const item of report.validFiles) {
-      const kb = (item.sizeBytes / 1024).toFixed(1);
-      console.log(
-        `  [OK] ${item.filename.padEnd(28)} ${item.width}×${item.height} px (${kb} KB)`
-      );
-    }
+  const validByName = new Map(report.validFiles.map((f) => [f.filename, f]));
+  const dupFileSet = new Set();
+  for (const d of duplicateReport?.duplicates || []) {
+    dupFileSet.add(d.fileA);
+    dupFileSet.add(d.fileB);
+  }
+
+  console.log('\nPrehľad funkčných kariet podľa kategórií (1★ small | 2★ medium | 3★ large):');
+  for (const spec of MACHINE_TYPE_SPECS) {
+    const cells = VALID_SIZE_TIERS.map((size) => {
+      const fname = `${spec.archetypeKey}_${size}.webp`;
+      const rec = validByName.get(fname);
+      if (!rec) return 'CHÝBA     ';
+      const kb = `${Math.round(rec.sizeBytes / 1024)}KB`;
+      const tag = dupFileSet.has(fname) ? 'DUP' : 'OK ';
+      return `${tag} ${kb.padStart(5)} `;
+    });
+    console.log(
+      `  ${spec.archetypeKey.padEnd(15)} (${spec.categoryTitle.padEnd(21)}) | ${cells.join('| ')}`
+    );
   }
 
   if (report.missingSlots.length > 0) {
@@ -613,6 +688,23 @@ function printEvaluationReport(report) {
     }
   } else {
     console.log(`\nVšetkých ${report.totalExpected} kariet je kompletne pripravených!`);
+  }
+
+  if (duplicateReport) {
+    if (duplicateReport.duplicates.length === 0) {
+      console.log(
+        `Kontrola vizuálnych duplicít: 0 duplicít (overených ${duplicateReport.checkedCount} ilustrácií, prah diff <= ${duplicateReport.threshold}).`
+      );
+    } else {
+      console.error(
+        `\n[CHYBA] Nájdené vizuálne duplicitné ilustrácie (${duplicateReport.duplicates.length}):`
+      );
+      for (const dup of duplicateReport.duplicates) {
+        console.error(
+          `  [DUP] ${dup.fileA} <-> ${dup.fileB} (avgDiff=${dup.avgDiff.toFixed(2)})`
+        );
+      }
+    }
   }
 
   if (report.errors.length > 0) {
@@ -667,14 +759,27 @@ async function runCli() {
     }
   }
 
-  // 3. Validácia všetkých .webp kariet v public/cards/art/
+  // 3. Validácia všetkých .webp kariet v public/cards/art/ vrátane kontroly vizuálnych duplicít
   const filesWithBuffers = readCardWebpHeaders(CARDS_ART_DIR);
   const report = evaluateCardsDirectory(filesWithBuffers, validCategoryIds);
-  printEvaluationReport(report);
+  const duplicateReport = await detectVisualDuplicates(
+    report.validFiles.map((item) => ({
+      filename: item.filename,
+      filePath: path.join(CARDS_ART_DIR, item.filename),
+    }))
+  );
+  printEvaluationReport(report, duplicateReport);
 
   if (!report.ok) {
     console.error(
       '\n[STOP] Validácia kariet zlyhala (neplatný názov alebo rozlíšenie != 1400 × 2100 px). Končím bez commitu.'
+    );
+    process.exit(1);
+  }
+
+  if (!duplicateReport.ok) {
+    console.error(
+      '\n[STOP] Validácia kariet zlyhala (nájdené vizuálne duplicitné ilustrácie medzi kartami). Končím bez commitu.'
     );
     process.exit(1);
   }

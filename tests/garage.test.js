@@ -10342,26 +10342,22 @@ test('66. Phase 1 buildings, Detské ihrisko +2 bonus, garage capacity (10/12/22
   assert.match(identifySrc, /thinkingLevel:\s*'low'/);
 });
 
-test('67. 57-card Warframe Mod assets & UI wiring: 18 staged first_*.webp + buldozer tier art paths mapped across 57 cards, medallions, zero rescue references, Saira Condensed/Oxanium fonts, CollectibleCard & CardsView wiring', () => {
-  // 1. All 57 MACHINE_CARDS map to valid art paths and medallions (buldozer assets staged locally via Local Asset Staging)
+test('67. 57-card Warframe Mod assets & UI wiring: all 57 tier art paths mapped directly on disk, medallions, zero rescue references, Saira Condensed/Oxanium fonts, CollectibleCard & CardsView wiring', () => {
+  // 1. All 57 MACHINE_CARDS map to valid primaryArt/art files on disk and medallions (buldozer medallion pending)
   assert.equal(MACHINE_CARDS.length, 57);
-  const STAGED_LOCAL_ARCHETYPES = new Set(['buldozer']);
+  const PENDING_MEDALLION_ARCHETYPES = new Set(['buldozer']);
   for (const card of MACHINE_CARDS) {
-    assert.equal(card.primaryArt, `/cards/art/${card.archetypeId}_${card.sizeClass}.webp`);
+    const expectedArt = `/cards/art/${card.archetypeId}_${card.sizeClass}.webp`;
+    assert.equal(card.primaryArt, expectedArt);
+    assert.equal(card.art, expectedArt);
+    assert.equal(card.fallbackArt, undefined);
     assert.ok(
       fs.existsSync(path.join(rootDir, 'public', card.primaryArt)),
       `Missing machine primaryArt file on disk: ${card.primaryArt}`
     );
-    if (STAGED_LOCAL_ARCHETYPES.has(card.archetypeId)) {
-      assert.equal(card.art, `/cards/art/${card.archetypeId}_${card.sizeClass}.webp`);
-      assert.equal(card.fallbackArt, '/cards/art/first_bager.webp');
-    } else {
-      assert.equal(card.art, `/cards/art/first_${card.archetypeId}.webp`);
-      assert.equal(card.fallbackArt, `/cards/art/first_${card.archetypeId}.webp`);
-    }
     for (const slot of card.slots) {
       assert.ok(slot.medallion && slot.medallion.startsWith('/cards/medallions/'));
-      if (!STAGED_LOCAL_ARCHETYPES.has(card.archetypeId)) {
+      if (!PENDING_MEDALLION_ARCHETYPES.has(card.archetypeId)) {
         assert.ok(
           fs.existsSync(path.join(rootDir, 'public', slot.medallion)),
           `Missing medallion file on disk: ${slot.medallion}`
@@ -11676,7 +11672,7 @@ test('76. Buldozér (buldozer) expansion: 19 categories / 57 cards, all 3 size v
     assert.equal(card.rarity, exp.rarity);
     assert.equal(card.art, exp.art);
     assert.equal(card.primaryArt, exp.art);
-    assert.equal(card.fallbackArt, '/cards/art/first_bager.webp');
+    assert.equal(card.fallbackArt, undefined);
     assert.ok(typeof card.specBadge === 'string' && card.specBadge.length > 6);
     assert.ok(typeof card.power === 'string' && card.power.length > 3);
     assert.ok(typeof card.bladeType === 'string' && card.bladeType.length > 6);
@@ -11929,6 +11925,10 @@ test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions 
   const pkgJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   assert.equal(pkgJson.scripts['cards:publish'], 'node scripts/publish-cards.mjs');
   assert.equal(
+    pkgJson.scripts['cards:check'],
+    'node scripts/publish-cards.mjs --check-only'
+  );
+  assert.equal(
     pkgJson.scripts['assets:art'],
     'node scripts/publish-cards.mjs --convert-only'
   );
@@ -11937,6 +11937,7 @@ test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions 
   const pubSrc = fs.readFileSync(path.join(rootDir, 'scripts/publish-cards.mjs'), 'utf8');
   assert.match(pubSrc, /'pull',\s*'--rebase',\s*'--autostash',\s*'origin',\s*'main'/);
   assert.match(pubSrc, /processRawArtDirectory\(/);
+  assert.match(pubSrc, /detectVisualDuplicates\(/);
   assert.match(pubSrc, /--convert-only/);
   assert.doesNotMatch(pubSrc, /'run',\s*'assets:art'/);
   assert.match(pubSrc, /'status',\s*'--short',\s*'public\/cards\/art'/);
@@ -11948,9 +11949,11 @@ test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions 
   // 5. Offline sharp conversion test: synthetic PNG buffer -> 1400 × 2100 px WebP verified via parseWebpDimensions
   const os = await import('node:os');
   const { default: sharp } = await import('sharp');
-  const { convertImageBufferToCardWebp, processRawArtDirectory } = await import(
-    '../scripts/publish-cards.mjs'
-  );
+  const {
+    convertImageBufferToCardWebp,
+    processRawArtDirectory,
+    detectVisualDuplicates,
+  } = await import('../scripts/publish-cards.mjs');
 
   // Create a synthetic square 240×240 RGBA PNG buffer (non-2:3 ratio to verify center-crop to 2:3 + resize to 1400×2100)
   const syntheticPngBuffer = await sharp({
@@ -12012,6 +12015,42 @@ test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions 
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+
+  // 7. detectVisualDuplicates: flags identical images, passes distinct images, and verifies 0 duplicates across all 57 repo cards
+  const distinctDarkPng = await sharp({
+    create: {
+      width: 240,
+      height: 360,
+      channels: 4,
+      background: { r: 22, g: 38, b: 64, alpha: 1 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  const dupSynthetic = await detectVisualDuplicates([
+    { filename: 'pluh_small.webp', buffer: syntheticPngBuffer },
+    { filename: 'ratrak_small.webp', buffer: syntheticPngBuffer },
+    { filename: 'zametacie_small.webp', buffer: distinctDarkPng },
+  ]);
+  assert.equal(dupSynthetic.ok, false);
+  assert.equal(dupSynthetic.checkedCount, 3);
+  assert.equal(dupSynthetic.duplicates.length, 1);
+  assert.equal(dupSynthetic.duplicates[0].fileA, 'pluh_small.webp');
+  assert.equal(dupSynthetic.duplicates[0].fileB, 'ratrak_small.webp');
+
+  const liveArtDir = path.join(rootDir, 'public', 'cards', 'art');
+  const liveCardSources = MACHINE_CARDS.map((card) => ({
+    filename: path.basename(card.primaryArt),
+    filePath: path.join(liveArtDir, path.basename(card.primaryArt)),
+  }));
+  const liveDupCheck = await detectVisualDuplicates(liveCardSources);
+  assert.equal(liveDupCheck.checkedCount, 57);
+  assert.equal(
+    liveDupCheck.ok,
+    true,
+    `Unexpected visual duplicates in public/cards/art/: ${JSON.stringify(liveDupCheck.duplicates)}`
+  );
 });
 
 test('78. Collector\'s Hangar / Technický trezor redesign: Chakra Petch & Inter fonts, tier/amber CSS tokens, glassmorphism utilities, metallic pill filters, card tier glow & foil sheen, detail SVG reticle & telemetry panel, and dual-theme integrity', () => {

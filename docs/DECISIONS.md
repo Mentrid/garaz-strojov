@@ -13,7 +13,7 @@ Stručný zdroj trvalého kontextu medzi chatmi. Zapisuj sem iba rozhodnutia, kt
 ### 🃏 Kartičky a album
 - 57-kartový systém v štýle Warframe Mod (`src/cards.js`): **19 archetypov pracovných strojov × 3 veľkosti** (`small` 1★ bronz, `medium` 2★ striebro, `large` 3★ zlato), 9 domén polarity, 7 súprav so set bonusmi a 3D kovovým leskom.
 - Hračky, LEGO a zaparkované stroje (`Parkovisko`) sú z kariet aj trofejí zámerne vylúčené.
-- Publikovanie ilustrácií kariet beží cez čisto Node.js `sharp` pipeline `npm run cards:publish` (`scripts/publish-cards.mjs`); detaily karty ukazujú celú orámovanú zberateľskú kartu bez samostatného lightboxu.
+- Publikovanie a kontrola ilustrácií kariet beží cez čisto Node.js `sharp` pipeline `npm run cards:publish` a `npm run cards:check` (`scripts/publish-cards.mjs`, vrátane perceptuálnej kontroly vizuálnych duplicít a prehľadu 19×3); všetkých 57 kariet mieri priamo na `/cards/art/<archetype>_<small|medium|large>.webp` bez legacy fallbackov `first_*.webp` a detaily karty ukazujú celú orámovanú kartu bez samostatného lightboxu.
 
 ### 🤖 AI, kamera a parkovisko
 - Serverová identifikácia (`api/identify.js`, Vercel function `maxDuration: 60`) používa 2-krokovú pipeline s `gemini-4-neon` a celkovým časovým rozpočtom 55 s.

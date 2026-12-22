@@ -11,6 +11,7 @@
     "sync:lego": "node scripts/sync-lego-catalog.mjs",
     "assets:frames": "python scripts/process_card_assets.py --mode frames",
     "assets:art": "node scripts/publish-cards.mjs --convert-only",
+    "cards:check": "node scripts/publish-cards.mjs --check-only",
     "cards:publish": "node scripts/publish-cards.mjs"
   },
   "devDependencies": {

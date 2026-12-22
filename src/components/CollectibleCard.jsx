@@ -135,7 +135,7 @@ function resolveCardStars(card, rarity) {
 
 /**
  * Zberateľská karta (pomer 2:3 + rounded-2xl + container-type: inline-size):
- * - Vrstva 1 (z-0): Celoplošný obrázok stroja (`/cards/art/{categoryId}_{sizeTier}.webp` s fallbackom na `first_{categoryId}.webp`)
+ * - Vrstva 1 (z-0): Celoplošný obrázok stroja (`/cards/art/{categoryId}_{sizeTier}.webp`)
  * - Vrstva 2 (z-10): Priehľadný PNG rámik s brúsenou hornou a spodnou kovovou lištou (`/cards/frames/clamp-bronze|silver|gold.png`)
  * - Vrstva 3 (z-20): Ostrý gravírovaný slovenský text (`Saira Condensed`, `#151921`) nad hornou a dolnou kovovou lištou
  *   + kompaktná tmavá pilulka počtu (`2×`, `Oxanium`) v pravom dolnom rohu nad spodnou lištou
@@ -159,16 +159,12 @@ export default function CollectibleCard({
     categoryId && sizeTier
       ? `/cards/art/${categoryId}_${sizeTier}.webp`
       : String(card?.art || '').trim();
-  const fallbackArtSrc =
-    String(card?.fallbackArt || '').trim() ||
-    (categoryId
-      ? `/cards/art/first_${categoryId}.webp`
-      : String(card?.art || '').trim());
+  const fallbackArtSrc = String(card?.fallbackArt || '').trim();
   const hasDistinctFallback = Boolean(
     fallbackArtSrc && fallbackArtSrc !== primaryArtSrc
   );
 
-  // 0 = primary ({categoryId}_{sizeTier}.webp), 1 = fallback (card.fallbackArt / first_{categoryId}.webp), 2 = placeholder
+  // 0 = primary ({categoryId}_{sizeTier}.webp), 1 = explicit card.fallbackArt (ak existuje), 2 = placeholder
   const [artStage, setArtStage] = useState(0);
 
   const isPaywallLocked = Boolean(lockedByPaywall) && !previewUnlocked;

@@ -19,7 +19,9 @@ Otvorené nápady, plánované funkcie a známe chyby roztriedené podľa 6 stá
 
 ## 🃏 Kartičky a album
 
-- *(Zatiaľ bez otvorených položiek — doplň pri extrakcii starých chatov alebo z chatu `🃏 Kartičky a album`.)*
+- [ ] [P2] Doplniť chýbajúci medailón `public/cards/medallions/buldozer.png` (a rozhodnúť o ponechaní/odstránení nepoužívaných `hasici.png` a `sanitka.png`).
+- [ ] [P2] Doplniť `excludePattern` pre archetyp `kamion` v `src/cards.js`, aby vozidlo v `sub-kamiony-valniky` so zvozom dreva neodomkýnalo súbežne `kamion` aj `zvoz_dreva`.
+- [ ] [P3] Rozhodnúť, či pridať karty aj pre zvyšné 4 podkategórie (`sub-cisterny`, `sub-odtahovky`, `sub-kosacky`, `sub-specialne-stroje`).
 
 ## 🤖 AI, kamera a parkovisko
 
