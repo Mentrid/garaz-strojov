@@ -25,6 +25,63 @@ const CONFIDENCE_STYLES = {
   },
 };
 
+function hasTokenCounts(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  return (
+    typeof entry.promptTokenCount === 'number' ||
+    typeof entry.candidatesTokenCount === 'number' ||
+    typeof entry.thoughtsTokenCount === 'number' ||
+    typeof entry.totalTokenCount === 'number'
+  );
+}
+
+function TokenMetricsRow({ label, model, entry, dataAttr }) {
+  if (!hasTokenCounts(entry)) return null;
+  return (
+    <div
+      {...(dataAttr ? { [dataAttr]: 'true' } : {})}
+      className="flex items-center justify-between gap-2 flex-wrap text-[0.71rem] leading-[1.35]"
+    >
+      <span className="font-bold text-muted">
+        {label}
+        {model ? (
+          <>
+            {' '}
+            <code className="px-1 py-0.5 rounded-[5px] bg-elevated text-ink text-[0.66rem] font-extrabold">
+              {model}
+            </code>
+          </>
+        ) : null}
+      </span>
+      <span className="inline-flex items-center gap-1.5 flex-wrap justify-end tabular-nums font-bold text-ink/90">
+        {typeof entry.promptTokenCount === 'number' && (
+          <span>
+            <span className="text-muted font-semibold">in:</span>{' '}
+            {entry.promptTokenCount.toLocaleString('sk-SK')}
+          </span>
+        )}
+        {typeof entry.candidatesTokenCount === 'number' && (
+          <span>
+            <span className="text-muted font-semibold">out:</span>{' '}
+            {entry.candidatesTokenCount.toLocaleString('sk-SK')}
+          </span>
+        )}
+        {typeof entry.thoughtsTokenCount === 'number' && (
+          <span className="text-amber-400">
+            <span className="opacity-80 font-semibold">think:</span>{' '}
+            {entry.thoughtsTokenCount.toLocaleString('sk-SK')}
+          </span>
+        )}
+        {typeof entry.totalTokenCount === 'number' && (
+          <span className="text-heading font-extrabold">
+            ({entry.totalTokenCount.toLocaleString('sk-SK')})
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
 export default function AiDiagnosticsPanel({
   source,
   resetKey = '',
@@ -41,6 +98,25 @@ export default function AiDiagnosticsPanel({
   if (!diag) return null;
 
   const confMeta = CONFIDENCE_STYLES[diag.confidence] || CONFIDENCE_STYLES.medium;
+  const step1Usage = diag.tokenUsage?.step1 || null;
+  const step2Usage = diag.tokenUsage?.step2 || null;
+  const webSearchUsage = diag.tokenUsage?.legoWebSearch || null;
+  const totalUsage = diag.tokenUsage?.total || null;
+  const resolvedStep1Model = diag.step1Model || step1Usage?.model || null;
+  const hasStep2Info = diag.step2Model !== undefined || step2Usage !== null;
+  const resolvedStep2Model =
+    typeof diag.step2Model === 'string' && diag.step2Model
+      ? diag.step2Model
+      : typeof step2Usage?.model === 'string' && step2Usage.model
+      ? step2Usage.model
+      : null;
+  const showHybridModels = Boolean(resolvedStep1Model && hasStep2Info);
+  const showTokenUsage = Boolean(
+    hasTokenCounts(step1Usage) ||
+      hasTokenCounts(step2Usage) ||
+      hasTokenCounts(webSearchUsage) ||
+      hasTokenCounts(totalUsage)
+  );
   const clueEntries = diag.visualCluesDetails
     ? Object.entries(VISUAL_CLUE_LABELS)
         .map(([key, label]) => ({
@@ -105,21 +181,114 @@ export default function AiDiagnosticsPanel({
           data-ai-diagnostics-body="true"
           className="mt-1.5 rounded-[16px] bg-app border border-elevated px-3 py-2.5 flex flex-col gap-2 text-[0.76rem] select-text"
         >
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
-              Model
-            </span>
-            <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-              <code className="px-2 py-0.5 rounded-[8px] bg-elevated text-ink text-[0.74rem] font-extrabold">
-                {diag.modelUsed}
-              </code>
-              {diag.escalated && (
-                <span className="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-400/40 text-[0.68rem] font-black">
-                  (Eskalované)
+          {showHybridModels ? (
+            <div
+              data-ai-pipeline-models="true"
+              className="flex flex-col gap-1.5"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                  Model Krok 1
                 </span>
-              )}
+                <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                  <code
+                    data-ai-step1-model={resolvedStep1Model}
+                    className="px-2 py-0.5 rounded-[8px] bg-elevated text-ink text-[0.73rem] font-extrabold"
+                  >
+                    {resolvedStep1Model}
+                  </code>
+                  {step1Usage?.thinkingLevel && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/35 text-[0.64rem] font-black leading-none">
+                      thinking: {step1Usage.thinkingLevel}
+                    </span>
+                  )}
+                  {diag.escalated && (
+                    <span className="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-400/40 text-[0.68rem] font-black">
+                      (Eskalované)
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                  Model Krok 2
+                </span>
+                <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                  {resolvedStep2Model ? (
+                    <code
+                      data-ai-step2-model={resolvedStep2Model}
+                      className="px-2 py-0.5 rounded-[8px] bg-elevated text-ink text-[0.73rem] font-extrabold"
+                    >
+                      {resolvedStep2Model}
+                    </code>
+                  ) : (
+                    <span
+                      data-ai-step2-model="skipped"
+                      className="px-2 py-0.5 rounded-full bg-elevated text-muted text-[0.68rem] font-bold"
+                    >
+                      Preskočené
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                Model
+              </span>
+              <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                <code className="px-2 py-0.5 rounded-[8px] bg-elevated text-ink text-[0.74rem] font-extrabold">
+                  {diag.modelUsed}
+                </code>
+                {diag.escalated && (
+                  <span className="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-400/40 text-[0.68rem] font-black">
+                    (Eskalované)
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {showTokenUsage && (
+            <div
+              data-ai-token-usage="true"
+              className="pt-1.5 border-t border-elevated/80 flex flex-col gap-1"
+            >
+              <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">
+                Spotreba tokenov
+              </span>
+              <TokenMetricsRow
+                label="Krok 1"
+                model={resolvedStep1Model}
+                entry={step1Usage}
+                dataAttr="data-ai-step1-tokens"
+              />
+              <TokenMetricsRow
+                label="Krok 1b"
+                model={webSearchUsage?.model || null}
+                entry={webSearchUsage}
+                dataAttr="data-ai-web-search-tokens"
+              />
+              <TokenMetricsRow
+                label="Krok 2"
+                model={resolvedStep2Model}
+                entry={step2Usage}
+                dataAttr="data-ai-step2-tokens"
+              />
+              {hasTokenCounts(totalUsage) &&
+                (hasTokenCounts(step2Usage) || hasTokenCounts(webSearchUsage)) && (
+                  <div className="pt-1 mt-0.5 border-t border-elevated/60">
+                    <TokenMetricsRow
+                      label="Celkom"
+                      model={null}
+                      entry={totalUsage}
+                      dataAttr="data-ai-total-tokens"
+                    />
+                  </div>
+                )}
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[0.68rem] font-extrabold uppercase tracking-[0.04em] text-muted">

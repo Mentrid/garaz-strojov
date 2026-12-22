@@ -30,17 +30,92 @@ const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const FIRESTORE_OAUTH_SCOPE = 'https://www.googleapis.com/auth/datastore';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
-// Primary & sole model for two-step machine identification pipeline: gemini-4-neon
-export const PRIMARY_MODEL = 'gemini-4-neon';
-const SERVER_MODEL_CHAIN = [PRIMARY_MODEL];
+// Hybrid two-step machine identification pipeline:
+// - Step 1 (Vision with image(s): exact brand, model & visual cues): gemini-4-neon (thinkingLevel: 'low')
+// - Step 2 (Text-only categorization, Slovak copy & stats): gemini-4-hydrogen (fast, no thinking tokens)
+export const STEP1_MODEL = 'gemini-4-neon';
+export const STEP2_MODEL = 'gemini-4-hydrogen';
+export const PRIMARY_MODEL = STEP1_MODEL;
+const STEP1_MODEL_CHAIN = [STEP1_MODEL];
+const STEP2_MODEL_CHAIN = [STEP2_MODEL];
 const ESCALATION_MODEL_CHAIN = [];
 export const ESCALATION_CONFIDENCE_THRESHOLD = 0.85;
 const PRIMARY_RETRY_DELAY_MS = 600;
 const GEMINI_REQUEST_TIMEOUT_MS = 50000;
 const STEP2_REQUEST_TIMEOUT_MS = 25000;
 export const STEP1_MAX_OUTPUT_TOKENS = 8192;
-export const STEP2_MAX_OUTPUT_TOKENS = 8192;
+export const STEP2_MAX_OUTPUT_TOKENS = 4096;
 const PRO_ESCALATION_TIMEOUT_MS = 40000;
+
+export function extractUsageMetadata(geminiJson) {
+  const meta = geminiJson?.usageMetadata;
+  if (!meta || typeof meta !== 'object') return null;
+  const toNonNegInt = (val) =>
+    val !== null &&
+    val !== undefined &&
+    val !== '' &&
+    Number.isFinite(Number(val)) &&
+    Number(val) >= 0
+      ? Math.trunc(Number(val))
+      : null;
+
+  const promptTokenCount = toNonNegInt(meta.promptTokenCount);
+  const candidatesTokenCount = toNonNegInt(meta.candidatesTokenCount);
+  const thoughtsTokenCount = toNonNegInt(meta.thoughtsTokenCount);
+  const totalTokenCount = toNonNegInt(meta.totalTokenCount);
+
+  if (
+    promptTokenCount === null &&
+    candidatesTokenCount === null &&
+    thoughtsTokenCount === null &&
+    totalTokenCount === null
+  ) {
+    return null;
+  }
+
+  const resolvedTotal =
+    totalTokenCount !== null
+      ? totalTokenCount
+      : (promptTokenCount ?? 0) +
+        (candidatesTokenCount ?? 0) +
+        (thoughtsTokenCount ?? 0);
+
+  return {
+    ...(promptTokenCount !== null ? { promptTokenCount } : {}),
+    ...(candidatesTokenCount !== null ? { candidatesTokenCount } : {}),
+    ...(thoughtsTokenCount !== null ? { thoughtsTokenCount } : {}),
+    totalTokenCount: resolvedTotal,
+  };
+}
+
+function mergeTokenUsage(a, b) {
+  if (!a) return b ? { ...b } : null;
+  if (!b) return { ...a };
+  const hasPrompt =
+    typeof a.promptTokenCount === 'number' || typeof b.promptTokenCount === 'number';
+  const hasCandidates =
+    typeof a.candidatesTokenCount === 'number' ||
+    typeof b.candidatesTokenCount === 'number';
+  const hasThoughts =
+    typeof a.thoughtsTokenCount === 'number' ||
+    typeof b.thoughtsTokenCount === 'number';
+  const promptTokenCount = (a.promptTokenCount || 0) + (b.promptTokenCount || 0);
+  const candidatesTokenCount =
+    (a.candidatesTokenCount || 0) + (b.candidatesTokenCount || 0);
+  const thoughtsTokenCount =
+    (a.thoughtsTokenCount || 0) + (b.thoughtsTokenCount || 0);
+  const totalTokenCount =
+    typeof a.totalTokenCount === 'number' && typeof b.totalTokenCount === 'number'
+      ? a.totalTokenCount + b.totalTokenCount
+      : promptTokenCount + candidatesTokenCount + thoughtsTokenCount;
+
+  return {
+    ...(hasPrompt ? { promptTokenCount } : {}),
+    ...(hasCandidates ? { candidatesTokenCount } : {}),
+    ...(hasThoughts ? { thoughtsTokenCount } : {}),
+    totalTokenCount,
+  };
+}
 
 const REBRICKABLE_API_BASE = 'https://rebrickable.com/api/v3/lego';
 export const REBRICKABLE_TIMEOUT_MS = 6000;
@@ -2221,10 +2296,12 @@ export async function runLegoWebSearchFallback({
 
       const geminiJson = await res.json().catch(() => null);
       const extracted = extractLegoSetCandidatesFromWebSearch(geminiJson);
+      const usage = extractUsageMetadata(geminiJson);
       return {
         ok: true,
         httpStatus: 200,
         extracted,
+        usage,
         modelId,
       };
     } catch (err) {
@@ -2246,6 +2323,7 @@ export async function runLegoWebSearchFallback({
   };
 
   let attempt = await invokeOnce(PRIMARY_MODEL, effectiveTimeoutMs);
+  let webUsage = attempt.usage || null;
   let retried = false;
   let retryCount = 0;
   let fallbackModelUsed = false;
@@ -2283,6 +2361,9 @@ export async function runLegoWebSearchFallback({
       retryReason = attempt.error || `HTTP ${attempt.httpStatus || 503}`;
       fallbackModelUsed = cleanFallback !== PRIMARY_MODEL;
       attempt = await invokeOnce(cleanFallback, nextTimeoutMs);
+      if (attempt.usage) {
+        webUsage = mergeTokenUsage(webUsage, attempt.usage);
+      }
     }
   }
 
@@ -2299,6 +2380,7 @@ export async function runLegoWebSearchFallback({
       sources: [],
       durationMs,
       modelUsed: usedModel,
+      ...(webUsage ? { tokenUsage: webUsage } : {}),
       retried,
       retryCount,
       fallbackModelUsed,
@@ -2317,6 +2399,7 @@ export async function runLegoWebSearchFallback({
     sources: extracted.sources,
     durationMs,
     modelUsed: usedModel,
+    ...(webUsage ? { tokenUsage: webUsage } : {}),
     retried,
     retryCount,
     fallbackModelUsed,
@@ -2573,79 +2656,36 @@ export function buildStep1VisionPrompt({
 } = {}) {
   let inputImagesBlock = '';
   if (hasSecondaryImage && hasFocusCrop) {
-    inputImagesBlock = `\nVSTUPNÉ OBRÁZKY (2 fotografie toho istého stroja z rôznych uhlov/vzdialeností + Focus Crop):\n- Obrázok 1 (1. fotografia): pôvodný záber stroja (kontext, mierka, celok).\n- Obrázok 2 (2. fotografia): doplňujúci záber toho istého stroja z iného uhla alebo bližšie k detailom, logu a nápisom.\n- Obrázok 3 (Focus Crop): priblížený výrez stredu 1. fotky.\n- Vyhodnoť VŠETKY obrázky spoločne pre čo najpresnejšie určenie typu, značky a modelu.\n- POVINNE vyhodnoť pole "bothPhotosValidMachine": nastav true IBA vtedy, ak 1. AJ 2. fotografia skutočne zobrazujú tento pracovný stroj (alebo jeho fyzickú 3D hračku) a nie sú rozmazané, prázdne, obrazovkou/2D obrázkom ani úplne iným nesúvisiacim objektom; inak false.\n`;
+    inputImagesBlock = `\nOBRÁZKY (2 fotky + Focus Crop): Obrázok 1 (1. fotka: celok/mierka), Obrázok 2 (2. fotka: iný uhol/detail), Obrázok 3 (Focus Crop stredu 1. fotky). Vyhodnoť všetky spolu. POVINNE vyplň "bothPhotosValidMachine": true iba ak 1. aj 2. fotka reálne zobrazujú tento pracovný stroj/3D hračku (nie obrazovka/2D/iný objekt); inak false.\n`;
   } else if (hasSecondaryImage) {
-    inputImagesBlock = `\nVSTUPNÉ OBRÁZKY (2 fotografie toho istého stroja z rôznych uhlov alebo vzdialeností):\n- Obrázok 1 (1. fotografia): pôvodný záber stroja.\n- Obrázok 2 (2. fotografia): doplňujúci záber toho istého stroja z iného uhla alebo bližšie k logu, typovému štítku a pracovnej časti.\n- Vyhodnoť OBA obrázky spoločne pre presnejšie určenie typu, značky a modelu stroja.\n- POVINNE vyhodnoť pole "bothPhotosValidMachine": nastav true IBA vtedy, ak 1. AJ 2. fotografia skutočne zobrazujú tento pracovný stroj (alebo jeho fyzickú 3D hračku) a spĺňajú základné kritériá (nie obrazovka/2D obrázok, nie úplne iný nesúvisiaci objekt); inak false.\n`;
+    inputImagesBlock = `\nOBRÁZKY (2 fotky): Obrázok 1 (1. fotka: celok), Obrázok 2 (2. fotka: iný uhol/detail loga). Vyhodnoť oba spolu. POVINNE vyplň "bothPhotosValidMachine": true iba ak 1. aj 2. fotka reálne zobrazujú tento pracovný stroj/3D hračku (nie obrazovka/2D/iný objekt); inak false.\n`;
   } else if (hasFocusCrop) {
-    inputImagesBlock = `\nVSTUPNÉ OBRÁZKY (2 zábery z jednej fotografie):\n- Obrázok 1 (celý záber): slúži na určenie celkového typu stroja, podvozku, pracovnej nadstavby, mierky a prostredia (skutočný stroj vs. hračka).\n- Obrázok 2 (Focus Crop – priblížený detail stredu tej istej fotky): použi ho na presné prečítanie loga výrobcu, značky, čísla modelu a typových štítkov/nápisov na stroji. Oba obrázky zobrazujú ten istý stroj.\n`;
+    inputImagesBlock = `\nOBRÁZKY: Obrázok 1 (celý záber) – typ, podvozok, nadstavba, mierka; Obrázok 2 (Focus Crop stredu tej istej fotky) – čítanie loga, značky, čísla modelu a štítkov.\n`;
   }
 
-  return `Si expert na presnú vizuálnu identifikáciu stavebných, nákladných, skladových, poľnohospodárskych, lesných, mestských a zimných pracovných strojov (a ich fyzických 3D hračiek/makiet ako Bruder, Siku, LEGO, Lena).
+  return `Si expert na vizuálnu identifikáciu pracovných strojov (stavebné, nákladné, skladové, poľnohospodárske, lesné, mestské, zimné) a ich fyzických 3D hračiek/makiet (Bruder, Siku, LEGO, Lena).
 ${inputImagesBlock}
-Tvoja úloha je postupovať STRIKTNE OD VIZUÁLNYCH DÔKAZOV K ZÁVERU (Evidence-First) a najprv zaznamenať len to, čo na fotke skutočne vidíš, až potom určiť typ stroja, pôvodného výrobcu (brand) a presný model (model).
+ÚSPORNÝ VÝSTUP: Vráť len čistý, kompaktný JSON bez omáčok. Všetky textové hodnoty píš heslovite a maximálne stručne (visualCues.*: 2–5 slov, scaleAssessment: max 8 slov, visualNotes: max 12 slov, hint: max 7 slov, photoTip: max 12 slov).
 
-POSTUP A POVINNÉ PORADIE POLÍ (EVIDENCE-FIRST):
-1. "visibleText" (pole string[]):
-   - Vypíš VÝHRADNE presné nápisy, čísla, výrobné štítky a logá, ktoré na stroji skutočne a čitateľne vidíš (napr. ["JCB", "4CX"], ["ZETOR", "7745"], ["LOXAM"]).
-   - NIKDY si nápisy nedomýšľaj ani nedopĺňaj nečitateľné znaky. Ak na fotke nie je žiadny čitateľný text/logo, vráť prázdne pole [].
+EVIDENCE-FIRST PORADIE POLÍ:
+1. "visibleText": iba skutočne čitateľné nápisy/čísla/logá (napr. ["JCB","4CX"], ["LOXAM"]). Nič nedomýšľaj; bez textu vráť [].
+2. "visualCues": heslovite "chassis" (pásy/kolesá/nápravy), "workTool" (lyžica, predná lopata+zadný podkop=traktor bager, široká čelná radlica pásového stroja bez kopacieho ramena a bez nakladacej lyžice=buldozer, žeriav, bubon, cisterna, lis na odpad, kosačka), "dominantColor", "environment".
+3. "scaleAssessment": 1 krátka fráza skutočný stroj vs. 3D hračka (piesok/koberec/stôl/plast/skrutky/mierka — pozor na hračky Bruder, Siku, LEGO, Lena vonku!).
+4. "confidence": rozdelené "typeConfidence", "brandConfidence", "modelConfidence" ("high"|"medium"|"low"). Bez čitateľného loga alebo jasného znaku značky MUSÍ byť brandConfidence="low"; bez jasného čísla/generácie modelConfidence="low".
+5. "photoTip": iba ak isMachine=true a (typeConfidence!="high" alebo brandConfidence="low" alebo dilema modelov) → max 1 krátky SK tip pre 2. fotku; pri istote null.
+6. "candidateModels": 2–4 podobné modely TEJ ISTEJ ZNAČKY ([{"name":"CAT 308 CR","hint":"8t, krátka zadná časť"}]) iba ak isMachine=true, brandConfidence!="low" a modelConfidence!="high"; inak [].
 
-2. "visualCues" (objekt objektívnych pozorovaní):
-   - "chassis": podvozok (gumené/oceľové pásy, kolesá + počet náprav, kĺbový podvozok, koľajnice).
-   - "workTool": hlavný pracovný nástroj/nadstavba (podkopová lyžica, predná lopata + zadný podkop = traktor bager, široká čelná tlačná radlica pásového buldozéra + zadný rozrývač bez kopacieho ramena a bez nakladacej lyžice = buldozer, hák, žeriavové rameno, miešací bubon, cisterna, kosačka, lis na odpad, tiltrotátor).
-   - "dominantColor": dominantná viditeľná farba stroja z fotky.
-   - "environment": prostredie (stavenisko, asfalt, hlina, pole, les, zjazdovka, pieskovisko, koberec, stôl, interiér, obrazovka).
+ANTI-HALUCINÁCIE (ZÁVÄZNÉ):
+- brandConfidence="low" → brand="", model="", exactName="" (nikdy netipuj podľa farby!).
+- modelConfidence="low" → model="", exactName=iba brand.
+- POŽIČOVNE (TVAR NAD FARBOU): ignoruj farby/polepy Loxam, Boels, Ramirent, Kiloutou; NIKDY ich nedávaj do brand/model/exactName. Urči výrobcu podľa tvaru kabíny/ramena/štítku, inak brandConfidence="low", brand="".
 
-3. "scaleAssessment" (skutočný stroj vs. hračka/model):
-   - Vyhodnoť mierku na základe okolia, textúry podkladu (zrnká piesku, koberec, drevený stôl, dlažba, detská ruka vs. skutočný asfalt, hlina, budovy, stromy), hrúbky a lesku plastových dielov, viditeľných skrutiek/spojov a detailov hydrauliky.
-   - Daj si obzvlášť pozor na odlíšenie kvalitných hračiek (Bruder, Siku, LEGO, Lena) fotených vonku na pieskovisku alebo tráve od skutočných strojov!
+STREDNÁ EURÓPA / SK: Tatra, Locust (UNC), Wacker Neuson, Kramer, Liebherr, JCB, CAT, Volvo, Komatsu, Kubota, Takeuchi, Bobcat, Multicar, Bucher, Aebi, MAN, Mercedes-Benz, Iveco, Scania; Zetor, LKT, John Deere, Claas, Fendt, New Holland, Case IH, Massey Ferguson, Deutz-Fahr, Valtra; PistenBully, Prinoth; LEGO (City, Technic, Duplo), Bruder, Siku, Lena.
 
-4. "confidence" (rozdelená istota: "high" | "medium" | "low"):
-   - "typeConfidence": istota určenia typu/kategórie stroja.
-   - "brandConfidence": istota určenia pôvodného výrobcu/značky (bez čitateľného loga alebo jednoznačného konštrukčného znaku značky MUSÍ byť "low").
-   - "modelConfidence": istota určenia presného číselného/typového označenia modelu (bez jasného označenia alebo jednoznačného rozpoznania generácie MUSÍ byť "low").
-
-5. "photoTip" (voliteľný praktický tip pre používateľa v slovenčine):
-   - Ak "isMachine" === true a ("typeConfidence" !== "high" ALEBO "brandConfidence" === "low" ALEBO máš dilemu medzi viacerými modelmi tej istej značky), vyplň krátky, praktický 1-vetný tip v slovenčine, ako stroj lepšie odfotiť na 2. pokus (napr. "Skús odfotiť stroj viac z boku alebo bližšie k typovému štítku na ramene.").
-   - Ak sú typ, značka aj model jednoznačné ("high"), nastav "photoTip": null.
-
-6. "candidateModels" (pole 2 až 4 objektov { "name": string, "hint": string } — IBA pre dilemu v rámci jednej známej značky):
-   - Vyplň 2 až 4 najpravdepodobnejšie podobné modely TEJ ISTEJ ZNAČKY iba vtedy, keď "isMachine" === true, značka je známa ("brandConfidence" !== "low"), ale presný model nie je jednoznačný ("modelConfidence" !== "high") — platí pre skutočné stroje aj pre hračky/modely (napr. Bruder, LEGO).
-   - Každá položka musí začínať tou istou značkou a obsahovať stručný slovenský "hint" pre odlíšenie (napr. [{"name": "CAT 308 CR", "hint": "8-tonový pásový bager, kompaktná zadná časť"}, {"name": "CAT 309 CR", "hint": "väčšia 9-tonová verzia s dlhším ramenom"}]).
-   - Ak je značka neznáma ("brandConfidence" === "low"), presný model je istý ("modelConfidence" === "high"), alebo by kandidáti patrili rôznym značkám, VŽDY vráť prázdne pole [].
-
-PRÍSNE PRAVIDLO PROTI HALUCINÁCIÁM (ZÁVÄZNÉ):
-- Ak "brandConfidence" === "low", pole "brand" NECHAJ PRÁZDNE ("") a pole "model" NECHAJ PRÁZDNE ("")! NIKDY netipuj značku len podľa farby (napr. NEHÁDAJ automaticky CAT pri každom žltom stroji ani John Deere pri každom zelenom traktore).
-- Ak "modelConfidence" === "low", pole "model" NECHAJ PRÁZDNE ("") — NIKDY nevymýšľaj presné číslo modelu!
-- Ak "brandConfidence" === "low", nechaj prázdne aj "exactName" (""). Ak je značka spoľahlivá ("high" alebo "medium"), ale "modelConfidence" === "low", do "exactName" uveď IBA samotnú značku (napr. "Wacker Neuson").
-
-REGIONÁLNY KONTEXT (SLOVENSKO / STREDNÁ EURÓPA):
-Fotky pochádzajú primárne zo Slovenska a strednej Európy — nezamieňaj európsku techniku s americkými značkami! Bežne sa tu vyskytujú:
-- Stavebné a komunálne: Tatra, Locust (UNC), Wacker Neuson, Kramer, Liebherr, JCB, CAT, Volvo, Komatsu, Kubota, Takeuchi, Bobcat, Multicar, Bucher, Aebi, MAN, Mercedes-Benz, Iveco, Scania.
-- Poľnohospodárske a lesné: Zetor, LKT, John Deere, Claas, Fendt, New Holland, Case IH, Massey Ferguson, Deutz-Fahr, Valtra.
-- Zimná technika: PistenBully, Prinoth.
-- Hračky: LEGO (City, Technic, Duplo), Bruder, Siku, Lena.
-
-ĎALŠIE PRAVIDLÁ:
-- PRAVIDLO „TVAR NAD FARBOU“ — POŽIČOVNE STROJOV:
-  * ÚPLNE IGNORUJ firemné farby a polepy požičovní ako LOXAM (červená), RAMIRENT (sivá/modrá), BOELS (oranžová), Kiloutou (žltá/červená).
-  * Do polí "brand", "model" a "exactName" NIKDY nepíš názov požičovne (LOXAM/RAMIRENT/BOELS)! Ak pôvodného výrobcu nevieš spoľahlivo určiť podľa konštrukcie kabíny, kapoty, vetracích mriežok, protizávažia a ramena, nastav "brandConfidence": "low" a "brand": "".
-- KEDY NASTAVIŤ "isMachine": false:
-  * Ak na fotke NIE JE pracovný stroj ani jeho 3D hračka (bežné osobné auto, SUV, bežná dodávka bez pracovnej nadstavby, človek/tvár, zviera, nábytok, jedlo), ALEBO ide o odfotenú obrazovku/monitor/2D tlačený obrázok, ALEBO je fotka príliš rozmazaná → nastav "isMachine": false, "isToyOrModel": false, "brand": "", "model": "", "exactName": "", "machineType": "", "confidence": {"typeConfidence": "low", "brandConfidence": "low", "modelConfidence": "low"}.
-  * Ochrana súkromia: pri človeku/tvári neopisuj osobu, uveď iba "nie je pracovný stroj".
-- PRAVOPIS: Nikdy nepoužívaj nesprávny tvar „traktorbagor“ – vždy „traktor bager“.
-- HRAČKY ZNAČKY LEGO ("isToyOrModel": true a značka je LEGO):
-  * Ak rozpoznáš stavebnicu LEGO (napr. LEGO City, LEGO Technic, LEGO Duplo, LEGO Creator), doplň:
-    - "legoSeries": názov série/sady bez slova „LEGO“ (napr. "City", "Technic", "Duplo", "Creator"),
-    - "legoSetNumber": presné číslo setu (napr. "60420"), IBA ak je spoľahlivo rozpoznateľné; inak null (NEHÁDAJ!),
-    - "legoReleaseYear": rok uvedenia sady na trh ako celé číslo (napr. 2026), IBA ak je spoľahlivo určiteľný; inak null (NEHÁDAJ!),
-    - "legoSearchQuery": krátke anglické kľúčové slová pre vyhľadávanie v LEGO katalógu Rebrickable (napr. "yellow construction excavator", "dump truck", "cement mixer", "bulldozer"), BEZ slova "LEGO" a bez názvu série,
-    - "minPartsEstimate" a "maxPartsEstimate": orientačný rozsah počtu dielikov modelu (celé čísla, napr. 80 a 250 pre malý City traktor, 400 a 900 pre väčší bager),
-    - "minYearEstimate": orientačný minimálny rok vydania podľa modernosti dielikov/dizajnu (napr. 2020 pre moderný set, 2015 pre starší; inak null),
-    - "maxYearEstimate": voliteľný horný rok vydania (napr. 2026), inak null,
-    - "legoElementId" / "legoPartNum" / "legoPartColorId": IBA ak je na fotke čitateľné 6–8-miestne číslo elementu alebo spoľahlivo rozpoznané číslo špecifického LEGO dielu (napr. "3001", "4599b"); inak null.
-  * Ak stroj NIE JE hračka značky LEGO, nastav všetky lego*, minPartsEstimate, maxPartsEstimate, minYearEstimate, maxYearEstimate na null.
-
-Vráť ČISTÝ JSON podľa schémy.`;
+NE-STROJ / PRAVOPIS / LEGO:
+- Osobný/SUV automobil, bežná dodávka, človek/tvár (neopisuj osobu, len "nie je pracovný stroj"), zviera, nábytok, obrazovka/monitor/2D obrázok alebo nečitateľný záber → isMachine=false, isToyOrModel=false, brand="", model="", exactName="", machineType="", všetky confidence="low".
+- Vždy píš "traktor bager" (nikdy "traktorbagor").
+- Iba pri LEGO hračke (isToyOrModel=true, brand="LEGO"): doplň legoSeries (bez slova LEGO), legoSetNumber (len isté, inak null), legoReleaseYear (len isté, inak null), legoSearchQuery (krátke EN slová bez LEGO/série, napr. "yellow construction excavator"), minPartsEstimate, maxPartsEstimate, minYearEstimate, maxYearEstimate, a legoElementId/legoPartNum/legoPartColorId len ak sú čitateľné (inak null). Pre ne-LEGO nechaj všetky tieto polia null.`;
 }
 
 export const STEP1_VISION_SCHEMA = {
@@ -2654,124 +2694,69 @@ export const STEP1_VISION_SCHEMA = {
     visibleText: {
       type: 'ARRAY',
       items: { type: 'STRING' },
-      description:
-        '1. POLE (Evidence-First): zoznam presných nápisov, čísel, kódov a log, ktoré na stroji skutočne a čitateľne vidíš. Bez domýšľania; ak nič nie je čitateľné, vráť [].',
+      description: 'Čitateľné nápisy/čísla/logá zo stroja bez domýšľania; inak [].',
     },
     visualCues: {
       type: 'OBJECT',
-      description:
-        '2. POLE (Evidence-First): stručné vizuálne pozorovania podvozku, pracovného nástroja, dominantnej farby a prostredia.',
+      description: 'Heslovité vizuálne znaky (2–5 slov na pole).',
       properties: {
-        chassis: {
-          type: 'STRING',
-          description:
-            'Podvozok stroja (kolesá / gumené alebo oceľové pásy / koľajnice / počet náprav).',
-        },
-        workTool: {
-          type: 'STRING',
-          description:
-            'Hlavný pracovný nástroj alebo nadstavba (lyžica, predná lopata + zadný podkop, radlica, hák, žeriav, miešací bubon, kosačka, cisterna, lis na odpad a pod.).',
-        },
-        dominantColor: {
-          type: 'STRING',
-          description: 'Dominantná viditeľná farba stroja z fotky.',
-        },
-        environment: {
-          type: 'STRING',
-          description:
-            'Prostredie záberu (stavenisko, asfalt, hlina, pole, les, zjazdovka, pieskovisko, koberec, stôl, interiér, obrazovka).',
-        },
+        chassis: { type: 'STRING', description: 'Podvozok (pásy/kolesá/nápravy).' },
+        workTool: { type: 'STRING', description: 'Hlavný nástroj/nadstavba.' },
+        dominantColor: { type: 'STRING', description: 'Hlavná farba stroja.' },
+        environment: { type: 'STRING', description: 'Prostredie záberu.' },
       },
       required: ['chassis', 'workTool', 'dominantColor', 'environment'],
     },
     scaleAssessment: {
       type: 'STRING',
-      description:
-        '3. POLE (Evidence-First): vyhodnotenie, či ide o skutočný stroj alebo hračku/model podľa mierky okolia, textúry podkladu (piesok/koberec/stôl vs. asfalt/hlina), hrúbky plastových dielov a spojov.',
+      description: 'Max 8 slov: reálny stroj vs. 3D hračka/model.',
     },
     confidence: {
       type: 'OBJECT',
-      description:
-        '4. POLE (Evidence-First): rozdelená miera istoty zvlášť pre typ stroja, značku a presný model.',
+      description: 'Rozdelená istota pre typ, značku a model.',
       properties: {
-        typeConfidence: {
-          type: 'STRING',
-          enum: ['high', 'medium', 'low'],
-          description: 'Istota určenia typu/kategórie stroja ("high" | "medium" | "low").',
-        },
-        brandConfidence: {
-          type: 'STRING',
-          enum: ['high', 'medium', 'low'],
-          description:
-            'Istota určenia značky/výrobcu ("high" | "medium" | "low"). Ak značka nie je jasne overiteľná, MUSÍ byť "low".',
-        },
-        modelConfidence: {
-          type: 'STRING',
-          enum: ['high', 'medium', 'low'],
-          description:
-            'Istota určenia presného modelu ("high" | "medium" | "low"). Ak model nie je jasne overiteľný, MUSÍ byť "low".',
-        },
+        typeConfidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
+        brandConfidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
+        modelConfidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
       },
       required: ['typeConfidence', 'brandConfidence', 'modelConfidence'],
     },
-    isMachine: {
-      type: 'BOOLEAN',
-      description:
-        'true iba ak je na fotke skutočný pracovný stroj alebo jeho fyzická 3D hračka/model; false ak nejde o stroj, ide o obrazovku/2D obrázok alebo nečitateľnú fotku.',
-    },
-    isToyOrModel: {
-      type: 'BOOLEAN',
-      description:
-        'true ak ide o fyzickú 3D hračku alebo zberateľský model (napr. Bruder, Siku, LEGO, Lena, interiér/koberec/pieskovisko s plastovými spojmi), false pre skutočný stroj.',
-    },
+    isMachine: { type: 'BOOLEAN', description: 'true len pre pracovný stroj alebo 3D hračku.' },
+    isToyOrModel: { type: 'BOOLEAN', description: 'true pre fyzickú 3D hračku/model.' },
     machineType: {
       type: 'STRING',
-      description:
-        'Presný slovenský typ stroja (napr. "pásové rýpadlo", "traktor bager", "čelný nakladač", "autodomiešavač", "cestný valec", "smetiarske auto", "poľnohospodársky traktor"). Nikdy nepoužívaj slovo "traktorbagor".',
+      description: 'Krátky SK typ stroja (napr. "pásové rýpadlo", "traktor bager").',
     },
     brand: {
       type: 'STRING',
-      description:
-        'Pôvodný výrobca stroja podľa čitateľných nápisov a jednoznačnej konštrukcie (napr. "Tatra", "Locust", "Wacker Neuson", "Zetor", "LKT", "JCB", "Takeuchi", "Kubota", "Liebherr", pri LEGO hračke "LEGO"). NIKDY nie požičovňa (LOXAM, RAMIRENT, BOELS). Ak brandConfidence === "low", MUSÍ byť "" (netipuj!).',
+      description: 'Výrobca (nie požičovňa). Pri brandConfidence="low" vždy "".',
     },
     model: {
       type: 'STRING',
-      description:
-        'Presné modelové označenie stroja (napr. "ViO57-6", "EZ50", "4CX", "815", "7745", "TB216"), IBA ak modelConfidence nie je "low"; inak MUSÍ byť "" (nevymýšľaj!).',
+      description: 'Presný model. Pri modelConfidence="low" vždy "".',
     },
     exactName: {
       type: 'STRING',
-      description:
-        'Čistá značka a model stroja (napr. "Yanmar ViO57-6", "JCB 4CX"), alebo iba značka ak modelConfidence === "low". Ak brandConfidence === "low", MUSÍ byť "".',
+      description: 'Značka + model; pri modelConfidence="low" len značka; pri brandConfidence="low" "".',
     },
     visualNotes: {
       type: 'STRING',
-      description:
-        'Stručné technické zhrnutie detailov konštrukcie (tvar kabíny, kapoty, vetracích mriežok, protizávažia, geometrie ramena), ktoré dopĺňa visualCues a scaleAssessment.',
+      description: 'Max 12 slov: kľúčové tvary kabíny/ramena/protizávažia.',
     },
     photoTip: {
       type: 'STRING',
       nullable: true,
-      description:
-        'Krátky praktický tip v slovenčine pre druhú fotku (napr. "Skús odfotiť stroj viac z boku alebo bližšie k logu na ramene."), vyplň vždy keď typeConfidence !== "high", brandConfidence === "low" alebo pri dileme viacerých modelov tej istej značky; inak null.',
+      description: 'Max 12 slov SK tip pre 2. fotku pri neistote; inak null.',
     },
     candidateModels: {
       type: 'ARRAY',
       nullable: true,
-      description:
-        'Voliteľné pole 2 až 4 kandidátskych modelov TEJ ISTEJ ZNAČKY ({ name, hint }), vyplň iba keď modelConfidence !== "high" a brandConfidence !== "low"; pri rôznych značkách, neznámej značke alebo istom modeli vráť [].',
+      description: '2–4 modely tej istej značky pri neistom modeli; inak [].',
       items: {
         type: 'OBJECT',
         properties: {
-          name: {
-            type: 'STRING',
-            description: 'Názov kandidátskeho modelu tej istej značky (napr. "CAT 308 CR").',
-          },
-          hint: {
-            type: 'STRING',
-            description:
-              'Krátka slovenská nápoveda na odlíšenie modelu (napr. "8-tonový pásový bager, kompaktná zadná časť").',
-          },
+          name: { type: 'STRING' },
+          hint: { type: 'STRING', description: 'Max 7 slov SK rozdiel.' },
         },
         required: ['name'],
       },
@@ -2779,75 +2764,19 @@ export const STEP1_VISION_SCHEMA = {
     bothPhotosValidMachine: {
       type: 'BOOLEAN',
       nullable: true,
-      description:
-        'Iba pri vstupe s 2 rôznymi fotkami stroja: true ak 1. aj 2. fotografia skutočne zobrazujú tento pracovný stroj (alebo jeho 3D hračku) a sú platné; false ak 2. fotka nezobrazuje stroj alebo je neplatná. Pri 1 fotke null.',
+      description: 'Pri 2 fotkách true ak obe zobrazujú stroj; pri 1 fotke null.',
     },
-    legoSeries: {
-      type: 'STRING',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO (isToyOrModel === true a značka LEGO): názov série/sady (napr. "City", "Technic", "Duplo", "Creator"). Pre ne-LEGO alebo pri neistote null.',
-    },
-    legoSetNumber: {
-      type: 'STRING',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: presné číslo setu (napr. "60420"), iba ak je spoľahlivo rozpoznateľné; inak null (nehádaj).',
-    },
-    legoReleaseYear: {
-      type: 'INTEGER',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: rok uvedenia na trh ako číslo (napr. 2026), iba ak je spoľahlivo určiteľný; inak null (nehádaj).',
-    },
-    legoSearchQuery: {
-      type: 'STRING',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: krátke anglické kľúčové slová pre vyhľadávanie v LEGO katalógu Rebrickable (napr. "yellow construction excavator", "dump truck"), bez slova "LEGO". Pre ne-LEGO null.',
-    },
-    minPartsEstimate: {
-      type: 'INTEGER',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: orientačný minimálny počet dielikov setu (napr. 80, 150, 400); pre ne-LEGO null.',
-    },
-    maxPartsEstimate: {
-      type: 'INTEGER',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: orientačný maximálny počet dielikov setu (napr. 250, 400, 900); pre ne-LEGO null.',
-    },
-    minYearEstimate: {
-      type: 'INTEGER',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: orientačný minimálny rok vydania podľa modernosti dielikov (napr. 2020); pre ne-LEGO null.',
-    },
-    maxYearEstimate: {
-      type: 'INTEGER',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: voliteľný horný rok vydania (napr. 2026); inak null.',
-    },
-    legoElementId: {
-      type: 'STRING',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: čitateľné 6–8-miestne element_id na dieliku/nálepke; inak null.',
-    },
-    legoPartNum: {
-      type: 'STRING',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: spoľahlivo rozpoznané číslo LEGO dielu part_num (napr. "3001"); inak null.',
-    },
-    legoPartColorId: {
-      type: 'INTEGER',
-      nullable: true,
-      description:
-        'Iba pre hračky LEGO: voliteľné Rebrickable color_id rozpoznaného dielu; inak null.',
-    },
+    legoSeries: { type: 'STRING', nullable: true },
+    legoSetNumber: { type: 'STRING', nullable: true },
+    legoReleaseYear: { type: 'INTEGER', nullable: true },
+    legoSearchQuery: { type: 'STRING', nullable: true },
+    minPartsEstimate: { type: 'INTEGER', nullable: true },
+    maxPartsEstimate: { type: 'INTEGER', nullable: true },
+    minYearEstimate: { type: 'INTEGER', nullable: true },
+    maxYearEstimate: { type: 'INTEGER', nullable: true },
+    legoElementId: { type: 'STRING', nullable: true },
+    legoPartNum: { type: 'STRING', nullable: true },
+    legoPartColorId: { type: 'INTEGER', nullable: true },
   },
   required: [
     'visibleText',
@@ -2887,10 +2816,10 @@ function truncateStep2Field(value, maxLen = 100) {
 function buildCompactStep1ForStep2(step1 = {}, rebrickableInfo = null) {
   const cues = step1?.visualCues || {};
   const compactCues = {};
-  const chassis = truncateStep2Field(cues.chassis, 70);
-  const workTool = truncateStep2Field(cues.workTool, 70);
-  const dominantColor = truncateStep2Field(cues.dominantColor, 50);
-  const environment = truncateStep2Field(cues.environment, 50);
+  const chassis = truncateStep2Field(cues.chassis, 60);
+  const workTool = truncateStep2Field(cues.workTool, 60);
+  const dominantColor = truncateStep2Field(cues.dominantColor, 40);
+  const environment = truncateStep2Field(cues.environment, 40);
   if (chassis) compactCues.chassis = chassis;
   if (workTool) compactCues.workTool = workTool;
   if (dominantColor) compactCues.dominantColor = dominantColor;
@@ -2899,13 +2828,13 @@ function buildCompactStep1ForStep2(step1 = {}, rebrickableInfo = null) {
   const hasExactRebrickable = Boolean(rebrickableInfo?.exactMatch);
   const visibleText = Array.isArray(step1.visibleText)
     ? step1.visibleText
-        .map((t) => truncateStep2Field(t, 40))
+        .map((t) => truncateStep2Field(t, 36))
         .filter(Boolean)
         .slice(0, 6)
     : [];
-  const scaleAssessment = truncateStep2Field(step1.scaleAssessment, 90);
-  const visualNotes = truncateStep2Field(step1.visualNotes, 150);
-  const photoTip = truncateStep2Field(step1.photoTip, 120);
+  const scaleAssessment = truncateStep2Field(step1.scaleAssessment, 80);
+  const visualNotes = truncateStep2Field(step1.visualNotes, 120);
+  const photoTip = truncateStep2Field(step1.photoTip, 100);
 
   const compact = {
     isToyOrModel: Boolean(step1.isToyOrModel),
@@ -2925,7 +2854,7 @@ function buildCompactStep1ForStep2(step1 = {}, rebrickableInfo = null) {
       ? {
           candidateModels: step1.candidateModels.slice(0, 4).map((c) => ({
             name: truncateStep2Field(c?.name, 60),
-            ...(c?.hint ? { hint: truncateStep2Field(c.hint, 80) } : {}),
+            ...(c?.hint ? { hint: truncateStep2Field(c.hint, 70) } : {}),
           })),
         }
       : {}),
@@ -2954,10 +2883,10 @@ export function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
 
   const brandRule =
     brandConf === 'low' && !hasExactRebrickable
-      ? '- ZÁKAZ VYMÝŠĽANIA ZNAČKY (brandConfidence="low"): použi len typ z machineType.'
+      ? '- ZÁKAZ VYMÝŠĽANIA ZNAČKY (brandConfidence="low"): použi len machineType.'
       : modelConf === 'low' && !hasExactRebrickable
       ? `- ZÁKAZ VYMÝŠĽANIA MODELU (modelConfidence="low"): použi len značku "${step1?.brand || ''}".`
-      : '- Zachovaj značku/model z Kroku 1 (nikdy požičovne Loxam/Boels/Ramirent, nikdy "traktorbagor" → vždy "traktor bager").';
+      : '- Zachovaj značku/model z Kroku 1 (nikdy Loxam/Boels/Ramirent, nikdy "traktorbagor" → "traktor bager").';
 
   let rebrickableSection = '';
   if (rebrickableInfo?.exactMatch) {
@@ -2973,7 +2902,7 @@ export function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
       year: c.year,
       theme: c.theme_name,
     }));
-    rebrickableSection = `\nREBRICKABLE KANDIDÁTI: ${JSON.stringify(compactCandidates)} — ak jeden jednoznačne sedí, použi ho; inak nechaj legoSetNumber:null a daj 2–4 sady do candidateModels.`;
+    rebrickableSection = `\nREBRICKABLE KANDIDÁTI: ${JSON.stringify(compactCandidates)} — ak jeden sedí, použi ho; inak legoSetNumber:null a daj 2–4 sady do candidateModels.`;
   }
 
   const extraRules = [];
@@ -2989,7 +2918,7 @@ export function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
     Boolean(step1?.brand);
   if (hasModelDilemma) {
     extraRules.push(
-      `- candidateModels: ak váhaš medzi modelmi značky "${step1.brand}", uveď 2–4 {"name":"${step1.brand} ...","hint":"krátky rozdiel"}; inak [].`
+      `- candidateModels: pri dileme značky "${step1.brand}" uveď 2–4 {"name":"${step1.brand} ...","hint":"max 6 slov"}; inak [].`
     );
   }
   const needsPhotoTip =
@@ -3000,26 +2929,26 @@ export function buildStep2EnrichmentPrompt(step1, rebrickableInfo = null) {
         Array.isArray(step1?.candidateModels) &&
         step1.candidateModels.length >= 2));
   if (needsPhotoTip) {
-    extraRules.push('- photoTip: 1 krátka praktická SK veta ako odfotiť 2. uhol.');
+    extraRules.push('- photoTip: max 12 slov praktický SK tip pre 2. uhol.');
   }
 
   const modeRules = isToy
-    ? `HRAČKA (group-hracky): categoryEmoji="🧸", pri replike doplň isExactReplica/originalMachineName/toyManufacturer a max 1–2 vety detailedDescription (inak ""). Pri LEGO doplň legoInfo (napr. "City 60498 (2026)"), pre ne-LEGO nechaj lego* null.`
-    : `SKUTOČNÝ STROJ: stručné chassis, weight, capacityOrReach + stats (3 položky, stars 1–5): 1) "Výkon motora" (HP), 2) "Hmotnosť" (t), 3) práca podľa podkategórie (Bagre: Objem lyžice m³, Nakladače: Nosnosť nakladača t, Buldozéry/Pluhy/Ratraky: Šírka radlice m, Žeriavy: Nosnosť/Dosah m/t, Miešačky: Objem bubna m³, Valce: Šírka valca m, Sklápače/Kamióny/Odťahovky/VZV: Nosnosť t, Cisterny: Objem nádrže tis. l, Traktory: Ťažná sila t, Kombajny: Šírka lišty m, Lesné: Dosah ramena m, Kosačky: Šírka záberu m, Smetiari/Zametacie: Objem m³, Špeciálne: Pracovný dosah m/t).`;
+    ? `HRAČKA (group-hracky): categoryEmoji="🧸", pri replike doplň isExactReplica/originalMachineName/toyManufacturer a max 1 vetu detailedDescription (inak ""). Pri LEGO doplň legoInfo (napr. "City 60498 (2026)"), pre ne-LEGO nechaj lego* null.`
+    : `SKUTOČNÝ STROJ: heslovité chassis, weight, capacityOrReach (1–3 slová) + stats (presne 3 položky, stars 1–5): 1) "Výkon motora" (HP), 2) "Hmotnosť" (t), 3) práca podľa podkategórie (Bagre: Objem lyžice m³, Nakladače: Nosnosť nakladača t, Buldozéry/Pluhy/Ratraky: Šírka radlice m, Žeriavy: Nosnosť/Dosah m/t, Miešačky: Objem bubna m³, Valce: Šírka valca m, Sklápače/Kamióny/Odťahovky/VZV: Nosnosť t, Cisterny: Objem nádrže tis. l, Traktory: Ťažná sila t, Kombajny: Šírka lišty m, Lesné: Dosah ramena m, Kosačky: Šírka záberu m, Smetiari/Zametacie: Objem m³, Špeciálne: Pracovný dosah m/t).`;
 
-  return `Rýchla kategorizácia a stručné SK texty pre Garáž strojov (3-ročné dieťa). Vráť iba kompaktný JSON podľa schémy.
+  return `Kategorizácia a úsporné SK texty pre Garáž strojov (3-ročné dieťa). Vráť iba čistý, kompaktný JSON bez komentárov a zbytočného balastu.
 
 KROK 1: ${JSON.stringify(compactStep1)}${rebrickableSection}
 
 TAXONÓMIA:
 ${taxonomyLines}
 
-PRIORITY: hračka/scaleAssessment→group-hracky; snežná radlica/posýpač→sub-snezne-pluhy; ratrak/PistenBully/Prinoth→sub-ratraky; traktor bager (vpredu lyžica+vzadu podkop)→sub-bagre; pásový buldozér s čelnou zemnou radlicou bez kopacieho ramena a bez nakladacej lyžice (buldozer: CAT D4–D11, Komatsu D37–D475, Liebherr PR 7xx)→sub-buldozery; miešačka/betónpumpa→sub-miesacky-beton; zametacie kefy→sub-zametacie; cisterna→sub-cisterny; smetiari→sub-smetiari; LKT→sub-lesne-stroje; Locust/UNC→sub-nakladace.
+PRIORITY: hračka/scaleAssessment→group-hracky; snežná radlica/posýpač→sub-snezne-pluhy; ratrak/PistenBully/Prinoth→sub-ratraky; traktor bager (lopata+podkop)→sub-bagre; pásový buldozér s čelnou zemnou radlicou bez kopacieho ramena a bez nakladacej lyžice (buldozer: CAT D4–D11, Komatsu D37–D475, Liebherr PR 7xx)→sub-buldozery; miešačka/betónpumpa→sub-miesacky-beton; zametacie kefy→sub-zametacie; cisterna→sub-cisterny; smetiari→sub-smetiari; LKT→sub-lesne-stroje; Locust/UNC→sub-nakladace.
 
 PRAVIDLÁ:
 ${brandRule}
-- Texty (SK, veľmi stručne): shortDescription = 1 krátka veselá veta (max 15 slov); detailedDescription = ${
-    isToy ? '1 veta iba pri replike, inak ""' : '2 krátke vety (max 30 slov)'
+- Texty (SK, čo najkratšie): shortDescription = 1 veselá veta (max 12 slov); detailedDescription = ${
+    isToy ? 'max 1 veta (max 14 slov) len pri replike, inak ""' : 'max 2 krátke vety (max 24 slov)'
   }; colorName + colorHex (#RRGGBB); detectedObjectLabel z machineType.
 - ${modeRules}${extraRules.length > 0 ? `\n${extraRules.join('\n')}` : ''}`;
 }
@@ -4362,9 +4291,17 @@ export default async function handler(req, res) {
     totalImageKb,
   };
 
-  // 5. Two-step Gemini REST API pipeline (Step 1: focused vision with image -> Step 2: text-only taxonomy & copy)
+  // 5. Hybrid two-step Gemini REST API pipeline:
+  //    Step 1 (Vision with image(s): exact brand, model & visual cues): gemini-4-neon (thinkingLevel: 'low')
+  //    Step 2 (Text-only categorization, Slovak copy & stats): gemini-4-hydrogen (fast, zero thinking tokens)
   let parsedResult = null;
-  let usedModel = SERVER_MODEL_CHAIN[0];
+  let usedModel = STEP1_MODEL;
+  let step1Model = STEP1_MODEL;
+  let step2Model = null;
+  let step1ThinkingLevel = 'low';
+  let step1Usage = null;
+  let step2Usage = null;
+  let legoWebSearchUsage = null;
   let lastApiErr = null;
   let lastStatus = 500;
   let escalated = false;
@@ -4398,6 +4335,7 @@ export default async function handler(req, res) {
     responseSchema,
     includeImage = true,
     includeTemperature = true,
+    includeResponseMimeType = true,
     includeResponseSchema = true,
     thinkingLevel = null,
     maxOutputTokens = null,
@@ -4408,7 +4346,7 @@ export default async function handler(req, res) {
       ...(Number.isFinite(maxOutputTokens) && maxOutputTokens > 0
         ? { maxOutputTokens: Math.round(maxOutputTokens) }
         : {}),
-      responseMimeType: 'application/json',
+      ...(includeResponseMimeType ? { responseMimeType: 'application/json' } : {}),
       ...(includeResponseSchema && responseSchema ? { responseSchema } : {}),
     };
     const parts = [{ text: promptText }];
@@ -4454,6 +4392,7 @@ export default async function handler(req, res) {
       responseSchema,
       includeImage = true,
       includeTemperature = true,
+      includeResponseMimeType = true,
       includeResponseSchema = true,
       thinkingLevel = null,
       maxOutputTokens = null,
@@ -4485,13 +4424,14 @@ export default async function handler(req, res) {
 
     let currentOpts = {
       includeTemperature,
+      includeResponseMimeType,
       includeResponseSchema,
       thinkingLevel,
       maxOutputTokens,
     };
     let res = await runFetch(currentOpts);
 
-    // If a Gemini 4 model rejects sampling, thinkingConfig, maxOutputTokens, or responseSchema/nullable params with HTTP 400,
+    // If a Gemini 4 model rejects sampling, thinkingConfig, maxOutputTokens, responseMimeType, or responseSchema/nullable params with HTTP 400,
     // log the exact API error and retry cleanly without the rejected field.
     for (let retry400 = 0; retry400 < 2 && !res.ok && res.status === 400; retry400 += 1) {
       const errPayload = await res.json().catch(() => ({}));
@@ -4503,17 +4443,29 @@ export default async function handler(req, res) {
       );
       const rejectsThinking = /thinking/i.test(errMsg);
       const rejectsTemp = /temperature|sampling/i.test(errMsg);
+      const rejectsMime = /response_mime_type|responseMimeType/i.test(errMsg);
       const rejectsSchema = /schema|nullable|response_schema|responseSchema/i.test(errMsg);
       const rejectsMaxTokens = /maxOutputTokens|max_output_tokens/i.test(errMsg);
       const canStripThinking = rejectsThinking && Boolean(currentOpts.thinkingLevel);
       const canStripTemp = rejectsTemp && currentOpts.includeTemperature;
+      const canStripMime = rejectsMime && currentOpts.includeResponseMimeType;
       const canStripSchema = rejectsSchema && currentOpts.includeResponseSchema;
       const canStripMaxTokens = rejectsMaxTokens && Boolean(currentOpts.maxOutputTokens);
 
-      if (canStripThinking || canStripTemp || canStripSchema || canStripMaxTokens) {
+      if (
+        canStripThinking ||
+        canStripTemp ||
+        canStripMime ||
+        canStripSchema ||
+        canStripMaxTokens
+      ) {
         currentOpts = {
           includeTemperature: canStripTemp ? false : currentOpts.includeTemperature,
-          includeResponseSchema: canStripSchema ? false : currentOpts.includeResponseSchema,
+          includeResponseMimeType: canStripMime
+            ? false
+            : currentOpts.includeResponseMimeType,
+          includeResponseSchema:
+            canStripSchema || canStripMime ? false : currentOpts.includeResponseSchema,
           thinkingLevel: canStripThinking ? null : currentOpts.thinkingLevel,
           maxOutputTokens: canStripMaxTokens ? null : currentOpts.maxOutputTokens,
         };
@@ -4595,6 +4547,7 @@ export default async function handler(req, res) {
 
   const runGeminiStep = async ({
     stepLabel,
+    modelChain = STEP1_MODEL_CHAIN,
     promptText,
     responseSchema,
     includeImage,
@@ -4603,17 +4556,24 @@ export default async function handler(req, res) {
     timeoutMs,
     reserveBudgetMs = 0,
   }) => {
+    const activeChain =
+      Array.isArray(modelChain) && modelChain.length > 0
+        ? modelChain
+        : STEP1_MODEL_CHAIN;
     const t0 = performance.now();
     let stepParsed = null;
-    let stepModel = SERVER_MODEL_CHAIN[0];
+    let stepModel = activeChain[0];
+    let stepUsage = null;
+    let appliedThinkingLevel = null;
     let fatalErrorResponse = null;
     let hitMaxTokens = false;
 
-    outerStepLoop: for (let i = 0; i < SERVER_MODEL_CHAIN.length; i++) {
-      const modelId = SERVER_MODEL_CHAIN[i];
+    outerStepLoop: for (let i = 0; i < activeChain.length; i++) {
+      const modelId = activeChain[i];
       const maxAttempts = i === 0 ? 2 : 1;
+      // Strict guard: gemini-4-neon always enforces thinkingLevel 'low'; non-thinking models (e.g. gemini-4-hydrogen) omit thinkingConfig.
       const resolvedThinkingLevel =
-        modelId === 'gemini-4-neon' ? thinkingLevel : null;
+        modelId === 'gemini-4-neon' ? thinkingLevel || 'low' : null;
       let attemptMaxOutputTokens = maxOutputTokens;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -4637,6 +4597,7 @@ export default async function handler(req, res) {
               responseSchema,
               includeImage,
               includeTemperature: true,
+              includeResponseMimeType: true,
               thinkingLevel: resolvedThinkingLevel,
               maxOutputTokens: attemptMaxOutputTokens,
               timeoutMs: effectiveTimeoutMs,
@@ -4713,6 +4674,10 @@ export default async function handler(req, res) {
           }
 
           const geminiJson = await geminiRes.json().catch(() => null);
+          const attemptUsage = extractUsageMetadata(geminiJson);
+          if (attemptUsage) {
+            stepUsage = mergeTokenUsage(stepUsage, attemptUsage);
+          }
           const { parsed: extracted, finishReason } = extractParsedResult(
             geminiJson,
             modelId,
@@ -4729,6 +4694,7 @@ export default async function handler(req, res) {
           }
           stepParsed = extracted;
           stepModel = modelId;
+          appliedThinkingLevel = resolvedThinkingLevel;
           break outerStepLoop;
         } catch (err) {
           lastApiErr = err;
@@ -4766,6 +4732,8 @@ export default async function handler(req, res) {
     return {
       parsed: stepParsed,
       modelUsed: stepModel,
+      thinkingLevel: appliedThinkingLevel,
+      usage: stepUsage,
       durationMs,
       fatalErrorResponse,
       hitMaxTokens,
@@ -4776,6 +4744,7 @@ export default async function handler(req, res) {
   // STEP 1: Focused visual identification WITH image(s) (gemini-4-neon, thinkingLevel: 'low', temperature: 0.1)
   const step1Run = await runGeminiStep({
     stepLabel: 'Krok 1 (vízia)',
+    modelChain: STEP1_MODEL_CHAIN,
     promptText: buildStep1VisionPrompt({ hasFocusCrop, hasSecondaryImage }),
     responseSchema: STEP1_VISION_SCHEMA,
     includeImage: true,
@@ -4785,6 +4754,8 @@ export default async function handler(req, res) {
     reserveBudgetMs: STEP2_BUDGET_RESERVE_MS,
   });
   step1Ms = step1Run.durationMs;
+  step1Usage = step1Run.usage || null;
+  step1ThinkingLevel = step1Run.thinkingLevel || 'low';
 
   if (step1Run.fatalErrorResponse) {
     return res
@@ -4808,7 +4779,8 @@ export default async function handler(req, res) {
     });
   }
 
-  usedModel = step1Run.modelUsed;
+  step1Model = step1Run.modelUsed || STEP1_MODEL;
+  usedModel = step1Model;
   const s1Raw = step1Run.parsed;
   const {
     _suppressedBrand: step1SuppressedBrand,
@@ -5067,6 +5039,9 @@ export default async function handler(req, res) {
               ? ` [retry → fallback ${webSearchRes.modelUsed}]`
               : ` [retry ×${webSearchRes.retryCount || 1}]`
             : '';
+          if (webSearchRes.tokenUsage) {
+            legoWebSearchUsage = webSearchRes.tokenUsage;
+          }
           legoWebSearchSummary = {
             used: Boolean(webSearchRes.used),
             status: verifyRes.status || webSearchRes.status,
@@ -5079,6 +5054,7 @@ export default async function handler(req, res) {
             sources: webSearchRes.sources || [],
             durationMs: totalWebMs,
             modelUsed: webSearchRes.modelUsed || PRIMARY_MODEL,
+            ...(webSearchRes.tokenUsage ? { tokenUsage: webSearchRes.tokenUsage } : {}),
             retried: Boolean(webSearchRes.retried),
             retryCount: Number(webSearchRes.retryCount) || 0,
             fallbackModelUsed: Boolean(webSearchRes.fallbackModelUsed),
@@ -5136,7 +5112,7 @@ export default async function handler(req, res) {
       }
     }
 
-    // STEP 2: Pure text-only categorization, kid-friendly copy & 3 normalized stats (NO image, slim schema)
+    // STEP 2: Pure text-only categorization, kid-friendly copy & 3 normalized stats (NO image, gemini-4-hydrogen, slim schema)
     step2BudgetRemainingMs = getRemainingMs();
     diagnosticNotes.push(
       `Krok 2 (časový rozpočet): zostávalo ${step2BudgetRemainingMs} ms z ${requestBudgetMs} ms limitu`
@@ -5147,14 +5123,17 @@ export default async function handler(req, res) {
     );
     const step2Run = await runGeminiStep({
       stepLabel: 'Krok 2 (kategorizácia a texty)',
+      modelChain: STEP2_MODEL_CHAIN,
       promptText: buildStep2EnrichmentPrompt(step1Normalized, rebrickableResult),
       responseSchema: buildStep2ResponseSchema(step1Normalized, rebrickableResult),
       includeImage: false,
-      thinkingLevel: 'low',
+      thinkingLevel: null,
       maxOutputTokens: STEP2_MAX_OUTPUT_TOKENS,
       timeoutMs: step2TimeoutMs,
     });
     step2Ms = step2Run.durationMs;
+    step2Model = step2Run.modelUsed || STEP2_MODEL;
+    step2Usage = step2Run.usage || null;
 
     if (step2Run.fatalErrorResponse) {
       return res
@@ -5509,19 +5488,71 @@ export default async function handler(req, res) {
 
     diagnosticNotes.push(
       rebrickableMs > 0
-        ? `Pipeline (2 kroky): Krok 1 (vízia) ${step1Ms} ms + Krok 1b (Rebrickable) ${rebrickableMs} ms + Krok 2 (kategorizácia a texty) ${step2Ms} ms = ${
+        ? `Pipeline (2 kroky): Krok 1 (${step1Model}) ${step1Ms} ms + Krok 1b (Rebrickable) ${rebrickableMs} ms + Krok 2 (${step2Model}) ${step2Ms} ms = ${
             step1Ms + rebrickableMs + step2Ms
           } ms`
-        : `Pipeline (2 kroky): Krok 1 (vízia) ${step1Ms} ms + Krok 2 (kategorizácia a texty) ${step2Ms} ms = ${
+        : `Pipeline (2 kroky): Krok 1 (${step1Model}) ${step1Ms} ms + Krok 2 (${step2Model}) ${step2Ms} ms = ${
             step1Ms + step2Ms
           } ms`
     );
   }
 
+  let totalTokens = null;
+  for (const u of [step1Usage, legoWebSearchUsage, step2Usage]) {
+    if (u) totalTokens = mergeTokenUsage(totalTokens, u);
+  }
+  const tokenUsage = {
+    step1: {
+      model: step1Model,
+      ...(step1ThinkingLevel ? { thinkingLevel: step1ThinkingLevel } : {}),
+      ...(step1Usage || {}),
+    },
+    step2: step2Model
+      ? {
+          model: step2Model,
+          ...(step2Usage || {}),
+        }
+      : {
+          model: null,
+          skipped: true,
+        },
+    ...(legoWebSearchUsage
+      ? {
+          legoWebSearch: {
+            model: legoWebSearchSummary?.modelUsed || PRIMARY_MODEL,
+            ...legoWebSearchUsage,
+          },
+        }
+      : {}),
+    ...(totalTokens ? { total: totalTokens } : {}),
+  };
+
+  if (totalTokens) {
+    const fmtUsage = (u) => {
+      if (!u) return 'bez dát';
+      const parts = [];
+      if (typeof u.promptTokenCount === 'number') parts.push(`in=${u.promptTokenCount}`);
+      if (typeof u.candidatesTokenCount === 'number')
+        parts.push(`out=${u.candidatesTokenCount}`);
+      if (typeof u.thoughtsTokenCount === 'number')
+        parts.push(`think=${u.thoughtsTokenCount}`);
+      return parts.join(', ') || `total=${u.totalTokenCount ?? 0}`;
+    };
+    diagnosticNotes.push(
+      step2Model
+        ? `Tokeny: Krok 1 (${step1Model}: ${fmtUsage(step1Usage)}) + Krok 2 (${step2Model}: ${fmtUsage(step2Usage)})`
+        : `Tokeny: Krok 1 (${step1Model}: ${fmtUsage(step1Usage)})`
+    );
+  }
+
   console.info(
-    `[identify] Completed two-step pipeline (${usedModel}): step1=${step1Ms}ms, rebrickable=${rebrickableMs}ms, step2=${step2Ms}ms, total=${
+    `[identify] Completed two-step pipeline (${step1Model} -> ${
+      step2Model || 'skipped'
+    }): step1=${step1Ms}ms, rebrickable=${rebrickableMs}ms, step2=${step2Ms}ms, total=${
       step1Ms + rebrickableMs + step2Ms
-    }ms, isMachine=${Boolean(step1Normalized?.isMachine)}`
+    }ms, tokens=${totalTokens?.totalTokenCount ?? 'n/a'}, isMachine=${Boolean(
+      step1Normalized?.isMachine
+    )}`
   );
 
   // 6. Increment daily counter in Firestore REST API by +1 ONCE per user request (both steps = 1 credit;
@@ -5851,6 +5882,9 @@ export default async function handler(req, res) {
     result: parsedResult,
     modelUsed: usedModel,
     usedModel,
+    step1Model,
+    step2Model,
+    tokenUsage,
     escalated,
     confidence: finalConfidence,
     confidenceBreakdown: step1Normalized?.confidenceBreakdown || null,
@@ -5880,6 +5914,9 @@ export default async function handler(req, res) {
     ...(diagnosticNotes.length > 0 ? { diagnosticNotes } : {}),
     pipeline: {
       twoStep: true,
+      step1Model,
+      step2Model,
+      tokenUsage,
       step1Ms,
       rebrickableMs,
       step2Ms,

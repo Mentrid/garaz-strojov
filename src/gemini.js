@@ -864,6 +864,9 @@ function normalizeParsedMachine(parsed, modelId, extra = {}) {
     : [];
   const aiDiagnostics = normalizeAiDiagnostics({
     modelUsed: resolvedModelUsed,
+    ...(extra?.step1Model ? { step1Model: extra.step1Model } : {}),
+    ...(extra?.step2Model !== undefined ? { step2Model: extra.step2Model } : {}),
+    ...(extra?.tokenUsage ? { tokenUsage: extra.tokenUsage } : {}),
     escalated: resolvedEscalated,
     confidence: resolvedConfidenceLevel,
     ...(resolvedConfidenceBreakdown
@@ -1233,6 +1236,16 @@ async function identifyViaServerEndpoint(
 
     const resolvedModelUsed =
       payload?.modelUsed || payload?.usedModel || 'gemini-4-neon';
+    const resolvedStep1Model =
+      payload?.step1Model || payload?.pipeline?.step1Model || null;
+    const resolvedStep2Model =
+      payload?.step2Model !== undefined
+        ? payload.step2Model
+        : payload?.pipeline?.step2Model !== undefined
+        ? payload.pipeline.step2Model
+        : undefined;
+    const resolvedTokenUsage =
+      payload?.tokenUsage || payload?.pipeline?.tokenUsage || null;
     const resolvedInputImages =
       payload?.inputImages || payload?.pipeline?.inputImages || null;
     const resolvedConfidenceBreakdown =
@@ -1279,6 +1292,11 @@ async function identifyViaServerEndpoint(
       {
         viaServer: true,
         modelUsed: resolvedModelUsed,
+        ...(resolvedStep1Model ? { step1Model: resolvedStep1Model } : {}),
+        ...(resolvedStep2Model !== undefined
+          ? { step2Model: resolvedStep2Model }
+          : {}),
+        ...(resolvedTokenUsage ? { tokenUsage: resolvedTokenUsage } : {}),
         escalated: Boolean(payload?.escalated),
         confidenceLevel: payload?.confidence,
         ...(resolvedConfidenceBreakdown
@@ -1638,7 +1656,32 @@ export async function analyzeMachineWithGemini(
         throw parseErr || new Error(`Model ${modelId} nevrátil platný JSON objekt.`);
       }
 
-      return normalizeParsedMachine(parsed, modelId, { viaServer: false });
+      const directUsage =
+        json?.usageMetadata && typeof json.usageMetadata === 'object'
+          ? {
+              step1: {
+                model: modelId,
+                ...(reqOpts.includeThinking ? { thinkingLevel: 'low' } : {}),
+                ...(typeof json.usageMetadata.promptTokenCount === 'number'
+                  ? { promptTokenCount: json.usageMetadata.promptTokenCount }
+                  : {}),
+                ...(typeof json.usageMetadata.candidatesTokenCount === 'number'
+                  ? { candidatesTokenCount: json.usageMetadata.candidatesTokenCount }
+                  : {}),
+                ...(typeof json.usageMetadata.thoughtsTokenCount === 'number'
+                  ? { thoughtsTokenCount: json.usageMetadata.thoughtsTokenCount }
+                  : {}),
+                ...(typeof json.usageMetadata.totalTokenCount === 'number'
+                  ? { totalTokenCount: json.usageMetadata.totalTokenCount }
+                  : {}),
+              },
+            }
+          : null;
+
+      return normalizeParsedMachine(parsed, modelId, {
+        viaServer: false,
+        ...(directUsage ? { tokenUsage: directUsage } : {}),
+      });
     } catch (err) {
       lastError = err;
       if (err?.stopRetry) {

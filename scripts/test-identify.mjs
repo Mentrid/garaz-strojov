@@ -17,7 +17,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import identifyHandler, { PRIMARY_MODEL } from '../api/identify.js';
+import identifyHandler, {
+  PRIMARY_MODEL,
+  STEP1_MODEL,
+  STEP2_MODEL,
+} from '../api/identify.js';
 import {
   CATEGORY_GROUPS,
   GROUP_IDS,
@@ -427,6 +431,29 @@ function printDivider(title) {
   console.log(`══════════════════════════════════════════════════════════════`);
 }
 
+function extractModelFromGeminiUrl(rawUrl) {
+  const m = String(rawUrl || '').match(/\/models\/([^/:?]+):generateContent/i);
+  return m ? decodeURIComponent(m[1]) : 'neznámy';
+}
+
+function formatTokenUsage(usage) {
+  if (!usage || typeof usage !== 'object') return 'nedostupné';
+  const parts = [];
+  if (typeof usage.promptTokenCount === 'number') {
+    parts.push(`prompt=${usage.promptTokenCount}`);
+  }
+  if (typeof usage.candidatesTokenCount === 'number') {
+    parts.push(`candidates=${usage.candidatesTokenCount}`);
+  }
+  if (typeof usage.thoughtsTokenCount === 'number') {
+    parts.push(`thoughts=${usage.thoughtsTokenCount}`);
+  }
+  if (typeof usage.totalTokenCount === 'number') {
+    parts.push(`spolu=${usage.totalTokenCount}`);
+  }
+  return parts.length > 0 ? parts.join(', ') : 'nedostupné';
+}
+
 async function runGoldenLego60498Check() {
   printDivider('GOLDEN DATASET OVERENIE: LEGO City 60498-1 Tractor (2026)');
   const origFetch = globalThis.fetch;
@@ -439,6 +466,10 @@ async function runGoldenLego60498Check() {
 
   let sawGoogleSearchTool = false;
   let sawRebrickableVerify60498 = false;
+  let step1ObservedModel = null;
+  let step1ObservedThinking = null;
+  let step2ObservedModel = null;
+  let step2ObservedThinking = null;
 
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url);
@@ -479,6 +510,9 @@ async function runGoldenLego60498Check() {
     }
     if (u.includes('generativelanguage.googleapis.com')) {
       const reqBody = JSON.parse(init?.body || '{}');
+      const modelId = extractModelFromGeminiUrl(u);
+      const thinkingLevel =
+        reqBody?.generationConfig?.thinkingConfig?.thinkingLevel || null;
       const hasGoogleSearch =
         Array.isArray(reqBody?.tools) &&
         reqBody.tools.some((t) => Boolean(t?.googleSearch));
@@ -517,12 +551,20 @@ async function runGoldenLego60498Check() {
                 },
               },
             ],
+            usageMetadata: {
+              promptTokenCount: 640,
+              candidatesTokenCount: 95,
+              thoughtsTokenCount: 70,
+              totalTokenCount: 805,
+            },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
 
       if (hasImg) {
+        step1ObservedModel = modelId;
+        step1ObservedThinking = thinkingLevel;
         return new Response(
           JSON.stringify({
             candidates: [
@@ -563,11 +605,19 @@ async function runGoldenLego60498Check() {
                 },
               },
             ],
+            usageMetadata: {
+              promptTokenCount: 1120,
+              candidatesTokenCount: 148,
+              thoughtsTokenCount: 96,
+              totalTokenCount: 1364,
+            },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
 
+      step2ObservedModel = modelId;
+      step2ObservedThinking = thinkingLevel;
       return new Response(
         JSON.stringify({
           candidates: [
@@ -577,23 +627,8 @@ async function runGoldenLego60498Check() {
                 parts: [
                   {
                     text: JSON.stringify({
-                      visualClues: {
-                        markingsAndLogos: 'LEGO',
-                        colorSchemeAndDesign: 'Tyrkysovo-čierny LEGO City traktor s bielymi diskami',
-                        chassisAndWorkPart: 'Veľké kolesá s bielymi diskami',
-                        environmentAndScale: 'LEGO stavebnica',
-                      },
-                      brand: 'LEGO',
-                      model: 'City 60498',
-                      name: 'LEGO City 60498',
-                      exactName: 'LEGO City 60498',
-                      status: 'ok',
-                      confidence: 'high',
-                      retryHint: '',
-                      isMachine: true,
                       group: 'pole-les',
                       category: 'Traktory',
-                      isToyOrModel: true,
                       isExactReplica: false,
                       originalMachineName: '',
                       toyManufacturer: 'LEGO',
@@ -608,16 +643,17 @@ async function runGoldenLego60498Check() {
                       colorHex: '#00B8D9',
                       shortDescription: 'Parádny tyrkysový LEGO City traktor pripravený na pole!',
                       detailedDescription: '',
-                      chassis: '',
-                      weight: '',
-                      capacityOrReach: '',
-                      stats: [],
                     }),
                   },
                 ],
               },
             },
           ],
+          usageMetadata: {
+            promptTokenCount: 410,
+            candidatesTokenCount: 82,
+            totalTokenCount: 492,
+          },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
@@ -664,6 +700,15 @@ async function runGoldenLego60498Check() {
   const r = b?.result || {};
   const ok =
     mockResState.statusCode === 200 &&
+    step1ObservedModel === STEP1_MODEL &&
+    step1ObservedThinking === 'low' &&
+    step2ObservedModel === STEP2_MODEL &&
+    step2ObservedThinking === null &&
+    b?.step1Model === STEP1_MODEL &&
+    b?.step2Model === STEP2_MODEL &&
+    b?.tokenUsage?.step1?.promptTokenCount === 1120 &&
+    b?.tokenUsage?.step1?.thoughtsTokenCount === 96 &&
+    b?.tokenUsage?.step2?.candidatesTokenCount === 82 &&
     sawGoogleSearchTool &&
     sawRebrickableVerify60498 &&
     b?.legoWebSearchUsed === true &&
@@ -673,6 +718,11 @@ async function runGoldenLego60498Check() {
     r.legoReleaseYear === 2026 &&
     r.legoInfo === 'City 60498 (2026)';
 
+  console.log(`Krok 1 model:        ${step1ObservedModel} (thinkingLevel=${step1ObservedThinking || 'žiadny'})`);
+  console.log(`Krok 1 tokeny:       ${formatTokenUsage(b?.tokenUsage?.step1)}`);
+  console.log(`Krok 2 model:        ${step2ObservedModel} (thinkingLevel=${step2ObservedThinking || 'žiadny'})`);
+  console.log(`Krok 2 tokeny:       ${formatTokenUsage(b?.tokenUsage?.step2)}`);
+  console.log(`Celkom tokeny:       ${formatTokenUsage(b?.tokenUsage?.total)}`);
   console.log(`Google Search tool:  ${sawGoogleSearchTool ? 'áno ✓' : 'NIE ✗'}`);
   console.log(`Rebrickable 60498-1: ${sawRebrickableVerify60498 ? 'overené ✓' : 'NIE ✗'}`);
   console.log(`LEGO katalóg:        ${r.legoInfo || '-'} (${b?.pipeline?.rebrickable?.matchedSet?.set_url || '-'})`);
@@ -723,7 +773,8 @@ async function main() {
   console.log(
     `REBRICKABLE_KEY:  ${process.env.REBRICKABLE_API_KEY ? 'nastavený ✓ (overovanie LEGO katalógu aktívne)' : 'nenastavený (voliteľný pre LEGO katalóg)'}`
   );
-  console.log(`AI model:         ${PRIMARY_MODEL} (z api/identify.js)`);
+  console.log(`AI Krok 1 (vízia): ${STEP1_MODEL} (thinkingLevel: low, z api/identify.js)`);
+  console.log(`AI Krok 2 (texty): ${STEP2_MODEL} (bez thinking tokenov, z api/identify.js)`);
   console.log(
     `Focus Crop režim: ${disableCrop ? 'vypnutý (--no-crop, spätná kompatibilita 1 obrázok)' : `aktívny (stredových ${Math.round(AI_FOCUS_CROP_RATIO * 100)} %, max ${AI_FOCUS_CROP_MAX_DIM} px)`}`
   );
@@ -837,9 +888,11 @@ async function main() {
   }
 
   // -------------------------------------------------------------------------
-  // KROK 3: AI identifikácia (reálny api/identify.js – dvojkrokový pipeline)
+  // KROK 3: AI identifikácia (reálny api/identify.js – hybridný 2-step pipeline)
   // -------------------------------------------------------------------------
-  printDivider(`3. AI IDENTIFIKÁCIA (api/identify.js -> ${PRIMARY_MODEL}, 2-step)`);
+  printDivider(
+    `3. AI IDENTIFIKÁCIA (api/identify.js -> ${STEP1_MODEL} + ${STEP2_MODEL}, 2-step)`
+  );
 
   if (!(process.env.GEMINI_API_KEY || '').trim()) {
     console.log('✗ Chýba GEMINI_API_KEY – AI volanie sa nemohlo spustiť.');
@@ -885,8 +938,10 @@ async function main() {
     }
 
     if (u.includes('generativelanguage.googleapis.com')) {
+      const modelId = extractModelFromGeminiUrl(u);
       let imageCount = 0;
       let hasGoogleSearch = false;
+      let thinkingLevel = null;
       try {
         const reqJson = JSON.parse(init?.body || '{}');
         imageCount = (reqJson?.contents?.[0]?.parts || []).filter((p) =>
@@ -895,9 +950,12 @@ async function main() {
         hasGoogleSearch =
           Array.isArray(reqJson?.tools) &&
           reqJson.tools.some((t) => Boolean(t?.googleSearch));
+        thinkingLevel =
+          reqJson?.generationConfig?.thinkingConfig?.thinkingLevel || null;
       } catch {
         imageCount = 0;
         hasGoogleSearch = false;
+        thinkingLevel = null;
       }
       const hasImage = imageCount > 0;
       const t0 = performance.now();
@@ -906,6 +964,7 @@ async function main() {
       const latencyMs = Math.round(performance.now() - t0);
 
       let candidateText = '';
+      let usage = null;
       try {
         const parsedRaw = JSON.parse(bodyText);
         const parts = parsedRaw?.candidates?.[0]?.content?.parts || [];
@@ -913,17 +972,22 @@ async function main() {
           .filter((p) => typeof p?.text === 'string' && !p.thought)
           .map((p) => p.text)
           .join('\n');
+        usage = parsedRaw?.usageMetadata || null;
       } catch {
         candidateText = '';
+        usage = null;
       }
 
       geminiCalls.push({
         index: geminiCalls.length + 1,
+        modelId,
+        thinkingLevel,
         hasImage,
         imageCount,
         hasGoogleSearch,
         status: res.status,
         latencyMs,
+        usage,
         candidateText,
         bodyText,
       });
@@ -985,9 +1049,18 @@ async function main() {
   const apiPayload = mockResState.body;
   const usedModel = apiPayload?.modelUsed || apiPayload?.usedModel || PRIMARY_MODEL;
   const pipe = apiPayload?.pipeline || null;
+  const step1ModelUsed = apiPayload?.step1Model || pipe?.step1Model || usedModel;
+  const step2ModelUsed =
+    apiPayload?.step2Model !== undefined
+      ? apiPayload.step2Model
+      : pipe?.step2Model ?? null;
+  const tokenUsage = apiPayload?.tokenUsage || pipe?.tokenUsage || null;
   const inputImagesDiag = apiPayload?.inputImages || pipe?.inputImages || null;
 
-  console.log(`Použitý model:       ${usedModel}`);
+  console.log(`Model Krok 1 (vízia): ${step1ModelUsed}`);
+  console.log(
+    `Model Krok 2 (texty): ${step2ModelUsed || 'preskočené (ne-stroj)'}`
+  );
   if (inputImagesDiag) {
     console.log(
       `Vstupné obrázky:     ${
@@ -1004,9 +1077,30 @@ async function main() {
       : call.hasImage
       ? `Krok 1 – ${call.imageCount} ${call.imageCount === 1 ? 'obrázok' : 'obrázky (celý + Focus Crop)'}`
       : 'Krok 2 – iba text';
+    const thinkPart = call.thinkingLevel ? `, thinking=${call.thinkingLevel}` : '';
+    const tokenPart = call.usage ? ` | tokeny: ${formatTokenUsage(call.usage)}` : '';
     console.log(
-      `  • Volanie #${call.index} (${imgLabel}): ${call.latencyMs} ms, HTTP ${call.status}`
+      `  • Volanie #${call.index} (${imgLabel}, ${call.modelId}${thinkPart}): ${call.latencyMs} ms, HTTP ${call.status}${tokenPart}`
     );
+  }
+  if (tokenUsage) {
+    console.log(`Spotreba tokenov (pipeline):`);
+    console.log(
+      `  • Krok 1 (${tokenUsage.step1?.model || step1ModelUsed}): ${formatTokenUsage(tokenUsage.step1)}`
+    );
+    if (tokenUsage.legoWebSearch) {
+      console.log(
+        `  • Krok 1b (${tokenUsage.legoWebSearch.model || PRIMARY_MODEL}): ${formatTokenUsage(tokenUsage.legoWebSearch)}`
+      );
+    }
+    console.log(
+      tokenUsage.step2?.skipped || !tokenUsage.step2?.model
+        ? `  • Krok 2: preskočené`
+        : `  • Krok 2 (${tokenUsage.step2.model}): ${formatTokenUsage(tokenUsage.step2)}`
+    );
+    if (tokenUsage.total) {
+      console.log(`  • Celkom: ${formatTokenUsage(tokenUsage.total)}`);
+    }
   }
   if (pipe?.rebrickable) {
     const rb = pipe.rebrickable;
@@ -1074,7 +1168,9 @@ async function main() {
         ? 'KROK 1 (Vízia s obrázkom)'
         : 'KROK 2 (Kategorizácia a texty bez obrázka)';
       console.log(
-        `--- Volanie #${call.index}: ${stepName} [${call.latencyMs} ms, HTTP ${call.status}] ---`
+        `--- Volanie #${call.index}: ${stepName} [${call.modelId}, ${call.latencyMs} ms, HTTP ${call.status}${
+          call.usage ? `, ${formatTokenUsage(call.usage)}` : ''
+        }] ---`
       );
       console.log(call.candidateText || call.bodyText || '(prázdna odpoveď)');
     }
@@ -1090,6 +1186,9 @@ async function main() {
   }
 
   const r = apiPayload?.result || {};
+  const modelChainLabel = step2ModelUsed
+    ? `${step1ModelUsed} + ${step2ModelUsed}`
+    : step1ModelUsed;
   if (r.status === 'ok' && r.isMachine !== false) {
     const toyTag = r.isToyOrModel ? ' [HRAČKA / MODEL 🧸]' : ' [SKUTOČNÝ STROJ]';
     console.log(`✓ ROZPOZNANÝ STROJ: ${r.exactName || r.name || '(bez názvu)'}${toyTag}`);
@@ -1101,8 +1200,11 @@ async function main() {
       );
     }
     console.log(
-      `  Model / čas:      ${usedModel} (Krok 1: ${pipe?.step1Ms ?? '-'} ms, Krok 1b: ${pipe?.rebrickableMs ?? 0} ms, Krok 2: ${pipe?.step2Ms ?? '-'} ms, celkom: ${totalElapsedMs} ms)`
+      `  Modely / čas:     ${modelChainLabel} (Krok 1: ${pipe?.step1Ms ?? '-'} ms, Krok 1b: ${pipe?.rebrickableMs ?? 0} ms, Krok 2: ${pipe?.step2Ms ?? '-'} ms, celkom: ${totalElapsedMs} ms)`
     );
+    if (tokenUsage?.total) {
+      console.log(`  Tokeny (celkom):  ${formatTokenUsage(tokenUsage.total)}`);
+    }
     if (r.shortDescription) {
       console.log(`  Popis:            ${r.shortDescription}`);
     }
@@ -1111,8 +1213,11 @@ async function main() {
       `✗ ZAMIETNUTÉ (${r.status || 'not_a_machine'}): ${r.retryHint || 'Na fotke nebol rozpoznaný pracovný stroj.'}`
     );
     console.log(
-      `  Model / čas:      ${usedModel} (Krok 1: ${pipe?.step1Ms ?? '-'} ms, Krok 2: ${pipe?.step2Ms ?? 0} ms, celkom: ${totalElapsedMs} ms)`
+      `  Modely / čas:     ${modelChainLabel} (Krok 1: ${pipe?.step1Ms ?? '-'} ms, Krok 2: ${pipe?.step2Ms ?? 0} ms, celkom: ${totalElapsedMs} ms)`
     );
+    if (tokenUsage?.total) {
+      console.log(`  Tokeny (celkom):  ${formatTokenUsage(tokenUsage.total)}`);
+    }
   }
 }
 

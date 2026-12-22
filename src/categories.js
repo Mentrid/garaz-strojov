@@ -1353,8 +1353,135 @@ function normalizeDeterministicOverride(raw) {
   };
 }
 
+function toNonNegIntOrNull(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.trunc(num);
+}
+
+function normalizeStepTokenEntry(raw, fallbackModel = null) {
+  if (!raw || typeof raw !== 'object') {
+    return fallbackModel ? { model: fallbackModel } : null;
+  }
+  const model =
+    typeof raw.model === 'string' && raw.model.trim()
+      ? raw.model.trim()
+      : fallbackModel || null;
+  const skipped = Boolean(raw.skipped);
+  const thinkingLevel =
+    typeof raw.thinkingLevel === 'string' &&
+    ['low', 'medium', 'high'].includes(raw.thinkingLevel.trim().toLowerCase())
+      ? raw.thinkingLevel.trim().toLowerCase()
+      : null;
+  const promptTokenCount = toNonNegIntOrNull(raw.promptTokenCount);
+  const candidatesTokenCount = toNonNegIntOrNull(raw.candidatesTokenCount);
+  const thoughtsTokenCount = toNonNegIntOrNull(raw.thoughtsTokenCount);
+  const rawTotal = toNonNegIntOrNull(raw.totalTokenCount);
+  const hasAnyToken =
+    promptTokenCount !== null ||
+    candidatesTokenCount !== null ||
+    thoughtsTokenCount !== null ||
+    rawTotal !== null;
+  const totalTokenCount = hasAnyToken
+    ? rawTotal !== null
+      ? rawTotal
+      : (promptTokenCount ?? 0) +
+        (candidatesTokenCount ?? 0) +
+        (thoughtsTokenCount ?? 0)
+    : null;
+
+  if (!model && !skipped && !hasAnyToken) return null;
+  return {
+    model,
+    ...(skipped ? { skipped: true } : {}),
+    ...(thinkingLevel ? { thinkingLevel } : {}),
+    ...(promptTokenCount !== null ? { promptTokenCount } : {}),
+    ...(candidatesTokenCount !== null ? { candidatesTokenCount } : {}),
+    ...(thoughtsTokenCount !== null ? { thoughtsTokenCount } : {}),
+    ...(totalTokenCount !== null ? { totalTokenCount } : {}),
+  };
+}
+
+function normalizeTotalTokenEntry(raw, stepEntries = []) {
+  const fromRaw = (() => {
+    if (!raw || typeof raw !== 'object') return null;
+    const promptTokenCount = toNonNegIntOrNull(raw.promptTokenCount);
+    const candidatesTokenCount = toNonNegIntOrNull(raw.candidatesTokenCount);
+    const thoughtsTokenCount = toNonNegIntOrNull(raw.thoughtsTokenCount);
+    const rawTotal = toNonNegIntOrNull(raw.totalTokenCount);
+    if (
+      promptTokenCount === null &&
+      candidatesTokenCount === null &&
+      thoughtsTokenCount === null &&
+      rawTotal === null
+    ) {
+      return null;
+    }
+    const totalTokenCount =
+      rawTotal !== null
+        ? rawTotal
+        : (promptTokenCount ?? 0) +
+          (candidatesTokenCount ?? 0) +
+          (thoughtsTokenCount ?? 0);
+    return {
+      ...(promptTokenCount !== null ? { promptTokenCount } : {}),
+      ...(candidatesTokenCount !== null ? { candidatesTokenCount } : {}),
+      ...(thoughtsTokenCount !== null ? { thoughtsTokenCount } : {}),
+      totalTokenCount,
+    };
+  })();
+  if (fromRaw) return fromRaw;
+
+  let hasPrompt = false;
+  let hasCandidates = false;
+  let hasThoughts = false;
+  let hasAny = false;
+  let promptSum = 0;
+  let candidatesSum = 0;
+  let thoughtsSum = 0;
+  let totalSum = 0;
+
+  for (const entry of stepEntries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const hasEntryTokens =
+      typeof entry.promptTokenCount === 'number' ||
+      typeof entry.candidatesTokenCount === 'number' ||
+      typeof entry.thoughtsTokenCount === 'number' ||
+      typeof entry.totalTokenCount === 'number';
+    if (!hasEntryTokens) continue;
+    hasAny = true;
+    if (typeof entry.promptTokenCount === 'number') {
+      hasPrompt = true;
+      promptSum += entry.promptTokenCount;
+    }
+    if (typeof entry.candidatesTokenCount === 'number') {
+      hasCandidates = true;
+      candidatesSum += entry.candidatesTokenCount;
+    }
+    if (typeof entry.thoughtsTokenCount === 'number') {
+      hasThoughts = true;
+      thoughtsSum += entry.thoughtsTokenCount;
+    }
+    totalSum +=
+      typeof entry.totalTokenCount === 'number'
+        ? entry.totalTokenCount
+        : (entry.promptTokenCount || 0) +
+          (entry.candidatesTokenCount || 0) +
+          (entry.thoughtsTokenCount || 0);
+  }
+
+  if (!hasAny) return null;
+  return {
+    ...(hasPrompt ? { promptTokenCount: promptSum } : {}),
+    ...(hasCandidates ? { candidatesTokenCount: candidatesSum } : {}),
+    ...(hasThoughts ? { thoughtsTokenCount: thoughtsSum } : {}),
+    totalTokenCount: totalSum,
+  };
+}
+
 /**
- * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `escalated`, `confidence`, `confidenceBreakdown`, `visibleText`, `visualClues`, `rebrickableStatus`, `inputImages`, `deterministicOverride`)
+ * Normalizuje diagnostické údaje AI identifikácie (`modelUsed`, `step1Model`, `step2Model`, `tokenUsage`, `escalated`, `confidence`, `confidenceBreakdown`, `visibleText`, `visualClues`, `rebrickableStatus`, `inputImages`, `deterministicOverride`)
  * z objektu odpovede API, draftu alebo uloženého stroja/fotografie.
  * Ak záznam nemá diagnostické údaje (napr. staršie stroje pred pridaním funkcie), vráti `null`.
  */
@@ -1365,7 +1492,31 @@ export function normalizeAiDiagnostics(source) {
       ? source.aiDiagnostics
       : source;
 
-  const modelUsed = String(base.modelUsed || base.usedModel || '').trim();
+  const rawTokenUsage =
+    base.tokenUsage ?? source.tokenUsage ?? source.pipeline?.tokenUsage ?? null;
+  const step1Model = String(
+    base.step1Model ??
+      source.step1Model ??
+      source.pipeline?.step1Model ??
+      rawTokenUsage?.step1?.model ??
+      ''
+  ).trim();
+  const rawStep2Model =
+    base.step2Model ??
+    source.step2Model ??
+    source.pipeline?.step2Model ??
+    rawTokenUsage?.step2?.model ??
+    undefined;
+  const step2Model =
+    typeof rawStep2Model === 'string' && rawStep2Model.trim()
+      ? rawStep2Model.trim()
+      : rawStep2Model === null
+      ? null
+      : undefined;
+
+  const modelUsed = String(
+    base.modelUsed || base.usedModel || step1Model || ''
+  ).trim();
   const visualCluesDetails =
     extractVisualCluesDetails(base.visualCluesDetails) ||
     extractVisualCluesDetails(base.visualClues) ||
@@ -1379,6 +1530,45 @@ export function normalizeAiDiagnostics(source) {
   if (!modelUsed && !visualCluesText) {
     return null;
   }
+
+  const normalizedStep1Tokens = normalizeStepTokenEntry(
+    rawTokenUsage?.step1,
+    step1Model || null
+  );
+  const normalizedStep2Tokens =
+    rawTokenUsage?.step2 !== undefined || step2Model !== undefined
+      ? normalizeStepTokenEntry(
+          rawTokenUsage?.step2 ??
+            (step2Model === null ? { model: null, skipped: true } : { model: step2Model }),
+          step2Model ?? null
+        )
+      : null;
+  const normalizedWebSearchTokens = rawTokenUsage?.legoWebSearch
+    ? normalizeStepTokenEntry(rawTokenUsage.legoWebSearch)
+    : null;
+  const normalizedTotalTokens = normalizeTotalTokenEntry(rawTokenUsage?.total, [
+    normalizedStep1Tokens,
+    normalizedWebSearchTokens,
+    normalizedStep2Tokens,
+  ]);
+  const hasHybridTokenUsage = Boolean(
+    rawTokenUsage && typeof rawTokenUsage === 'object'
+  ) || Boolean(step1Model || step2Model !== undefined);
+  const tokenUsage =
+    hasHybridTokenUsage &&
+    (normalizedStep1Tokens ||
+      normalizedStep2Tokens ||
+      normalizedWebSearchTokens ||
+      normalizedTotalTokens)
+      ? {
+          ...(normalizedStep1Tokens ? { step1: normalizedStep1Tokens } : {}),
+          ...(normalizedStep2Tokens ? { step2: normalizedStep2Tokens } : {}),
+          ...(normalizedWebSearchTokens
+            ? { legoWebSearch: normalizedWebSearchTokens }
+            : {}),
+          ...(normalizedTotalTokens ? { total: normalizedTotalTokens } : {}),
+        }
+      : null;
 
   const confidence = normalizeDiagnosticConfidence(
     base.confidence ?? source.confidence,
@@ -1658,6 +1848,9 @@ export function normalizeAiDiagnostics(source) {
 
   return {
     modelUsed: modelUsed || 'neznámy model',
+    ...(step1Model ? { step1Model } : {}),
+    ...(step2Model !== undefined ? { step2Model } : {}),
+    ...(tokenUsage ? { tokenUsage } : {}),
     escalated: Boolean(base.escalated ?? source.escalated),
     confidence,
     ...(confidenceBreakdown ? { confidenceBreakdown } : {}),

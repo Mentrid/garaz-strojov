@@ -210,9 +210,12 @@ import {
 } from '../src/utils/cardsStudio.js';
 import identifyHandler, {
   DAILY_LIMIT,
+  STEP1_MODEL,
+  STEP2_MODEL,
   ESCALATION_CONFIDENCE_THRESHOLD,
   STEP1_MAX_OUTPUT_TOKENS,
   STEP2_MAX_OUTPUT_TOKENS,
+  extractUsageMetadata,
   REQUEST_BUDGET_MS,
   REBRICKABLE_MIN_INTERVAL_MS,
   REBRICKABLE_MAX_SEARCH_REQUESTS,
@@ -1017,14 +1020,19 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     (reqBody?.contents?.[0]?.parts || []).some((p) => Boolean(p?.inlineData));
 
   try {
-    // Source verification: gemini-3.5-flash-lite is completely removed from api/identify.js
+    // Source verification: hybrid gemini-4-neon + gemini-4-hydrogen without legacy gemini-3.5-flash-lite
     const apiSrc = fs.readFileSync(path.join(rootDir, 'api/identify.js'), 'utf8');
     assert.match(apiSrc, /gemini-4-neon/);
+    assert.match(apiSrc, /gemini-4-hydrogen/);
     assert.doesNotMatch(apiSrc, /gemini-3\.5-flash-lite/);
 
-    // Case A: standard two-step identification calls gemini-4-neon twice:
-    // Step 1 WITH image (temperature 0.1, thinkingLevel 'low', compact STEP1_VISION_SCHEMA)
-    // Step 2 WITHOUT image (temperature 0.1, thinkingLevel 'low', full RESPONSE_SCHEMA)
+    const isHybridGeminiUrl = (u) =>
+      u.includes('gemini-4-neon:generateContent') ||
+      u.includes('gemini-4-hydrogen:generateContent');
+
+    // Case A: standard hybrid two-step identification:
+    // Step 1 WITH image on gemini-4-neon (temperature 0.1, thinkingLevel 'low', STEP1_VISION_SCHEMA)
+    // Step 2 WITHOUT image on gemini-4-hydrogen (temperature 0.1, no thinkingConfig, slim Step 2 schema)
     const callsA = [];
     globalThis.fetch = async (url, init) => {
       const u = String(url);
@@ -1036,13 +1044,15 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
+      if (isHybridGeminiUrl(u)) {
         const parsedBody = JSON.parse(init.body);
         const withImg = hasImagePart(parsedBody);
         callsA.push({
+          url: u,
           withImg,
           temperature: parsedBody.generationConfig.temperature,
           thinkingConfig: parsedBody.generationConfig.thinkingConfig,
+          responseMimeType: parsedBody.generationConfig.responseMimeType,
           schemaProps: Object.keys(parsedBody.generationConfig.responseSchema?.properties || {}),
         });
         const payload = withImg ? step1HighJson : cleanHighJson;
@@ -1060,24 +1070,32 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     await identifyHandler(makeReq(), resA);
     assert.equal(resA.out.statusCode, 200);
     assert.equal(callsA.length, 2);
+    assert.match(callsA[0].url, /gemini-4-neon:generateContent/);
+    assert.match(callsA[1].url, /gemini-4-hydrogen:generateContent/);
     assert.equal(callsA[0].withImg, true);
     assert.equal(callsA[1].withImg, false);
     assert.equal(callsA[0].temperature, 0.1);
     assert.equal(callsA[1].temperature, 0.1);
+    assert.equal(callsA[0].responseMimeType, 'application/json');
+    assert.equal(callsA[1].responseMimeType, 'application/json');
     assert.deepEqual(callsA[0].thinkingConfig, { thinkingLevel: 'low' });
-    assert.deepEqual(callsA[1].thinkingConfig, { thinkingLevel: 'low' });
+    assert.equal(callsA[1].thinkingConfig, undefined);
     assert.ok(callsA[0].schemaProps.includes('visualNotes'));
     assert.ok(callsA[0].schemaProps.includes('machineType'));
     assert.ok(!callsA[0].schemaProps.includes('stats'));
     assert.ok(callsA[1].schemaProps.includes('stats'));
     assert.equal(resA.out.body.modelUsed, 'gemini-4-neon');
     assert.equal(resA.out.body.usedModel, 'gemini-4-neon');
+    assert.equal(resA.out.body.step1Model, 'gemini-4-neon');
+    assert.equal(resA.out.body.step2Model, 'gemini-4-hydrogen');
     assert.equal(resA.out.body.escalated, false);
     assert.equal(resA.out.body.limit, 10);
     assert.equal(resA.out.body.confidence, 'high');
     assert.match(resA.out.body.visualClues, /Nápisy a logá: Takeuchi TB216/);
     assert.equal(resA.out.body.result.exactName, 'Takeuchi TB216');
     assert.equal(resA.out.body.pipeline.twoStep, true);
+    assert.equal(resA.out.body.pipeline.step1Model, 'gemini-4-neon');
+    assert.equal(resA.out.body.pipeline.step2Model, 'gemini-4-hydrogen');
     assert.equal(typeof resA.out.body.pipeline.step1Ms, 'number');
     assert.equal(typeof resA.out.body.pipeline.step2Ms, 'number');
     assert.ok(
@@ -1116,10 +1134,11 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     assert.equal(notMachineCalls, 1);
     assert.equal(resA2.out.body.result.isMachine, false);
     assert.equal(resA2.out.body.result.status, 'not_a_machine');
+    assert.equal(resA2.out.body.step2Model, null);
     assert.equal(resA2.out.body.pipeline.step2Ms, 0);
 
-    // Case B: transient HTTP 503 on Step 1 retries on gemini-4-neon and succeeds into Step 2 without falling back
-    let neonAttemptsB = 0;
+    // Case B: transient HTTP 503 on Step 1 retries on gemini-4-neon and succeeds into Step 2 (gemini-4-hydrogen)
+    let attemptsB = 0;
     globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
@@ -1130,9 +1149,9 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
-        neonAttemptsB += 1;
-        if (neonAttemptsB === 1) {
+      if (isHybridGeminiUrl(u)) {
+        attemptsB += 1;
+        if (attemptsB === 1) {
           return new Response(JSON.stringify({ error: { message: 'Temporary overload' } }), {
             status: 503,
           });
@@ -1152,8 +1171,9 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     const resB = makeRes();
     await identifyHandler(makeReq(), resB);
     assert.equal(resB.out.statusCode, 200);
-    assert.equal(neonAttemptsB, 3);
+    assert.equal(attemptsB, 3);
     assert.equal(resB.out.body.modelUsed, 'gemini-4-neon');
+    assert.equal(resB.out.body.step2Model, 'gemini-4-hydrogen');
     assert.equal(resB.out.body.escalated, false);
 
     // Case C: HTTP 429 on gemini-4-neon returns HTTP 503 cleanly without calling gemini-3.5-flash-lite
@@ -1184,8 +1204,8 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     assert.equal(calledUrlsC.length, 1);
     assert.ok(calledUrlsC[0].includes('gemini-4-neon:generateContent'));
 
-    // Case D: gemini-4-neon rejects temperature with HTTP 400 -> retries cleanly on gemini-4-neon without temperature
-    let neon400Calls = 0;
+    // Case D: HTTP 400 rejecting temperature retries cleanly without temperature on both hybrid steps
+    let temp400Calls = 0;
     globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
@@ -1196,8 +1216,8 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
-        neon400Calls += 1;
+      if (isHybridGeminiUrl(u)) {
+        temp400Calls += 1;
         const parsedBody = JSON.parse(init.body);
         const cfg = parsedBody.generationConfig;
         if (cfg.temperature !== undefined) {
@@ -1220,13 +1240,14 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     const resD = makeRes();
     await identifyHandler(makeReq(), resD);
     assert.equal(resD.out.statusCode, 200);
-    assert.equal(neon400Calls, 4);
+    assert.equal(temp400Calls, 4);
     assert.equal(resD.out.body.modelUsed, 'gemini-4-neon');
+    assert.equal(resD.out.body.step2Model, 'gemini-4-hydrogen');
     assert.equal(resD.out.body.escalated, false);
 
-    // Case E: gemini-4-neon rejects responseSchema with HTTP 400 -> retries without responseSchema
+    // Case E: HTTP 400 rejecting responseSchema retries without responseSchema
     // and parses multi-part response containing a thought part + Markdown fenced JSON
-    let neonSchemaCalls = 0;
+    let schema400Calls = 0;
     globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.includes('accounts:lookup')) {
@@ -1237,8 +1258,8 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
-        neonSchemaCalls += 1;
+      if (isHybridGeminiUrl(u)) {
+        schema400Calls += 1;
         const parsedBody = JSON.parse(init.body);
         const cfg = parsedBody.generationConfig;
         if (cfg.responseSchema) {
@@ -1272,9 +1293,10 @@ test('api/identify.js uses gemini-4-neon exclusively without gemini-3.5-flash-li
     const resE = makeRes();
     await identifyHandler(makeReq(), resE);
     assert.equal(resE.out.statusCode, 200);
-    assert.equal(neonSchemaCalls, 4);
+    assert.equal(schema400Calls, 4);
     assert.equal(resE.out.body.result.exactName, 'Takeuchi TB216');
     assert.equal(resE.out.body.modelUsed, 'gemini-4-neon');
+    assert.equal(resE.out.body.step2Model, 'gemini-4-hydrogen');
 
     // Case F: gemini-4-neon returns HTTP 404 -> returns HTTP 502 with real error message (never not_a_machine)
     globalThis.fetch = async (url) => {
@@ -1916,7 +1938,10 @@ test('api/identify.js two-step pipeline propagates LEGO series/year without hall
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
+      if (
+        u.includes('gemini-4-neon:generateContent') ||
+        u.includes('gemini-4-hydrogen:generateContent')
+      ) {
         const parsedBody = JSON.parse(init.body);
         const payload = hasImagePart(parsedBody) ? step1Payload : step2Payload;
         return new Response(
@@ -2259,7 +2284,10 @@ test('api/identify.js Step 1b Rebrickable catalog lookup resolves direct set + p
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
+      if (
+        u.includes('gemini-4-neon:generateContent') ||
+        u.includes('gemini-4-hydrogen:generateContent')
+      ) {
         const parsedBody = JSON.parse(init.body);
         if (hasImagePart(parsedBody)) {
           return new Response(
@@ -2378,7 +2406,10 @@ test('api/identify.js Step 1b Rebrickable catalog lookup resolves direct set + p
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
+      if (
+        u.includes('gemini-4-neon:generateContent') ||
+        u.includes('gemini-4-hydrogen:generateContent')
+      ) {
         const parsedBody = JSON.parse(init.body);
         if (hasImagePart(parsedBody)) {
           return new Response(
@@ -2467,7 +2498,10 @@ test('api/identify.js Step 1b Rebrickable catalog lookup resolves direct set + p
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
+      if (
+        u.includes('gemini-4-neon:generateContent') ||
+        u.includes('gemini-4-hydrogen:generateContent')
+      ) {
         const parsedBody = JSON.parse(init.body);
         const payload = hasImagePart(parsedBody)
           ? {
@@ -2523,7 +2557,10 @@ test('api/identify.js Step 1b Rebrickable catalog lookup resolves direct set + p
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
+      if (
+        u.includes('gemini-4-neon:generateContent') ||
+        u.includes('gemini-4-hydrogen:generateContent')
+      ) {
         const parsedBody = JSON.parse(init.body);
         const payload = hasImagePart(parsedBody)
           ? {
@@ -2581,7 +2618,10 @@ test('api/identify.js Step 1b Rebrickable catalog lookup resolves direct set + p
           { status: 200 }
         );
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
+      if (
+        u.includes('gemini-4-neon:generateContent') ||
+        u.includes('gemini-4-hydrogen:generateContent')
+      ) {
         const parsedBody = JSON.parse(init.body);
         const payload = hasImagePart(parsedBody)
           ? {
@@ -2804,7 +2844,10 @@ test('sanitizeRebrickableApiKey cleans quotes/whitespace/key prefixes and api/id
           );
         }
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
+      if (
+        u.includes('gemini-4-neon:generateContent') ||
+        u.includes('gemini-4-hydrogen:generateContent')
+      ) {
         const payload = hasImagePart(JSON.parse(init.body))
           ? step1LegoPayload
           : step2LegoPayload;
@@ -2848,7 +2891,10 @@ test('sanitizeRebrickableApiKey cleans quotes/whitespace/key prefixes and api/id
       if (u.includes('rebrickable.com/api/v3/lego/')) {
         return new Response(JSON.stringify({ detail: 'Invalid key' }), { status: 401 });
       }
-      if (u.includes('gemini-4-neon:generateContent')) {
+      if (
+        u.includes('gemini-4-neon:generateContent') ||
+        u.includes('gemini-4-hydrogen:generateContent')
+      ) {
         const payload = hasImagePart(JSON.parse(init.body))
           ? step1LegoPayload
           : step2LegoPayload;
@@ -4961,8 +5007,12 @@ test('Step 2 prompt includes compact hybrid priority table, caps maxOutputTokens
     const step2Parts = capturedStep2Request.contents?.[0]?.parts || [];
     assert.equal(step2Parts.filter((p) => Boolean(p?.inlineData)).length, 0);
     assert.equal(
-      capturedStep2Request.generationConfig?.thinkingConfig?.thinkingLevel,
-      'low'
+      capturedStep2Request.generationConfig?.thinkingConfig,
+      undefined
+    );
+    assert.equal(
+      capturedStep2Request.generationConfig?.responseMimeType,
+      'application/json'
     );
     assert.equal(
       capturedStep2Request.generationConfig?.maxOutputTokens,
@@ -5568,9 +5618,9 @@ test('api/identify.js sets maxOutputTokens >= 4096 for both Step 1 and Step 2 wi
     // Step 1 config
     assert.equal(recordedBodies[0].generationConfig?.maxOutputTokens, STEP1_MAX_OUTPUT_TOKENS);
     assert.equal(recordedBodies[0].generationConfig?.thinkingConfig?.thinkingLevel, 'low');
-    // Step 2 attempt 1 config
+    // Step 2 attempt 1 config (gemini-4-hydrogen: no thinking tokens)
     assert.equal(recordedBodies[1].generationConfig?.maxOutputTokens, STEP2_MAX_OUTPUT_TOKENS);
-    assert.equal(recordedBodies[1].generationConfig?.thinkingConfig?.thinkingLevel, 'low');
+    assert.equal(recordedBodies[1].generationConfig?.thinkingConfig, undefined);
     // Step 2 retry bumped maxOutputTokens
     assert.ok(recordedBodies[2].generationConfig?.maxOutputTokens >= STEP2_MAX_OUTPUT_TOKENS);
     // Diagnostic note clearly indicates Krok 2 hit MAX_TOKENS
@@ -5931,7 +5981,7 @@ test('api/identify.js supports 2nd angle photo + photoTip, grants 1x free ambigu
     assert.equal(geminiCalls[0].thinkingLevel, 'low');
     assert.ok(geminiCalls[0].maxOutputTokens >= 4096);
     assert.equal(geminiCalls[1].inlineImageCount, 0);
-    assert.equal(geminiCalls[1].thinkingLevel, 'low');
+    assert.equal(geminiCalls[1].thinkingLevel, undefined);
     assert.ok(geminiCalls[1].maxOutputTokens >= 4096);
     assert.equal(res2.out.body.isAmbiguityRetry, true);
     assert.equal(res2.out.body.freeRetryGranted, true);
@@ -7127,7 +7177,7 @@ test('normalizeCandidateModels and api/identify.js validate same-brand candidate
     assert.ok(resSame.out.body.ambiguityRetryToken);
     assert.equal(geminiConfigs[0].thinkingLevel, 'low');
     assert.ok(geminiConfigs[0].maxOutputTokens >= 4096);
-    assert.equal(geminiConfigs[1].thinkingLevel, 'low');
+    assert.equal(geminiConfigs[1].thinkingLevel, undefined);
     assert.ok(geminiConfigs[1].maxOutputTokens >= 4096);
 
     // Cross-brand candidates are rejected to empty []
@@ -12701,6 +12751,353 @@ test('81. Phase 2/2 3D Card Reveal Flip in AnalyzeModal: GPU-only flip/sweep/aur
     }
   } finally {
     await viteServer.close();
+  }
+});
+
+test('82. Hybrid two-step identification pipeline: gemini-4-neon Step 1 (thinkingLevel: low) + gemini-4-hydrogen Step 2 (no thinking tokens), per-step token usage telemetry, backwards-compatible AiDiagnosticsPanel, and CLI sync', async () => {
+  assert.equal(STEP1_MODEL, 'gemini-4-neon');
+  assert.equal(STEP2_MODEL, 'gemini-4-hydrogen');
+
+  // 1. extractUsageMetadata unit checks
+  assert.equal(extractUsageMetadata(null), null);
+  assert.equal(extractUsageMetadata({}), null);
+  assert.deepEqual(
+    extractUsageMetadata({
+      usageMetadata: {
+        promptTokenCount: 1250,
+        candidatesTokenCount: 140,
+        thoughtsTokenCount: 85,
+        totalTokenCount: 1475,
+      },
+    }),
+    {
+      promptTokenCount: 1250,
+      candidatesTokenCount: 140,
+      thoughtsTokenCount: 85,
+      totalTokenCount: 1475,
+    }
+  );
+  assert.deepEqual(
+    extractUsageMetadata({
+      usageMetadata: {
+        promptTokenCount: 380,
+        candidatesTokenCount: 95,
+      },
+    }),
+    {
+      promptTokenCount: 380,
+      candidatesTokenCount: 95,
+      totalTokenCount: 475,
+    }
+  );
+
+  // 2. End-to-end identifyHandler hybrid pipeline & token telemetry
+  const prevFetch = globalThis.fetch;
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevWebKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevDelay = process.env.GEMINI_RETRY_DELAY_MS;
+
+  process.env.GEMINI_API_KEY = 'test-hybrid-token-key-123';
+  process.env.FIREBASE_WEB_API_KEY = 'test-firebase-web-key';
+  process.env.GEMINI_RETRY_DELAY_MS = '0';
+
+  const makeRes = () => {
+    const out = { statusCode: 200, headers: {}, body: null };
+    return {
+      out,
+      setHeader(k, v) {
+        out.headers[k] = v;
+      },
+      status(code) {
+        out.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        out.body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+  };
+
+  const capturedCalls = [];
+  let mode = 'machine';
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('accounts:lookup')) {
+      return new Response(
+        JSON.stringify({
+          users: [{ localId: 'hybrid-tester', email: 'ipistej@gmail.com' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('generativelanguage.googleapis.com')) {
+      const reqBody = JSON.parse(init?.body || '{}');
+      const parts = reqBody?.contents?.[0]?.parts || [];
+      const inlineImages = parts.filter((p) => Boolean(p?.inlineData)).length;
+      capturedCalls.push({
+        url: u,
+        inlineImages,
+        generationConfig: reqBody.generationConfig,
+      });
+
+      if (inlineImages > 0) {
+        const step1Payload =
+          mode === 'machine'
+            ? {
+                visibleText: ['JCB', '4CX'],
+                visualCues: {
+                  chassis: 'kolesá 4×4',
+                  workTool: 'predná lopata + zadný podkop',
+                  dominantColor: 'žltá',
+                  environment: 'stavba',
+                },
+                scaleAssessment: 'reálny stroj na stavbe',
+                confidence: {
+                  typeConfidence: 'high',
+                  brandConfidence: 'high',
+                  modelConfidence: 'high',
+                },
+                isMachine: true,
+                isToyOrModel: false,
+                machineType: 'traktor bager',
+                brand: 'JCB',
+                model: '4CX',
+                exactName: 'JCB 4CX',
+                visualNotes: 'žltá kabína, rovnaké veľké kolesá',
+              }
+            : {
+                visibleText: [],
+                visualCues: {
+                  chassis: '',
+                  workTool: '',
+                  dominantColor: 'sivá',
+                  environment: 'interiér',
+                },
+                scaleAssessment: 'bežný predmet',
+                confidence: {
+                  typeConfidence: 'low',
+                  brandConfidence: 'low',
+                  modelConfidence: 'low',
+                },
+                isMachine: false,
+                isToyOrModel: false,
+                machineType: '',
+                brand: '',
+                model: '',
+                exactName: '',
+                visualNotes: 'nie je pracovný stroj',
+              };
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: { parts: [{ text: JSON.stringify(step1Payload) }] },
+              },
+            ],
+            usageMetadata: {
+              promptTokenCount: 1180,
+              candidatesTokenCount: 132,
+              thoughtsTokenCount: 84,
+              totalTokenCount: 1396,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      group: 'stavba',
+                      category: 'Bagre',
+                      detectedObjectLabel: 'traktor bager',
+                      categoryEmoji: '🚜',
+                      colorName: 'žltá',
+                      colorHex: '#FFB800',
+                      shortDescription: 'Žltý traktor bager JCB 4CX kope aj nakladá!',
+                      detailedDescription: 'Má vpredu veľkú lopatu a vzadu kopacie rameno.',
+                      chassis: 'Kolesový 4×4',
+                      weight: '8,6 t',
+                      capacityOrReach: '1,1 m³',
+                      stats: [
+                        { label: 'Výkon motora', value: '109 HP', stars: 3 },
+                        { label: 'Hmotnosť', value: '8,6 t', stars: 3 },
+                        { label: 'Objem lyžice', value: '1,1 m³', stars: 3 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 410,
+            candidatesTokenCount: 94,
+            totalTokenCount: 504,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${u}`);
+  };
+
+  try {
+    // 2a. Valid machine -> Step 1 (gemini-4-neon, thinkingLevel: low) + Step 2 (gemini-4-hydrogen, no thinking)
+    const resMachine = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resMachine
+    );
+
+    assert.equal(resMachine.out.statusCode, 200);
+    assert.equal(capturedCalls.length, 2);
+    assert.match(capturedCalls[0].url, /gemini-4-neon:generateContent/);
+    assert.equal(capturedCalls[0].inlineImages, 1);
+    assert.deepEqual(capturedCalls[0].generationConfig.thinkingConfig, {
+      thinkingLevel: 'low',
+    });
+    assert.equal(capturedCalls[0].generationConfig.responseMimeType, 'application/json');
+
+    assert.match(capturedCalls[1].url, /gemini-4-hydrogen:generateContent/);
+    assert.equal(capturedCalls[1].inlineImages, 0);
+    assert.equal(capturedCalls[1].generationConfig.thinkingConfig, undefined);
+    assert.equal(capturedCalls[1].generationConfig.responseMimeType, 'application/json');
+
+    const body = resMachine.out.body;
+    assert.equal(body.step1Model, 'gemini-4-neon');
+    assert.equal(body.step2Model, 'gemini-4-hydrogen');
+    assert.equal(body.pipeline.step1Model, 'gemini-4-neon');
+    assert.equal(body.pipeline.step2Model, 'gemini-4-hydrogen');
+    assert.deepEqual(body.tokenUsage, {
+      step1: {
+        model: 'gemini-4-neon',
+        thinkingLevel: 'low',
+        promptTokenCount: 1180,
+        candidatesTokenCount: 132,
+        thoughtsTokenCount: 84,
+        totalTokenCount: 1396,
+      },
+      step2: {
+        model: 'gemini-4-hydrogen',
+        promptTokenCount: 410,
+        candidatesTokenCount: 94,
+        totalTokenCount: 504,
+      },
+      total: {
+        promptTokenCount: 1590,
+        candidatesTokenCount: 226,
+        thoughtsTokenCount: 84,
+        totalTokenCount: 1900,
+      },
+    });
+    assert.deepEqual(body.pipeline.tokenUsage, body.tokenUsage);
+
+    // 2b. Non-machine early exit -> Step 2 skipped cleanly, Step 1 tokens preserved
+    capturedCalls.length = 0;
+    mode = 'not_machine';
+    const resNotMachine = makeRes();
+    await identifyHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer fake-token' },
+        body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg' },
+      },
+      resNotMachine
+    );
+    assert.equal(resNotMachine.out.statusCode, 200);
+    assert.equal(capturedCalls.length, 1);
+    assert.equal(resNotMachine.out.body.step1Model, 'gemini-4-neon');
+    assert.equal(resNotMachine.out.body.step2Model, null);
+    assert.equal(resNotMachine.out.body.tokenUsage.step2.skipped, true);
+    assert.equal(resNotMachine.out.body.tokenUsage.total.totalTokenCount, 1396);
+
+    // 3. normalizeAiDiagnostics backwards compatibility & persistence through normalizeMachineRecord
+    const legacyDiag = normalizeAiDiagnostics({
+      modelUsed: 'gemini-4-neon',
+      confidence: 'high',
+      visualClues: 'CAT 320 na ramene',
+    });
+    assert.equal(legacyDiag.modelUsed, 'gemini-4-neon');
+    assert.equal('step1Model' in legacyDiag, false);
+    assert.equal('step2Model' in legacyDiag, false);
+    assert.equal('tokenUsage' in legacyDiag, false);
+
+    const hybridDiag = normalizeAiDiagnostics(body);
+    assert.equal(hybridDiag.step1Model, 'gemini-4-neon');
+    assert.equal(hybridDiag.step2Model, 'gemini-4-hydrogen');
+    assert.equal(hybridDiag.tokenUsage.step1.thoughtsTokenCount, 84);
+    assert.equal(hybridDiag.tokenUsage.step2.candidatesTokenCount, 94);
+    assert.equal(hybridDiag.tokenUsage.total.totalTokenCount, 1900);
+
+    const normalizedRec = normalizeMachineRecord({
+      id: 'm-hybrid-diag-1',
+      exactName: 'JCB 4CX',
+      group: 'stavba',
+      category: 'Bagre',
+      aiDiagnostics: hybridDiag,
+    });
+    assert.equal(normalizedRec.aiDiagnostics.step1Model, 'gemini-4-neon');
+    assert.equal(normalizedRec.aiDiagnostics.step2Model, 'gemini-4-hydrogen');
+    assert.equal(normalizedRec.aiDiagnostics.tokenUsage.total.totalTokenCount, 1900);
+
+    // 4. Static checks on AiDiagnosticsPanel.jsx, scripts/test-identify.mjs, api/identify.js, vercel.json
+    const diagPanelSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/AiDiagnosticsPanel.jsx'),
+      'utf8'
+    );
+    assert.match(diagPanelSrc, /data-ai-pipeline-models="true"/);
+    assert.match(diagPanelSrc, /Model Krok 1/);
+    assert.match(diagPanelSrc, /Model Krok 2/);
+    assert.match(diagPanelSrc, /data-ai-token-usage="true"/);
+    assert.match(diagPanelSrc, /Spotreba tokenov/);
+    assert.match(diagPanelSrc, /data-ai-step1-tokens/);
+    assert.match(diagPanelSrc, /data-ai-step2-tokens/);
+    assert.match(diagPanelSrc, /data-ai-total-tokens/);
+
+    const cliSrc = fs.readFileSync(
+      path.join(rootDir, 'scripts/test-identify.mjs'),
+      'utf8'
+    );
+    assert.match(cliSrc, /STEP1_MODEL/);
+    assert.match(cliSrc, /STEP2_MODEL/);
+    assert.match(cliSrc, /formatTokenUsage/);
+
+    const vercelJson = JSON.parse(
+      fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8')
+    );
+    assert.equal(vercelJson.functions['api/identify.js'].maxDuration, 60);
+
+    const identifySrc = fs.readFileSync(
+      path.join(rootDir, 'api/identify.js'),
+      'utf8'
+    );
+    assert.match(identifySrc, /from 'jose'/);
+    assert.doesNotMatch(identifySrc, /firebase-admin/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevWebKey === undefined) delete process.env.FIREBASE_WEB_API_KEY;
+    else process.env.FIREBASE_WEB_API_KEY = prevWebKey;
+    if (prevDelay === undefined) delete process.env.GEMINI_RETRY_DELAY_MS;
+    else process.env.GEMINI_RETRY_DELAY_MS = prevDelay;
   }
 });
 
