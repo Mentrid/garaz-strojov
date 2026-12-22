@@ -12053,57 +12053,108 @@ test('77. Offline unit tests for scripts/publish-cards.mjs: parseWebpDimensions 
   );
 });
 
-test('78. Collector\'s Hangar / Technický trezor redesign: Chakra Petch & Inter fonts, tier/amber CSS tokens, glassmorphism utilities, metallic pill filters, card tier glow & foil sheen, detail SVG reticle & telemetry panel, and dual-theme integrity', () => {
+test('78. Phase 1 unified dark Trezor / Collector\'s Hangar redesign: WebP UI textures, Chakra Petch & Inter fonts, tier/amber CSS tokens, glass-vault-panel & floating-dock & telemetry-bar utilities, no theme toggle, metallic pill filters, locked card back, and detail spotlight', async () => {
+  const { default: sharp } = await import('sharp');
+  // 1. Optimized WebP UI textures in public/ui/ (no leftover .png/.jpg sources, max 1600px)
+  const uiDir = path.join(rootDir, 'public/ui');
+  const uiFiles = fs.readdirSync(uiDir).sort();
+  assert.deepEqual(uiFiles, [
+    'bg-vault.webp',
+    'card-locked-back.webp',
+    'detail-spotlight.webp',
+    'panel-steel.webp',
+  ]);
+  for (const uiFile of uiFiles) {
+    const meta = await sharp(path.join(uiDir, uiFile)).metadata();
+    assert.equal(meta.format, 'webp', `${uiFile} must be WebP`);
+    assert.ok(
+      meta.width <= 1600 && meta.height <= 1600,
+      `${uiFile} dimensions (${meta.width}x${meta.height}) must be <= 1600px`
+    );
+  }
+
+  // 2. index.html fonts with Slovak diacritics (latin-ext)
   const htmlSrc = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.match(htmlSrc, /Chakra\+Petch:wght@600;700/);
   assert.match(htmlSrc, /Inter:wght@400;500;600/);
   assert.match(htmlSrc, /latin-ext/);
 
+  // 3. src/index.css unified dark vault tokens, /ui/bg-vault.webp, .glass-vault-panel, .floating-dock, .telemetry-bar, tabular-nums, and zero light theme rules
   const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
   assert.match(cssSrc, /--tier-bronze:\s*#C87D55/i);
   assert.match(cssSrc, /--tier-silver:\s*#9FB0C2/i);
   assert.match(cssSrc, /--tier-gold:\s*#F5C451/i);
   assert.match(cssSrc, /--tier-diamond:\s*#67E8F9/i);
   assert.match(cssSrc, /--accent-amber:\s*#F2B644/i);
-  assert.match(cssSrc, /#0E131A[\s\S]*?#161E28/i);
-  assert.match(cssSrc, /rgba\(255,\s*255,\s*255,\s*0\.025\)/);
-  assert.match(cssSrc, /\[data-theme='light'\]\s*\.app-shell/);
+  assert.match(cssSrc, /url\(['"]?\/ui\/bg-vault\.webp['"]?\)/);
+  assert.match(cssSrc, /background-size:\s*cover/);
+  assert.match(cssSrc, /background-attachment:\s*fixed/);
+  assert.match(cssSrc, /background-color:\s*#0E131A/i);
+  assert.doesNotMatch(cssSrc, /bg-watercolor\.jpg/);
+  assert.doesNotMatch(cssSrc, /\[data-theme='light'\]/);
+  assert.match(cssSrc, /\.glass-vault-panel\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)/);
+  assert.match(cssSrc, /\.glass-vault-panel\s*\{[\s\S]*?border:\s*1px solid rgba\(255,\s*255,\s*255,\s*0\.09\)/);
+  assert.match(cssSrc, /\.glass-vault-panel::before\s*\{[\s\S]*?\/ui\/panel-steel\.webp/);
+  assert.match(cssSrc, /\.floating-dock\s*\{[\s\S]*?border-radius:\s*9999px/);
+  assert.match(cssSrc, /\.floating-dock\s*\{[\s\S]*?env\(safe-area-inset-bottom/);
   assert.match(cssSrc, /\.glass-panel\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)/);
   assert.match(cssSrc, /\.pill-filter\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)/);
   assert.match(cssSrc, /\.pill-filter-active\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)/);
-  assert.match(cssSrc, /\.telemetry-bar\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)/);
+  assert.match(cssSrc, /\.telemetry-bar\s*\{[\s\S]*?backdrop-filter:\s*blur\(14px\)[\s\S]*?font-variant-numeric:\s*tabular-nums/);
   assert.match(cssSrc, /\.card-foil-sheen\s*\{/);
+  assert.match(cssSrc, /\.card-podium-spotlight\s*\{[\s\S]*?mix-blend-mode:\s*screen/);
   assert.match(cssSrc, /\[data-card-rarity='bronze'\]/);
   assert.match(cssSrc, /\[data-card-rarity='silver'\]/);
   assert.match(cssSrc, /\[data-card-rarity='gold'\]/);
   assert.match(cssSrc, /\[data-card-rarity='diamond'\]/);
   assert.match(cssSrc, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.card-foil-sheen/);
 
+  // 4. Header & SettingsModal: theme toggle removed, dark glass-vault header with gold underline & Chakra Petch title
   const headerSrc = fs.readFileSync(path.join(rootDir, 'src/components/Header.jsx'), 'utf8');
   assert.match(headerSrc, /hangar-header-bar/);
+  assert.match(headerSrc, /glass-vault-panel/);
   assert.match(headerSrc, /font-hangar-heading/);
   assert.match(headerSrc, /tabular-nums/);
-  assert.match(headerSrc, /Technický výkres/);
-  assert.match(headerSrc, /Technický trezor/);
+  assert.doesNotMatch(headerSrc, /btn-header-theme|ui-theme-toggle|onToggleTheme/);
 
+  const settingsSrc = fs.readFileSync(path.join(rootDir, 'src/components/SettingsModal.jsx'), 'utf8');
+  assert.doesNotMatch(settingsSrc, /ui-theme-toggle|btn-set-dark|btn-set-light|onSetTheme/);
+
+  // 5. FilterBar metallic pills & Floating Pill Dock bottom bars with safe-area-inset-bottom
   const filterBarSrc = fs.readFileSync(path.join(rootDir, 'src/components/FilterBar.jsx'), 'utf8');
   assert.match(filterBarSrc, /pill-filter-active/);
   assert.match(filterBarSrc, /pill-filter/);
 
+  const homeGridSrc = fs.readFileSync(path.join(rootDir, 'src/components/HomeGrid.jsx'), 'utf8');
+  assert.match(homeGridSrc, /font-hangar-heading/);
+  assert.match(homeGridSrc, /telemetry-bar/);
+  assert.match(homeGridSrc, /floating-dock/);
+  assert.match(homeGridSrc, /env\(safe-area-inset-bottom/);
+  assert.match(homeGridSrc, /\/cards\/art\/bager_large\.webp/);
+
+  const subcategoriesSrc = fs.readFileSync(path.join(rootDir, 'src/components/SubcategoriesView.jsx'), 'utf8');
+  assert.match(subcategoriesSrc, /floating-dock/);
+  assert.match(subcategoriesSrc, /env\(safe-area-inset-bottom/);
+
+  const machineGridSrc = fs.readFileSync(path.join(rootDir, 'src/components/MachineGrid.jsx'), 'utf8');
+  assert.match(machineGridSrc, /floating-dock/);
+  assert.match(machineGridSrc, /env\(safe-area-inset-bottom/);
+
+  // 6. CollectibleCard locked back (/ui/card-locked-back.webp) & CardsView detail spotlight (/ui/detail-spotlight.webp)
   const collectibleSrc = fs.readFileSync(path.join(rootDir, 'src/components/CollectibleCard.jsx'), 'utf8');
+  assert.match(collectibleSrc, /\/ui\/card-locked-back\.webp/);
+  assert.match(collectibleSrc, /data-card-locked-back="true"/);
   assert.match(collectibleSrc, /data-card-foil-sheen="true"/);
   assert.match(collectibleSrc, /prefers-reduced-motion: reduce/);
 
   const cardsViewSrc = fs.readFileSync(path.join(rootDir, 'src/components/CardsView.jsx'), 'utf8');
+  assert.match(cardsViewSrc, /\/ui\/detail-spotlight\.webp/);
+  assert.match(cardsViewSrc, /data-card-podium-spotlight="true"/);
+  assert.match(cardsViewSrc, /mix-blend-screen/);
   assert.match(cardsViewSrc, /data-card-tech-reticle="true"/);
   assert.match(cardsViewSrc, /data-card-telemetry-panel="true"/);
   assert.match(cardsViewSrc, /btn-amber-primary/);
   assert.match(cardsViewSrc, /pill-filter-active/);
-
-  const homeGridSrc = fs.readFileSync(path.join(rootDir, 'src/components/HomeGrid.jsx'), 'utf8');
-  assert.match(homeGridSrc, /font-hangar-heading/);
-  assert.match(homeGridSrc, /telemetry-bar/);
-  assert.match(homeGridSrc, /\/cards\/art\/bager_large\.webp/);
 
   const machineCardSrc = fs.readFileSync(path.join(rootDir, 'src/components/MachineCard.jsx'), 'utf8');
   assert.match(machineCardSrc, /hangar-machine-card/);

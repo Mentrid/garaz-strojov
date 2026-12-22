@@ -118,7 +118,7 @@ export function HorizontalChipRow({
           type="button"
           onClick={() => scrollByDir(-1)}
           aria-label="Posunúť doľava"
-          className="glass-panel absolute -left-1 top-1/2 -translate-y-[52%] z-[3] w-[30px] h-[30px] rounded-full text-heading text-[1.1rem] font-bold leading-none flex items-center justify-center cursor-pointer pb-0.5 hover:border-[#F2B644]/70 hover:text-[#F5C451] active:scale-90 transition"
+          className="glass-vault-panel absolute -left-1 top-1/2 -translate-y-[52%] z-[3] w-[30px] h-[30px] rounded-full text-heading text-[1.1rem] font-bold leading-none flex items-center justify-center cursor-pointer pb-0.5 hover:border-[#F2B644]/75 hover:text-[#F5C451] active:scale-90 transition"
         >
           ‹
         </button>
@@ -134,7 +134,7 @@ export function HorizontalChipRow({
         onPointerUp={stopDrag}
         onPointerCancel={stopDrag}
         onPointerLeave={stopDrag}
-        className={`flex gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x overscroll-x-contain py-1 px-1 min-w-0 w-full ${
+        className={`flex gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x overscroll-x-contain py-1.5 px-1 min-w-0 w-full ${
           dragging ? 'cursor-grabbing select-none' : 'cursor-grab'
         }`}
       >
@@ -169,7 +169,7 @@ export function HorizontalChipRow({
           type="button"
           onClick={() => scrollByDir(1)}
           aria-label="Posunúť doprava"
-          className="glass-panel absolute -right-1 top-1/2 -translate-y-[52%] z-[3] w-[30px] h-[30px] rounded-full text-heading text-[1.1rem] font-bold leading-none flex items-center justify-center cursor-pointer pb-0.5 hover:border-[#F2B644]/70 hover:text-[#F5C451] active:scale-90 transition"
+          className="glass-vault-panel absolute -right-1 top-1/2 -translate-y-[52%] z-[3] w-[30px] h-[30px] rounded-full text-heading text-[1.1rem] font-bold leading-none flex items-center justify-center cursor-pointer pb-0.5 hover:border-[#F2B644]/75 hover:text-[#F5C451] active:scale-90 transition"
         >
           ›
         </button>

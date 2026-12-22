@@ -386,13 +386,13 @@ export default function CardsView({
           role="group"
           aria-label="Režim zobrazenia kariet"
           data-cards-preview-toggle="true"
-          className="glass-panel grid grid-cols-2 gap-1 p-1 rounded-[16px]"
+          className="glass-vault-panel grid grid-cols-2 gap-1 p-1 rounded-[16px]"
         >
           <button
             type="button"
             aria-pressed={!previewAllUnlocked}
             onClick={() => setPreviewAllUnlocked(false)}
-            className={`font-hangar-heading px-2.5 py-1.5 rounded-[12px] text-[0.74rem] font-bold transition-colors cursor-pointer ${
+            className={`font-hangar-heading tabular-nums px-2.5 py-1.5 rounded-[12px] text-[0.74rem] font-bold transition-colors cursor-pointer ${
               !previewAllUnlocked
                 ? 'pill-filter-active'
                 : 'text-muted hover:text-ink bg-transparent border border-transparent'
@@ -420,14 +420,14 @@ export default function CardsView({
         {!previewAllUnlocked && !resolvedFullAlbum && summary.vaultLockedCount > 0 && (
           <div
             data-cards-vault-banner="true"
-            className="glass-panel mb-3 rounded-[16px] border-[#F2B644]/55 px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+            className="glass-vault-panel mb-3 rounded-[16px] border-[#F2B644]/55 px-3.5 py-2.5 flex items-center justify-between gap-2.5"
           >
             <div className="flex items-center gap-2 min-w-0">
               <span aria-hidden="true" className="text-[1rem] shrink-0">
                 🔒
               </span>
               <div className="min-w-0">
-                <div className="font-hangar-heading text-[0.8rem] font-bold text-[#F5C451] leading-tight">
+                <div className="font-hangar-heading tabular-nums text-[0.8rem] font-bold text-[#F5C451] leading-tight">
                   V trezore čaká {summary.vaultLockedCount}{' '}
                   {summary.vaultLockedCount === 1
                     ? 'karta'
@@ -446,7 +446,7 @@ export default function CardsView({
         {visibleCards.length === 0 ? (
           <div
             data-cards-empty-state="true"
-            className="glass-panel mt-4 rounded-[22px] border-[#F2B644]/35 px-5 py-7 text-center flex flex-col items-center gap-3"
+            className="glass-vault-panel mt-4 rounded-[22px] border-[#F2B644]/35 px-5 py-7 text-center flex flex-col items-center gap-3"
           >
             <div className="w-14 h-14 rounded-full telemetry-bar border-[#F2B644]/60 flex items-center justify-center text-[1.6rem] shadow-md">
               🚜
@@ -500,7 +500,7 @@ export default function CardsView({
             <section
               aria-label="Súpravy strojov (Set Bonusy)"
               data-cards-set-bonuses="true"
-              className="glass-panel mt-5 rounded-[22px] p-3.5 flex flex-col gap-3"
+              className="glass-vault-panel mt-5 rounded-[22px] p-3.5 flex flex-col gap-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -681,7 +681,7 @@ export default function CardsView({
         })()}
       </div>
 
-      {/* Detail zväčšenej karty — Fullscreen na mobile, Trezorový modal na desktope */}
+      {/* Detail zväčšenej karty — Fullscreen na mobile bez čiernych okrajov, Trezorový modal na desktope */}
       {selectedItem && (
         <div
           role="dialog"
@@ -689,7 +689,7 @@ export default function CardsView({
           aria-label={`Detail karty ${selectedItem.card.categoryTitle || selectedItem.card.name}`}
           data-card-detail-modal="true"
           onClick={closeCardModal}
-          className="fixed inset-0 sm:absolute z-50 m-0 p-0 sm:p-4 bg-app sm:bg-[#070B11]/82 sm:backdrop-blur-[8px] flex items-stretch sm:items-center justify-center"
+          className="fixed inset-0 sm:absolute z-50 m-0 p-0 sm:p-4 bg-[#0E131A] sm:bg-[#070B11]/82 sm:backdrop-blur-[8px] flex items-stretch sm:items-center justify-center"
         >
           <div
             data-card-detail-sheet="true"
@@ -771,6 +771,18 @@ export default function CardsView({
                     isSelectedPodiumUnlocked ? '' : 'card-podium-stage--locked'
                   }`.trim()}
                 >
+                  {/* Vrstva 0: Optický spotlight kužeľ (/ui/detail-spotlight.webp) s mix-blend-mode: screen */}
+                  <img
+                    src="/ui/detail-spotlight.webp"
+                    alt=""
+                    aria-hidden="true"
+                    draggable={false}
+                    data-card-podium-spotlight="true"
+                    className={`card-podium-spotlight absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none mix-blend-screen ${
+                      isSelectedPodiumUnlocked ? 'opacity-85' : 'opacity-35'
+                    }`}
+                  />
+
                   {/* Technická mriežka Hangáru presvetľovaná radarovým lúčom */}
                   <div className="card-podium-grid" />
 
@@ -846,7 +858,7 @@ export default function CardsView({
               {isSelectedVaultLocked && (
                 <div
                   data-card-vault-modal="true"
-                  className="glass-panel shrink-0 rounded-[20px] border-[#F2B644]/55 p-3.5 flex flex-col gap-2"
+                  className="glass-vault-panel shrink-0 rounded-[20px] border-[#F2B644]/55 p-3.5 flex flex-col gap-2"
                 >
                   <div className="flex items-center gap-2">
                     <span aria-hidden="true" className="text-[1.15rem]">

@@ -161,13 +161,6 @@ export default function App() {
       return true;
     }
   });
-  const [theme, setTheme] = useState(() => {
-    try {
-      return localStorage.getItem('garaz_theme') || 'dark';
-    } catch {
-      return 'dark';
-    }
-  });
   const [screen, setScreen] = useState('home'); // 'home' | 'group' | 'subcategory' | 'toys' | 'parking' | 'detail' | 'analysis'
   const [activeGroup, setActiveGroup] = useState('');
   const [activeSubcategory, setActiveSubcategory] = useState('');
@@ -310,23 +303,19 @@ export default function App() {
     }, 3200);
   }, []);
 
-  // Apply theme to <html> and meta theme-color
+  // Apply unified dark theme ("Trezor / Collector's Hangar") to <html> and meta theme-color
   useEffect(() => {
-    const resolved = theme === 'light' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', resolved);
+    document.documentElement.setAttribute('data-theme', 'dark');
     try {
-      localStorage.setItem('garaz_theme', resolved);
+      localStorage.setItem('garaz_theme', 'dark');
     } catch {
       // Ignore storage errors
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute(
-        'content',
-        resolved === 'light' ? '#F5F7FA' : '#14171C'
-      );
+      metaTheme.setAttribute('content', '#0E131A');
     }
-  }, [theme]);
+  }, []);
 
   const applyQuotaFromAiResult = useCallback((aiResult) => {
     const activeUser = auth.currentUser || currentUserRef.current;
@@ -4203,7 +4192,6 @@ export default function App() {
       {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
       <div className="app-shell">
       <Header
-        theme={theme}
         user={activeUser}
         userNickname={userNickname}
         machines={garageMachines}
@@ -4211,10 +4199,6 @@ export default function App() {
         onOpenCamera={() => {
           triggerHaptic(22);
           openCameraExperience();
-        }}
-        onToggleTheme={() => {
-          triggerHaptic(16);
-          setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
         }}
         onOpenSettings={() => {
           triggerHaptic(18);
@@ -4258,7 +4242,6 @@ export default function App() {
 
       {settingsModalOpen && (
         <SettingsModal
-          theme={theme}
           user={activeUser}
           userNickname={userNickname}
           pendingNickname={pendingNickname}
@@ -4275,7 +4258,6 @@ export default function App() {
           cardsStudioAvailable={cardsStudioAvailable}
           onOpenCardsStudio={cardsStudioAvailable ? handleOpenCardsStudio : null}
           onClose={handleSettingsClose}
-          onSetTheme={(nextTheme) => setTheme(nextTheme)}
           onGoogleLogin={handleGoogleSignIn}
           onGoogleLogout={handleGoogleLogout}
           onSaveNickname={persistUserNickname}

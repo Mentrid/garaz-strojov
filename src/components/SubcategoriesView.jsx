@@ -194,20 +194,22 @@ export default function SubcategoriesView({
           })}
         </section>
 
-        {/* 3. Spodné plávajúce akčné tlačidlo („Pridať stroj“) — jantárový pill dock */}
-        <div className="sticky bottom-4 mt-auto pt-2 pb-[env(safe-area-inset-bottom,0px)] flex justify-center pointer-events-none z-10">
-          <button
-            id="btn-open-camera"
-            type="button"
-            onClick={onOpenCamera}
-            aria-label="Pridať stroj"
-            className="pointer-events-auto bento-cta-pill btn-amber-primary w-full max-w-[280px] min-h-[54px] px-6 rounded-full inline-flex items-center justify-center gap-2.5 cursor-pointer"
-          >
-            <CameraActionIcon />
-            <span className="font-hangar-heading text-[1.04rem] font-bold uppercase tracking-[0.04em] text-[#141820]">
-              Pridať stroj
-            </span>
-          </button>
+        {/* 3. Spodná plávajúca akčná lišta („Pridať stroj“) — Floating Pill Dock */}
+        <div className="sticky bottom-[calc(12px+env(safe-area-inset-bottom,0px))] mt-auto pt-2 flex justify-center pointer-events-none z-10">
+          <div className="floating-dock pointer-events-auto p-1.5 w-full max-w-[292px] flex items-center justify-center">
+            <button
+              id="btn-open-camera"
+              type="button"
+              onClick={onOpenCamera}
+              aria-label="Pridať stroj"
+              className="bento-cta-pill btn-amber-primary w-full min-h-[52px] px-6 rounded-full inline-flex items-center justify-center gap-2.5 cursor-pointer"
+            >
+              <CameraActionIcon />
+              <span className="font-hangar-heading text-[1.04rem] font-bold uppercase tracking-[0.04em] text-[#141820]">
+                Pridať stroj
+              </span>
+            </button>
+          </div>
         </div>
       </main>
     </>

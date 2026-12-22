@@ -18,7 +18,6 @@ import {
 import SvgIcon from './SvgIcon.jsx';
 
 export default function SettingsModal({
-  theme,
   user,
   userNickname,
   pendingNickname,
@@ -35,7 +34,6 @@ export default function SettingsModal({
   cardsStudioAvailable = false,
   onOpenCardsStudio = null,
   onClose,
-  onSetTheme,
   onGoogleLogin,
   onGoogleLogout,
   onSaveNickname,
@@ -589,40 +587,6 @@ export default function SettingsModal({
             </button>
           </div>
         )}
-
-        {/* Téma */}
-        <div>
-          <div className="text-[0.82rem] font-extrabold mb-2 text-muted flex items-center gap-1.5">
-            <SvgIcon name="ui-theme-toggle" className="w-[18px] h-[18px]" />
-            <span>Dizajnový variant</span>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              id="btn-set-dark"
-              type="button"
-              onClick={() => onSetTheme('dark')}
-              className={`rounded-[16px] p-3 text-[0.86rem] font-extrabold cursor-pointer border-2 transition ${
-                theme === 'dark'
-                  ? 'border-brand-yellow bg-brand-yellow/15 text-ink'
-                  : 'border-transparent bg-app text-ink'
-              }`}
-            >
-              Tmavá industriálna (#14171C)
-            </button>
-            <button
-              id="btn-set-light"
-              type="button"
-              onClick={() => onSetTheme('light')}
-              className={`rounded-[16px] p-3 text-[0.86rem] font-extrabold cursor-pointer border-2 transition ${
-                theme === 'light'
-                  ? 'border-brand-yellow bg-brand-yellow/15 text-ink'
-                  : 'border-transparent bg-app text-ink'
-              }`}
-            >
-              Hravá svetlá (Ahojček!)
-            </button>
-          </div>
-        </div>
 
         {/* Akcie */}
         <div className="flex flex-col gap-2.5">

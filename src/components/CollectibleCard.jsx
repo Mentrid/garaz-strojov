@@ -119,6 +119,8 @@ export const CLAMP_FRAME_BY_STARS = {
   3: '/cards/frames/clamp-gold.png',
 };
 
+export const LOCKED_CARD_BACK_SRC = '/ui/card-locked-back.webp';
+
 const RANK_ACCENT_BY_STARS = {
   1: '#DF9F76',
   2: '#D6DFEB',
@@ -135,7 +137,7 @@ function resolveCardStars(card, rarity) {
 
 /**
  * Zberateľská karta (pomer 2:3 + rounded-2xl + container-type: inline-size):
- * - Vrstva 1 (z-0): Celoplošný obrázok stroja (`/cards/art/{categoryId}_{sizeTier}.webp`)
+ * - Vrstva 1 (z-0): Celoplošný obrázok stroja (`/cards/art/{categoryId}_{sizeTier}.webp`), pre zamknuté karty `/ui/card-locked-back.webp`
  * - Vrstva 2 (z-10): Priehľadný PNG rámik s brúsenou hornou a spodnou kovovou lištou (`/cards/frames/clamp-bronze|silver|gold.png`)
  * - Vrstva 3 (z-20): Ostrý gravírovaný slovenský text (`Saira Condensed`, `#151921`) nad hornou a dolnou kovovou lištou
  *   + kompaktná tmavá pilulka počtu (`2×`, `Oxanium`) v pravom dolnom rohu nad spodnou lištou
@@ -318,11 +320,21 @@ export default function CollectibleCard({
           : ''
       } ${className}`.trim()}
     >
-      {/* Vrstva 1 (z-0): Obrázok stroja pod rámikom cez celú plochu karty */}
-      {showArtPlaceholder ? (
+      {/* Vrstva 1 (z-0): Pre zamknuté/neodomknuté karty trezorový rub (/ui/card-locked-back.webp), inak obrázok stroja */}
+      {!isUnlocked ? (
+        <img
+          src={LOCKED_CARD_BACK_SRC}
+          alt={categoryTitle}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          data-card-locked-back="true"
+          className="absolute inset-0 z-0 w-full h-full object-cover object-center block pointer-events-none brightness-90"
+        />
+      ) : showArtPlaceholder ? (
         <div
           data-card-art-fallback="true"
-          className={`absolute inset-0 z-0 flex flex-col items-center justify-center text-center px-[7cqw] ${lockedFilterClass}`}
+          className="absolute inset-0 z-0 flex flex-col items-center justify-center text-center px-[7cqw]"
           style={{
             background:
               'radial-gradient(circle at 50% 44%, #2a3140 0%, #191e28 65%, #11151d 100%)',
@@ -350,7 +362,7 @@ export default function CollectibleCard({
           decoding="async"
           draggable={false}
           onError={handleArtError}
-          className={`absolute inset-0 z-0 w-full h-full object-cover object-center block pointer-events-none transition-[filter] duration-200 ${lockedFilterClass}`.trim()}
+          className="absolute inset-0 z-0 w-full h-full object-cover object-center block pointer-events-none transition-[filter] duration-200"
         />
       )}
 
@@ -416,7 +428,7 @@ export default function CollectibleCard({
       {showMultiCount && (
         <span
           data-card-count-chip="true"
-          className="wf-count-pill font-tech-num absolute bottom-[11cqw] right-[3cqw] z-20 rounded-full inline-flex items-center justify-center leading-none pointer-events-none"
+          className="wf-count-pill font-tech-num tabular-nums absolute bottom-[11cqw] right-[3cqw] z-20 rounded-full inline-flex items-center justify-center leading-none pointer-events-none"
           style={{
             borderColor: `${accentColor}99`,
             color: accentColor,

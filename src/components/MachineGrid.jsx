@@ -25,9 +25,9 @@ export default function MachineGrid({
         <button
           type="button"
           onClick={onBack}
-          className="border-0 rounded-full bg-surface text-ink py-2 pr-3.5 pl-2.5 text-[0.9rem] font-black inline-flex items-center gap-1.5 cursor-pointer btn-3d-pill"
+          className="bento-back-pill font-hangar-heading rounded-full py-2 pr-3.5 pl-2.5 text-[0.88rem] font-bold inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <SvgIcon name="ui-back" className="w-6 h-6" />
+          <SvgIcon name="ui-back" className="w-5 h-5" />
           <span>{backLabel}</span>
         </button>
 
@@ -37,7 +37,7 @@ export default function MachineGrid({
             color: badgeText,
             boxShadow: `0 3px 0 ${badgeLedge}`,
           }}
-          className="rounded-full py-1.5 pr-3.5 pl-2.5 text-[0.86rem] font-black inline-flex items-center gap-2 max-w-[60%] truncate"
+          className="font-hangar-heading tabular-nums rounded-full py-1.5 pr-3.5 pl-2.5 text-[0.86rem] font-bold inline-flex items-center gap-2 max-w-[60%] truncate"
         >
           <SvgIcon name={badgeIconName} html={badgeIconHtml} className="w-6 h-6" />
           <span className="truncate">
@@ -52,27 +52,27 @@ export default function MachineGrid({
           aria-label={`Prázdna kategória ${badgeLabel}`}
           className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[18px] py-4 flex items-center justify-center"
         >
-          <div className="w-full bg-surface rounded-[28px] p-6 flex flex-col items-center text-center gap-3.5 surface-card-shadow">
-            <div className="w-24 h-24 rounded-[26px] bg-elevated p-3 flex items-center justify-center">
+          <div className="glass-vault-panel w-full rounded-[28px] p-6 flex flex-col items-center text-center gap-3.5">
+            <div className="w-24 h-24 rounded-[26px] bento-medallion p-3 flex items-center justify-center">
               <SvgIcon
                 name={badgeIconName}
                 html={badgeIconHtml}
                 className="w-full h-full"
               />
             </div>
-            <h2 className="m-0 text-[1.32rem] font-black text-heading">
+            <h2 className="m-0 font-hangar-heading text-[1.32rem] font-bold text-heading">
               {emptyTitle}
             </h2>
-            <p className="m-0 text-[0.88rem] font-bold leading-[1.45] text-muted">
+            <p className="m-0 text-[0.88rem] font-medium leading-[1.45] text-muted">
               {emptyDescription}
             </p>
             <button
               id="btn-add-first-machine"
               type="button"
               onClick={onOpenCamera}
-              className="w-full min-h-[64px] border-0 rounded-[22px] px-5 text-[1.1rem] font-black inline-flex items-center justify-center gap-3 cursor-pointer btn-3d-orange mt-1"
+              className="bento-cta-pill btn-amber-primary font-hangar-heading w-full min-h-[58px] rounded-full px-5 text-[1.06rem] font-bold uppercase tracking-[0.04em] inline-flex items-center justify-center gap-3 cursor-pointer mt-1"
             >
-              <SvgIcon name="ui-camera" className="w-8 h-8" />
+              <SvgIcon name="ui-camera" className="w-7 h-7" />
               <span>{emptyCtaLabel}</span>
             </button>
           </div>
@@ -90,16 +90,18 @@ export default function MachineGrid({
             </div>
           </main>
 
-          <div className="absolute left-0 right-0 bottom-0 px-[18px] pt-3 pb-[calc(18px+env(safe-area-inset-bottom,0px))] bg-gradient-to-t from-app via-app/95 to-transparent pointer-events-none z-10">
-            <button
-              id="btn-open-camera"
-              type="button"
-              onClick={onOpenCamera}
-              className="pointer-events-auto w-full min-h-[68px] border-0 rounded-[24px] px-5 text-[1.18rem] font-black inline-flex items-center justify-center gap-3 cursor-pointer btn-3d-orange"
-            >
-              <SvgIcon name="ui-camera" className="w-9 h-9" />
-              <span>Pridať stroj</span>
-            </button>
+          <div className="absolute left-0 right-0 bottom-[calc(14px+env(safe-area-inset-bottom,0px))] px-[18px] flex justify-center pointer-events-none z-10">
+            <div className="floating-dock pointer-events-auto p-1.5 w-full max-w-[292px] flex items-center justify-center">
+              <button
+                id="btn-open-camera"
+                type="button"
+                onClick={onOpenCamera}
+                className="bento-cta-pill btn-amber-primary font-hangar-heading w-full min-h-[54px] rounded-full px-6 text-[1.04rem] font-bold uppercase tracking-[0.04em] inline-flex items-center justify-center gap-2.5 cursor-pointer"
+              >
+                <SvgIcon name="ui-camera" className="w-7 h-7" />
+                <span>Pridať stroj</span>
+              </button>
+            </div>
           </div>
         </>
       )}

@@ -54,40 +54,6 @@ function CameraIcon() {
   );
 }
 
-function ThemeIcon({ theme }) {
-  if (theme === 'dark') {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        className="w-[18px] h-[18px]"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.1"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <circle cx="12" cy="12" r="4" />
-        <path d="M12 3v2M12 19v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M3 12h2M19 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="w-[18px] h-[18px]"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.1"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M20.2 14.4A8.2 8.2 0 1 1 9.6 3.8a6.5 6.5 0 0 0 10.6 10.6Z" />
-    </svg>
-  );
-}
-
 function SettingsIcon() {
   return (
     <svg
@@ -125,13 +91,11 @@ function UserIcon() {
 }
 
 export default function Header({
-  theme,
   user,
   userNickname,
   machines,
   onGoHome,
   onOpenCamera,
-  onToggleTheme,
   onOpenSettings,
 }) {
   const nickname = sanitizeNickname(userNickname);
@@ -140,12 +104,11 @@ export default function Header({
   const userInitial = (
     (nickname || user?.displayName || user?.email || 'U')[0] || 'U'
   ).toUpperCase();
-  const isDark = theme === 'dark';
 
   return (
     <header className="relative px-3.5 pt-[calc(10px+env(safe-area-inset-top,0px))] pb-2.5 shrink-0 z-20">
-      <div className="bento-header-bar hangar-header-bar glass-panel rounded-2xl px-2.5 py-2 flex items-center justify-between gap-2">
-        {/* Vľavo: profil (avatar prilby, hodnosť, meno) + kompaktný odznak počtu strojov */}
+      <div className="bento-header-bar hangar-header-bar glass-vault-panel rounded-2xl px-3 py-2 flex items-center justify-between gap-2">
+        {/* Vľavo: profil (avatar prilby, hodnosť, výrazný názov v Chakra Petch) + počítadlo strojov */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <button
             id="btn-hardhat-home"
@@ -162,9 +125,7 @@ export default function Header({
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 id="header-rank-title"
-                className={`font-hangar-heading text-[0.66rem] uppercase tracking-[0.06em] truncate ${
-                  isDark ? 'text-[#F2B644]' : 'text-[#9A5B0B]'
-                }`}
+                className="font-hangar-heading text-[0.66rem] uppercase tracking-[0.07em] truncate text-[#F2B644]"
               >
                 {nickname ? rankTitle || 'Ahojček!' : 'Ahojček!'}
               </span>
@@ -173,11 +134,7 @@ export default function Header({
                 id="header-trophy-medallion"
                 title={`Počet strojov v garáži: ${totalMachines}`}
                 aria-label={`Počet strojov v garáži: ${totalMachines}`}
-                className={`telemetry-bar font-hangar-num inline-flex items-center gap-1 px-2 py-[1px] rounded-full text-[0.7rem] font-bold tabular-nums shrink-0 ${
-                  isDark
-                    ? 'border-[#F2B644]/40 text-[#F5C451]'
-                    : 'border-[#C88A16]/35 text-[#8A5408]'
-                }`}
+                className="telemetry-bar font-hangar-num inline-flex items-center gap-1 px-2 py-[1px] rounded-full text-[0.7rem] font-bold tabular-nums shrink-0 border-[#F2B644]/40 text-[#F5C451]"
               >
                 <MiniTrophyIcon />
                 <span>{totalMachines}</span>
@@ -187,15 +144,14 @@ export default function Header({
             <h1
               id="header-user-name"
               title={nickname || 'Garáž strojov'}
-              className="m-0 font-hangar-heading text-[1.04rem] font-bold tracking-[0.015em] leading-[1.15] truncate"
-              style={{ color: 'var(--bento-ink)' }}
+              className="m-0 font-hangar-heading text-[1.12rem] font-bold tracking-[0.025em] leading-[1.15] text-[#F8FAFC] truncate"
             >
               {nickname || 'Garáž strojov'}
             </h1>
           </div>
         </div>
 
-        {/* Vpravo: kovové sklenené ikonové tlačidlá */}
+        {/* Vpravo: kovové sklenené ikonové tlačidlá (bez prepínača témy — jednotný Trezor) */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             id="btn-header-camera"
@@ -203,24 +159,9 @@ export default function Header({
             onClick={onOpenCamera}
             aria-label="Pridať stroj"
             title="Pridať nový stroj"
-            className="w-[34px] h-[34px] rounded-xl flex items-center justify-center cursor-pointer bento-header-btn"
+            className="w-[36px] h-[36px] rounded-xl flex items-center justify-center cursor-pointer bento-header-btn"
           >
             <CameraIcon />
-          </button>
-
-          <button
-            id="btn-header-theme"
-            type="button"
-            onClick={onToggleTheme}
-            aria-label="Prepnúť tému"
-            title={
-              isDark
-                ? 'Prepnúť na svetlý Technický výkres'
-                : 'Prepnúť na tmavý Technický trezor'
-            }
-            className="w-[34px] h-[34px] rounded-xl flex items-center justify-center cursor-pointer bento-header-btn"
-          >
-            <ThemeIcon theme={theme} />
           </button>
 
           <button
@@ -237,7 +178,7 @@ export default function Header({
                 ? `Google účet: ${nickname || user.email || user.displayName || ''}`
                 : 'Prihlásiť sa cez Google účet'
             }
-            className="relative w-[34px] h-[34px] rounded-xl flex items-center justify-center cursor-pointer bento-header-btn"
+            className="relative w-[36px] h-[36px] rounded-xl flex items-center justify-center cursor-pointer bento-header-btn"
           >
             {user ? (
               <>
@@ -249,14 +190,12 @@ export default function Header({
                     className="w-[24px] h-[24px] rounded-lg object-cover"
                   />
                 ) : (
-                  <span className="font-hangar-heading text-[0.8rem] font-bold leading-none">
+                  <span className="font-hangar-heading text-[0.82rem] font-bold leading-none">
                     {userInitial}
                   </span>
                 )}
                 <span
-                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 ${
-                    isDark ? 'border-[#0E131A]' : 'border-[#F3F6FA]'
-                  }`}
+                  className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#0E131A]"
                   aria-hidden="true"
                 />
               </>
@@ -271,7 +210,7 @@ export default function Header({
             onClick={onOpenSettings}
             aria-label="Rodičovské nastavenia"
             title="Rodičovské nastavenia a diagnostika"
-            className="w-[34px] h-[34px] rounded-xl flex items-center justify-center cursor-pointer bento-header-btn"
+            className="w-[36px] h-[36px] rounded-xl flex items-center justify-center cursor-pointer bento-header-btn"
           >
             <SettingsIcon />
           </button>

@@ -26,7 +26,7 @@
 }
 
 /* =========================================================
-   COLLECTOR'S HANGAR / TECHNICKÝ TREZOR (Dark) & TECHNICKÝ VÝKRES (Light)
+   COLLECTOR'S HANGAR / TECHNICKÝ TREZOR — JEDNOTNÝ TMAVÝ REŽIM
    ========================================================= */
 :root,
 [data-theme='dark'] {
@@ -63,27 +63,27 @@
   --badge-dark: rgba(14, 19, 26, 0.92);
   --map-tile-filter: brightness(0.84) contrast(1.08) saturate(0.84);
 
-  /* Glassmorphism & Hangar UI tokeny — tmavý režim (Technický trezor) */
-  --glass-bg: linear-gradient(165deg, rgba(28, 37, 50, 0.78) 0%, rgba(16, 22, 31, 0.88) 100%);
-  --glass-border: rgba(159, 176, 194, 0.16);
+  /* Glassmorphism & Hangar UI tokeny — Trezor */
+  --glass-bg: linear-gradient(165deg, rgba(24, 33, 46, 0.78) 0%, rgba(14, 19, 27, 0.88) 100%);
+  --glass-border: rgba(255, 255, 255, 0.09);
   --glass-inner-rim: rgba(255, 255, 255, 0.08);
-  --glass-shadow: 0 12px 28px rgba(4, 8, 14, 0.48), inset 0 1px 0 var(--glass-inner-rim);
+  --glass-shadow: 0 12px 28px rgba(4, 8, 14, 0.5), inset 0 1px 0 var(--glass-inner-rim);
 
-  --telemetry-bg: rgba(11, 16, 23, 0.74);
-  --telemetry-border: rgba(159, 176, 194, 0.15);
+  --telemetry-bg: rgba(11, 16, 23, 0.76);
+  --telemetry-border: rgba(255, 255, 255, 0.09);
 
   --bento-ink: #F3F6FA;
   --bento-muted: #93A4B8;
-  --bento-header-bg: linear-gradient(180deg, rgba(22, 30, 41, 0.84) 0%, rgba(14, 19, 26, 0.9) 100%);
-  --bento-header-border: rgba(159, 176, 194, 0.16);
-  --bento-header-shadow: 0 10px 26px rgba(4, 8, 14, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --bento-icon-btn-bg: rgba(15, 21, 30, 0.72);
-  --bento-icon-btn-border: rgba(159, 176, 194, 0.18);
-  --bento-icon-btn-hover: rgba(34, 45, 60, 0.9);
+  --bento-header-bg: linear-gradient(180deg, rgba(22, 30, 42, 0.82) 0%, rgba(13, 18, 26, 0.9) 100%);
+  --bento-header-border: rgba(255, 255, 255, 0.09);
+  --bento-header-shadow: 0 10px 28px rgba(4, 8, 14, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --bento-icon-btn-bg: rgba(14, 20, 29, 0.74);
+  --bento-icon-btn-border: rgba(255, 255, 255, 0.12);
+  --bento-icon-btn-hover: rgba(34, 45, 60, 0.92);
   --bento-icon-btn-ink: #DCE5F0;
   --bento-medallion-bg: linear-gradient(145deg, rgba(35, 46, 62, 0.94) 0%, rgba(19, 26, 36, 0.96) 100%);
   --bento-medallion-border: rgba(255, 255, 255, 0.14);
-  --bento-count-zero-bg: rgba(11, 16, 23, 0.72);
+  --bento-count-zero-bg: rgba(11, 16, 23, 0.74);
   --bento-count-zero-ink: #7F91A6;
 
   /* Kategórie — tmavé sklenené hangárové karty s jemným kovovým tónovaním */
@@ -140,115 +140,6 @@
   --bento-album-arrow-ink: #F5C451;
 }
 
-/* Svetlý režim — čistý „Technický výkres“ (Architectural Blueprint Paper) */
-[data-theme='light'] {
-  --tier-bronze: #B5683D;
-  --tier-silver: #64748B;
-  --tier-gold: #C88A16;
-  --tier-diamond: #0891B2;
-  --accent-amber: #D9951C;
-
-  --bg-outer: #DDE4EE;
-  --bg-app: #F3F6FA;
-  --bg-app-deep: #E8EEF6;
-  --bg-surface: #FFFFFF;
-  --bg-surface-low: #F8FAFC;
-  --bg-elevated: #EAF0F7;
-  --bg-highest: #CFD9E6;
-  --text-primary: #141E2B;
-  --text-heading: #0F172A;
-  --text-secondary: #4E6075;
-  --accent-yellow: #E5A122;
-  --ledge-yellow: #B4780D;
-  --accent-orange: #D95724;
-  --ledge-orange: #A33A11;
-  --accent-cyan: #0284C7;
-  --ledge-cyan: #0369A1;
-  --pill-ledge: #C2CEDE;
-  --text-on-yellow: #141820;
-  --text-on-orange: #FFFFFF;
-  --badge-toy: #5B21B6;
-  --badge-danger: #DC2626;
-  --surface-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
-  --badge-dark: rgba(255, 255, 255, 0.94);
-  --map-tile-filter: none;
-
-  --glass-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.88) 0%, rgba(244, 248, 252, 0.92) 100%);
-  --glass-border: rgba(30, 52, 82, 0.14);
-  --glass-inner-rim: rgba(255, 255, 255, 0.92);
-  --glass-shadow: 0 8px 22px rgba(15, 23, 42, 0.07), inset 0 1px 0 var(--glass-inner-rim);
-
-  --telemetry-bg: rgba(235, 241, 248, 0.85);
-  --telemetry-border: rgba(30, 52, 82, 0.14);
-
-  --bento-ink: #0F172A;
-  --bento-muted: #4E6075;
-  --bento-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(245, 248, 252, 0.92) 100%);
-  --bento-header-border: rgba(30, 52, 82, 0.15);
-  --bento-header-shadow: 0 6px 18px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.95);
-  --bento-icon-btn-bg: rgba(236, 242, 249, 0.92);
-  --bento-icon-btn-border: rgba(30, 52, 82, 0.14);
-  --bento-icon-btn-hover: rgba(224, 233, 244, 0.98);
-  --bento-icon-btn-ink: #1E293B;
-  --bento-medallion-bg: linear-gradient(145deg, #FFFFFF 0%, #EDF2F8 100%);
-  --bento-medallion-border: rgba(30, 52, 82, 0.14);
-  --bento-count-zero-bg: rgba(15, 23, 42, 0.06);
-  --bento-count-zero-ink: #64748B;
-
-  /* Kategórie — čistý Technický výkres */
-  --bento-stavba-bg: linear-gradient(155deg, rgba(255, 251, 238, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
-  --bento-stavba-border: rgba(200, 138, 22, 0.28);
-  --bento-stavba-ledge: #D69B24;
-  --bento-stavba-badge-bg: #B4690E;
-  --bento-stavba-badge-ink: #FFFBEB;
-
-  --bento-nakladiaky-bg: linear-gradient(155deg, rgba(255, 244, 238, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
-  --bento-nakladiaky-border: rgba(181, 104, 61, 0.28);
-  --bento-nakladiaky-ledge: #C87D55;
-  --bento-nakladiaky-badge-bg: #B4532A;
-  --bento-nakladiaky-badge-ink: #FFF7ED;
-
-  --bento-pole-bg: linear-gradient(155deg, rgba(238, 251, 244, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
-  --bento-pole-border: rgba(21, 128, 61, 0.24);
-  --bento-pole-ledge: #2F9E64;
-  --bento-pole-badge-bg: #15803D;
-  --bento-pole-badge-ink: #F0FDF4;
-
-  --bento-mesto-bg: linear-gradient(155deg, rgba(236, 248, 254, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
-  --bento-mesto-border: rgba(2, 132, 199, 0.24);
-  --bento-mesto-ledge: #2A8BC4;
-  --bento-mesto-badge-bg: #0369A1;
-  --bento-mesto-badge-ink: #F0F9FF;
-
-  --bento-hracky-bg: linear-gradient(155deg, rgba(244, 241, 254, 0.94) 0%, rgba(255, 255, 255, 0.92) 100%);
-  --bento-hracky-border: rgba(100, 116, 139, 0.26);
-  --bento-hracky-ledge: #8294AA;
-  --bento-hracky-badge-bg: #475569;
-  --bento-hracky-badge-ink: #F8FAFC;
-
-  --bento-parking-idle-bg: linear-gradient(155deg, rgba(241, 245, 249, 0.92) 0%, rgba(255, 255, 255, 0.9) 100%);
-  --bento-parking-idle-border: rgba(100, 116, 139, 0.22);
-  --bento-parking-idle-ledge: #94A3B8;
-
-  --bento-parking-active-bg: linear-gradient(155deg, rgba(255, 246, 229, 0.96) 0%, rgba(255, 252, 244, 0.94) 100%);
-  --bento-parking-active-border: rgba(217, 149, 28, 0.42);
-  --bento-parking-active-ledge: #D9951C;
-  --bento-parking-active-badge-bg: #C88A16;
-  --bento-parking-active-badge-ink: #FFFFFF;
-  --bento-parking-active-sub: #9A5B0B;
-
-  /* Album kariet hero banner — svetlý Technický výkres */
-  --bento-album-bg: linear-gradient(135deg, #FFFFFF 0%, #F4EFE2 100%);
-  --bento-album-border: rgba(200, 138, 22, 0.36);
-  --bento-album-ledge: #C88A16;
-  --bento-album-title: #1E293B;
-  --bento-album-sub: #526378;
-  --bento-album-track: rgba(15, 23, 42, 0.1);
-  --bento-album-fill: linear-gradient(90deg, #C87D55 0%, #D9951C 60%, #F2B644 100%);
-  --bento-album-arrow-bg: rgba(217, 149, 28, 0.14);
-  --bento-album-arrow-ink: #925B0B;
-}
-
 @layer base {
   *,
   *::before,
@@ -263,7 +154,14 @@
     padding: 0;
     width: 100%;
     min-height: 100dvh;
-    background-color: var(--bg-outer);
+    background-color: #0E131A;
+    background-image:
+      linear-gradient(180deg, rgba(14, 19, 26, 0.38) 0%, rgba(18, 25, 35, 0.44) 52%, rgba(14, 19, 26, 0.78) 100%),
+      url('/ui/bg-vault.webp');
+    background-position: center top;
+    background-repeat: no-repeat;
+    background-size: cover;
+    background-attachment: fixed;
     color: var(--text-primary);
     font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     overflow-x: hidden;
@@ -283,28 +181,35 @@
       align-items: center;
       justify-content: center;
       padding: 16px;
+      background-color: #0E131A;
       background-image:
-        radial-gradient(circle at 50% 0%, rgba(242, 182, 68, 0.08) 0%, transparent 55%),
-        linear-gradient(180deg, var(--bg-outer) 0%, var(--bg-app) 100%);
+        radial-gradient(circle at 50% 0%, rgba(242, 182, 68, 0.09) 0%, transparent 52%),
+        linear-gradient(180deg, rgba(8, 12, 18, 0.72) 0%, rgba(14, 19, 26, 0.84) 100%),
+        url('/ui/bg-vault.webp');
+      background-position: center top;
+      background-repeat: no-repeat;
+      background-size: cover;
+      background-attachment: fixed;
     }
   }
 }
 
-/* Mobilný rámec aplikácie (430px) — Collector's Hangar s jemnou blueprint mriežkou a teplým osvetlením zhora */
+/* Mobilný rámec aplikácie (430px) — Trezor / Collector's Hangar s textúrou bg-vault.webp */
 .app-shell {
   width: 100%;
   max-width: 430px;
   height: 100dvh;
   max-height: 100dvh;
   margin: 0 auto;
-  background-color: var(--bg-app);
+  background-color: #0E131A;
   background-image:
-    radial-gradient(ellipse 88% 40% at 50% -4%, rgba(242, 182, 68, 0.14) 0%, rgba(242, 182, 68, 0.04) 44%, transparent 74%),
-    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-    linear-gradient(180deg, #0E131A 0%, #121923 52%, #161E28 100%);
-  background-size: 100% 100%, 28px 28px, 28px 28px, 100% 100%;
-  background-position: 0 0, -1px -1px, -1px -1px, 0 0;
+    radial-gradient(ellipse 88% 36% at 50% -4%, rgba(242, 182, 68, 0.12) 0%, rgba(242, 182, 68, 0.03) 44%, transparent 74%),
+    linear-gradient(180deg, rgba(14, 19, 26, 0.18) 0%, rgba(18, 25, 35, 0.34) 54%, rgba(14, 19, 26, 0.72) 100%),
+    url('/ui/bg-vault.webp');
+  background-position: center top;
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-attachment: fixed;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -312,34 +217,15 @@
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-/* Svetlý režim — čistý Technický výkres (blueprint drafting paper) */
-[data-theme='light'] .app-shell {
-  background-color: #F3F6FA;
-  background-image:
-    radial-gradient(ellipse 86% 36% at 50% -4%, rgba(242, 182, 68, 0.14) 0%, rgba(242, 182, 68, 0.03) 48%, transparent 72%),
-    linear-gradient(to right, rgba(15, 23, 42, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 23, 42, 0.04) 1px, transparent 1px),
-    linear-gradient(180deg, #F6F8FC 0%, #EFF4FA 56%, #E7EEF7 100%);
-  background-size: 100% 100%, 28px 28px, 28px 28px, 100% 100%;
-  background-position: 0 0, -1px -1px, -1px -1px, 0 0;
-}
-
 @media (min-width: 500px) {
   .app-shell {
     min-height: min(868px, 95dvh);
     height: min(868px, 95dvh);
     border-radius: 36px;
-    border: 1px solid rgba(159, 176, 194, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     box-shadow:
-      0 32px 80px rgba(2, 6, 12, 0.65),
+      0 32px 80px rgba(2, 6, 12, 0.68),
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  }
-
-  [data-theme='light'] .app-shell {
-    border-color: rgba(30, 52, 82, 0.15);
-    box-shadow:
-      0 26px 64px rgba(15, 23, 42, 0.16),
-      inset 0 1px 0 rgba(255, 255, 255, 0.9);
   }
 }
 
@@ -353,10 +239,41 @@
   font-variant-numeric: tabular-nums;
 }
 
-.font-hangar-num {
+.font-hangar-num,
+.tabular-stat {
   font-family: 'Chakra Petch', 'Oxanium', sans-serif;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+:where(.glass-vault-panel) {
+  position: relative;
+}
+
+.glass-vault-panel {
+  isolation: isolate;
+  background: linear-gradient(165deg, rgba(24, 33, 46, 0.76) 0%, rgba(13, 18, 26, 0.86) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 12px 28px rgba(4, 8, 14, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.glass-vault-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: url('/ui/panel-steel.webp');
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  opacity: 0.13;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  z-index: -1;
 }
 
 .glass-panel {
@@ -367,15 +284,48 @@
   backdrop-filter: blur(14px);
 }
 
+:where(.floating-dock) {
+  position: relative;
+}
+
+.floating-dock {
+  isolation: isolate;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgba(24, 33, 46, 0.84) 0%, rgba(12, 17, 25, 0.92) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    0 16px 36px rgba(2, 6, 12, 0.64),
+    0 0 0 1px rgba(242, 182, 68, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.floating-dock::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: url('/ui/panel-steel.webp');
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  opacity: 0.12;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  z-index: -1;
+}
+
 .pill-filter {
-  background: linear-gradient(180deg, rgba(31, 41, 56, 0.82) 0%, rgba(19, 26, 36, 0.9) 100%);
-  border: 1px solid rgba(159, 176, 194, 0.22);
+  background: linear-gradient(180deg, rgba(31, 41, 56, 0.84) 0%, rgba(18, 25, 35, 0.92) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   color: #CBD5E1;
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.09),
-    0 4px 12px rgba(4, 8, 14, 0.34);
+    0 4px 12px rgba(4, 8, 14, 0.36);
   transition:
     transform 0.14s ease,
     border-color 0.18s ease,
@@ -385,7 +335,7 @@
 }
 
 .pill-filter:hover {
-  border-color: rgba(242, 182, 68, 0.42);
+  border-color: rgba(242, 182, 68, 0.48);
   color: #F8FAFC;
 }
 
@@ -393,30 +343,16 @@
   transform: translateY(1px) scale(0.98);
 }
 
-[data-theme='light'] .pill-filter {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(238, 244, 250, 0.94) 100%);
-  border-color: rgba(30, 52, 82, 0.16);
-  color: #334155;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 3px 8px rgba(15, 23, 42, 0.06);
-}
-
-[data-theme='light'] .pill-filter:hover {
-  border-color: rgba(217, 149, 28, 0.52);
-  color: #0F172A;
-}
-
 .pill-filter-active {
-  background: linear-gradient(160deg, rgba(56, 42, 20, 0.94) 0%, rgba(30, 26, 20, 0.96) 100%);
-  border: 1px solid rgba(242, 182, 68, 0.85);
+  background: linear-gradient(160deg, rgba(64, 47, 21, 0.95) 0%, rgba(30, 25, 18, 0.97) 100%);
+  border: 1px solid rgba(242, 182, 68, 0.88);
   color: #FDF3D0;
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 241, 198, 0.34),
-    0 0 16px rgba(242, 182, 68, 0.24),
-    0 4px 12px rgba(4, 8, 14, 0.4);
+    inset 0 1px 0 rgba(255, 241, 198, 0.36),
+    0 0 16px rgba(242, 182, 68, 0.28),
+    0 4px 12px rgba(4, 8, 14, 0.42);
   transition:
     transform 0.14s ease,
     border-color 0.18s ease,
@@ -427,22 +363,13 @@
   transform: translateY(1px) scale(0.98);
 }
 
-[data-theme='light'] .pill-filter-active {
-  background: linear-gradient(160deg, #FFF7DF 0%, #FCE8B2 100%);
-  border-color: rgba(200, 138, 22, 0.85);
-  color: #3B2506;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    0 0 14px rgba(217, 149, 28, 0.22),
-    0 3px 8px rgba(146, 91, 11, 0.12);
-}
-
 .telemetry-bar {
   background: var(--telemetry-bg);
   border: 1px solid var(--telemetry-border);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   box-shadow: inset 0 1px 0 var(--glass-inner-rim);
+  font-variant-numeric: tabular-nums;
 }
 
 .btn-amber-primary {
@@ -487,30 +414,21 @@
 .hangar-header-bar::after {
   content: '';
   position: absolute;
-  left: 16px;
-  right: 16px;
+  left: 18%;
+  right: 18%;
   bottom: -1px;
-  height: 1px;
+  height: 1.5px;
+  border-radius: 9999px;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(242, 182, 68, 0.58) 28%,
-    rgba(245, 196, 81, 0.82) 50%,
-    rgba(242, 182, 68, 0.58) 72%,
+    rgba(242, 182, 68, 0.58) 25%,
+    rgba(245, 196, 81, 0.92) 50%,
+    rgba(242, 182, 68, 0.58) 75%,
     transparent 100%
   );
+  box-shadow: 0 0 10px rgba(242, 182, 68, 0.42);
   pointer-events: none;
-}
-
-[data-theme='light'] .hangar-header-bar::after {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(200, 138, 22, 0.42) 28%,
-    rgba(217, 149, 28, 0.72) 50%,
-    rgba(200, 138, 22, 0.42) 72%,
-    transparent 100%
-  );
 }
 
 .bento-header-btn {
@@ -547,12 +465,6 @@
     filter 0.15s ease;
 }
 
-[data-theme='light'] .bento-tile {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 6px 16px rgba(15, 23, 42, 0.07);
-}
-
 .bento-tile:hover {
   filter: brightness(1.04);
 }
@@ -568,12 +480,6 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
     0 3px 10px rgba(4, 8, 15, 0.28);
-}
-
-[data-theme='light'] .bento-medallion {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
 .bento-cat-stavba {
@@ -632,12 +538,6 @@
     border-bottom-width 0.12s ease,
     box-shadow 0.16s ease,
     filter 0.15s ease;
-}
-
-[data-theme='light'] .bento-album-banner {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 8px 22px rgba(146, 91, 11, 0.12);
 }
 
 .bento-album-banner:hover {
@@ -729,36 +629,25 @@
   }
 }
 
-/* Navigačné pilulky a prázdne podkategórie (SubcategoriesView) */
+/* Navigačné pilulky a prázdne podkategórie (SubcategoriesView / MachineGrid) */
 .bento-back-pill {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(241, 246, 252, 0.92) 100%);
-  border: 1px solid rgba(30, 52, 82, 0.16);
-  color: #0F172A;
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+  background: linear-gradient(180deg, rgba(28, 37, 50, 0.84) 0%, rgba(16, 22, 31, 0.9) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #F3F6FA;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 12px rgba(4, 8, 15, 0.36);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .bento-back-pill:hover {
-  border-color: rgba(217, 149, 28, 0.48);
+  border-color: rgba(242, 182, 68, 0.45);
 }
 
 .bento-back-pill:active:not(:disabled) {
   transform: translateY(1px);
-}
-
-[data-theme='dark'] .bento-back-pill {
-  background: linear-gradient(180deg, rgba(28, 37, 50, 0.84) 0%, rgba(16, 22, 31, 0.9) 100%);
-  border-color: rgba(159, 176, 194, 0.2);
-  color: #F3F6FA;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 4px 12px rgba(4, 8, 15, 0.36);
-}
-
-[data-theme='dark'] .bento-back-pill:hover {
-  border-color: rgba(242, 182, 68, 0.45);
 }
 
 .bento-group-pill {
@@ -766,19 +655,15 @@
   border-style: solid;
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
-}
-
-[data-theme='dark'] .bento-group-pill {
   box-shadow: 0 4px 12px rgba(4, 8, 15, 0.34);
 }
 
 .bento-tile-empty {
-  background: rgba(255, 255, 255, 0.62);
-  border: 1px dashed rgba(71, 85, 105, 0.32);
+  background: rgba(19, 26, 36, 0.54);
+  border: 1px dashed rgba(159, 176, 194, 0.22);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 4px 12px rgba(4, 8, 15, 0.22);
   transition:
     transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.16s ease,
@@ -786,23 +671,12 @@
 }
 
 .bento-tile-empty:hover {
-  background: rgba(255, 255, 255, 0.8);
-  border-color: rgba(71, 85, 105, 0.5);
+  background: rgba(26, 35, 48, 0.72);
+  border-color: rgba(242, 182, 68, 0.34);
 }
 
 .bento-tile-empty:active:not(:disabled) {
   transform: translateY(1.5px);
-}
-
-[data-theme='dark'] .bento-tile-empty {
-  background: rgba(19, 26, 36, 0.54);
-  border-color: rgba(159, 176, 194, 0.2);
-  box-shadow: 0 4px 12px rgba(4, 8, 15, 0.22);
-}
-
-[data-theme='dark'] .bento-tile-empty:hover {
-  background: rgba(26, 35, 48, 0.72);
-  border-color: rgba(242, 182, 68, 0.34);
 }
 
 /* Skrytie scrollbarov na mobilných zónach */
@@ -899,7 +773,7 @@
   animation: toastIn 0.22s ease-out;
 }
 
-/* Leaflet tmavý/svetlý filter a vlastný špendlík */
+/* Leaflet tmavý filter a vlastný špendlík */
 .leaflet-tile-pane {
   filter: var(--map-tile-filter);
 }
@@ -919,10 +793,7 @@
 /* Porovnávacie atribúty na karte stroja (zlaté hviezdičky 1–5 ★) */
 .machine-card-stats {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-[data-theme='light'] .machine-card-stats {
-  border-top-color: rgba(15, 23, 42, 0.09);
+  font-variant-numeric: tabular-nums;
 }
 
 .stat-star-filled {
@@ -930,17 +801,8 @@
   text-shadow: 0 1px 2px rgba(245, 158, 11, 0.35);
 }
 
-[data-theme='light'] .stat-star-filled {
-  color: #e58e00;
-  text-shadow: 0 1px 1px rgba(180, 83, 9, 0.22);
-}
-
 .stat-star-empty {
   color: rgba(148, 163, 184, 0.3);
-}
-
-[data-theme='light'] .stat-star-empty {
-  color: rgba(100, 116, 139, 0.28);
 }
 
 /* =========================================================
@@ -1136,15 +998,6 @@
   color: #fff6e0;
 }
 
-[data-theme='light'] .set-bonus-badge--gold {
-  background: linear-gradient(135deg, #fbf0d2 0%, #f1daa2 52%, #f8e8be 100%);
-  border-color: rgba(180, 128, 36, 0.65);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    0 4px 12px rgba(120, 82, 20, 0.14);
-  color: #3a260a;
-}
-
 .set-bonus-badge--domain {
   background: linear-gradient(135deg, rgba(46, 58, 76, 0.94) 0%, rgba(26, 34, 48, 0.96) 52%, rgba(52, 66, 86, 0.92) 100%);
   border: 1.5px solid rgba(159, 176, 194, 0.68);
@@ -1154,25 +1007,10 @@
   color: #f1f5f9;
 }
 
-[data-theme='light'] .set-bonus-badge--domain {
-  background: linear-gradient(135deg, #eef3f9 0%, #dde6f2 52%, #edf2f8 100%);
-  border-color: rgba(100, 116, 139, 0.55);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.8),
-    0 4px 12px rgba(30, 41, 59, 0.12);
-  color: #1e293b;
-}
-
 .set-bonus-badge--locked {
   background: rgba(19, 26, 36, 0.62);
   border: 1px solid rgba(159, 176, 194, 0.18);
   color: #cbd5e1;
-}
-
-[data-theme='light'] .set-bonus-badge--locked {
-  background: rgba(255, 255, 255, 0.78);
-  border-color: rgba(30, 52, 82, 0.16);
-  color: #475569;
 }
 
 /* Kompaktná tmavá pilulka počtu (2×) v pravom dolnom rohu nad spodnou lištou */
@@ -1181,6 +1019,7 @@
   border: max(1px, 0.45cqw) solid rgba(255, 255, 255, 0.24);
   padding: 1.1cqw 2.6cqw;
   font-size: clamp(8.5px, 4.6cqw, 26px);
+  font-variant-numeric: tabular-nums;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
 }
 
@@ -1193,22 +1032,10 @@
   color: #F2BE9E;
 }
 
-[data-theme='light'] .card-status-pill--bronze-unlocked {
-  background-color: #FBF0E8;
-  border-color: rgba(181, 104, 61, 0.42);
-  color: #7C3D1B;
-}
-
 .card-status-pill--silver-unlocked {
   background-color: rgba(159, 176, 194, 0.18);
   border: 1px solid rgba(159, 176, 194, 0.44);
   color: #E2EAF2;
-}
-
-[data-theme='light'] .card-status-pill--silver-unlocked {
-  background-color: #EEF3F8;
-  border-color: rgba(100, 116, 139, 0.38);
-  color: #334155;
 }
 
 .card-status-pill--gold-unlocked {
@@ -1217,22 +1044,10 @@
   color: #FCE09B;
 }
 
-[data-theme='light'] .card-status-pill--gold-unlocked {
-  background-color: #FEF6DC;
-  border-color: rgba(200, 138, 22, 0.45);
-  color: #8A5408;
-}
-
 .card-status-pill--diamond-unlocked {
   background-color: rgba(103, 232, 249, 0.18);
   border: 1px solid rgba(103, 232, 249, 0.48);
   color: #A5F3FC;
-}
-
-[data-theme='light'] .card-status-pill--diamond-unlocked {
-  background-color: #ECFEFF;
-  border-color: rgba(8, 145, 178, 0.42);
-  color: #155E75;
 }
 
 .card-status-pill--locked {
@@ -1241,37 +1056,23 @@
   color: #CBD5E1;
 }
 
-[data-theme='light'] .card-status-pill--locked {
-  background-color: #EEF2F7;
-  border-color: rgba(100, 116, 139, 0.3);
-  color: #475569;
-}
-
 .bronze-garage-count-pill {
   background-color: rgba(159, 176, 194, 0.12);
   border: 1px solid rgba(159, 176, 194, 0.24);
   color: #DCE5F0;
+  font-variant-numeric: tabular-nums;
 }
 
-[data-theme='light'] .bronze-garage-count-pill {
-  background-color: #EEF3F8;
-  border-color: rgba(30, 52, 82, 0.18);
-  color: #334155;
-}
-
-/* Fullscreen povrch detailu karty (bez čierneho okraja na mobile, plynulý Hangár / Výkres) */
+/* Fullscreen povrch detailu karty (bez čiernych okrajov na mobile, jednotný Trezor) */
 .card-detail-sheet {
-  background-color: var(--bg-app);
+  background-color: #0E131A;
   background-image:
     radial-gradient(ellipse 90% 34% at 50% 0%, rgba(242, 182, 68, 0.1) 0%, transparent 70%),
-    linear-gradient(180deg, #0E131A 0%, #121923 52%, #161E28 100%);
-}
-
-[data-theme='light'] .card-detail-sheet {
-  background-color: #F3F6FA;
-  background-image:
-    radial-gradient(ellipse 88% 34% at 50% 0%, rgba(242, 182, 68, 0.12) 0%, transparent 70%),
-    linear-gradient(180deg, #F6F8FC 0%, #EFF4FA 56%, #E7EEF7 100%);
+    linear-gradient(180deg, rgba(14, 19, 26, 0.36) 0%, rgba(18, 25, 35, 0.54) 52%, rgba(14, 19, 26, 0.84) 100%),
+    url('/ui/bg-vault.webp');
+  background-position: center top;
+  background-repeat: no-repeat;
+  background-size: cover;
 }
 
 /* Pódium pre zberateľskú kartu (Hero Showcase — bez vnútorného obdĺžnikového rámiku) */
@@ -1339,14 +1140,15 @@
   );
 }
 
-[data-theme='light'] .card-podium-stage {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-}
-
 .card-podium-stage--locked {
   border: none;
+}
+
+/* Optický spotlight kužeľ za kartou (/ui/detail-spotlight.webp) */
+.card-podium-spotlight {
+  mix-blend-mode: screen;
+  pointer-events: none;
+  transform: scale(1.08);
 }
 
 /* Jemná technická mriežka za kartou, ktorú presvetľuje radarový lúč */
@@ -1609,17 +1411,11 @@
   }
 }
 
-/* Mätovo-zelená kompaktná pilulka parametrov */
+/* Kompaktná zlatá pilulka parametrov */
 .bronze-unlock-pill {
   background-color: rgba(242, 182, 68, 0.14);
   border: 1px solid rgba(242, 182, 68, 0.38);
   color: #F5C451;
-}
-
-[data-theme='light'] .bronze-unlock-pill {
-  background-color: #FEF6DC;
-  border-color: rgba(200, 138, 22, 0.4);
-  color: #8A5408;
 }
 
 /* Príbehová sklenená karta v detaile karty */
@@ -1633,23 +1429,10 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-[data-theme='light'] .bronze-story-card {
-  background: linear-gradient(155deg, #FFFFFF 0%, #F4F7FB 100%);
-  border-color: rgba(30, 52, 82, 0.16);
-  border-left: 3.5px solid var(--accent-amber);
-  color: #141E2B;
-}
-
 .bronze-story-icon-badge {
   background-color: rgba(242, 182, 68, 0.16);
   border: 1px solid rgba(242, 182, 68, 0.36);
   color: #F5C451;
-}
-
-[data-theme='light'] .bronze-story-icon-badge {
-  background-color: #FEF6DC;
-  border-color: rgba(200, 138, 22, 0.32);
-  color: #9A5B0B;
 }
 
 /* 3 technické sklenené mini-karty schopností */
@@ -1674,18 +1457,6 @@
   color: #F5C451;
 }
 
-[data-theme='light'] .bronze-cap-card-0 {
-  background: linear-gradient(155deg, #FFFBF0 0%, #FFFFFF 100%);
-  border-color: rgba(200, 138, 22, 0.26);
-  color: #141E2B;
-}
-
-[data-theme='light'] .bronze-cap-icon-0 {
-  background-color: #FEF0C7;
-  border-color: rgba(200, 138, 22, 0.3);
-  color: #925B0B;
-}
-
 .bronze-cap-card-1 {
   background: linear-gradient(155deg, rgba(20, 36, 52, 0.78) 0%, rgba(18, 24, 33, 0.88) 100%);
   border-color: rgba(103, 232, 249, 0.24);
@@ -1698,18 +1469,6 @@
   color: #67E8F9;
 }
 
-[data-theme='light'] .bronze-cap-card-1 {
-  background: linear-gradient(155deg, #F0FAFE 0%, #FFFFFF 100%);
-  border-color: rgba(8, 145, 178, 0.24);
-  color: #141E2B;
-}
-
-[data-theme='light'] .bronze-cap-icon-1 {
-  background-color: #CFFAFE;
-  border-color: rgba(8, 145, 178, 0.28);
-  color: #0E7490;
-}
-
 .bronze-cap-card-2 {
   background: linear-gradient(155deg, rgba(20, 42, 34, 0.78) 0%, rgba(18, 24, 33, 0.88) 100%);
   border-color: rgba(52, 211, 153, 0.24);
@@ -1720,18 +1479,6 @@
   background-color: rgba(52, 211, 153, 0.16);
   border: 1px solid rgba(52, 211, 153, 0.36);
   color: #6EE7B7;
-}
-
-[data-theme='light'] .bronze-cap-card-2 {
-  background: linear-gradient(155deg, #EFFBF4 0%, #FFFFFF 100%);
-  border-color: rgba(21, 128, 61, 0.24);
-  color: #141E2B;
-}
-
-[data-theme='light'] .bronze-cap-icon-2 {
-  background-color: #D1FAE5;
-  border-color: rgba(21, 128, 61, 0.28);
-  color: #047857;
 }
 
 /* Zaoblené jantárové primárne tlačidlo v detaile karty */
@@ -1755,13 +1502,6 @@
   border-bottom-width: 1.5px;
 }
 
-[data-theme='light'] .bento-modal-close-pill {
-  background: linear-gradient(135deg, #F5C451 0%, #E5A122 100%);
-  border-color: rgba(255, 245, 214, 0.65);
-  border-bottom-color: #9B640E;
-  color: #141820;
-}
-
 /* Nenápadná lupa v pravom dolnom rohu pódia karty */
 .card-podium-zoom-hint {
   background-color: rgba(15, 23, 42, 0.56);
@@ -1769,12 +1509,6 @@
   color: rgba(255, 255, 255, 0.9);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-}
-
-[data-theme='light'] .card-podium-zoom-hint {
-  background-color: rgba(255, 252, 245, 0.8);
-  border-color: rgba(148, 124, 88, 0.32);
-  color: #3a2918;
 }
 
 /* Celoobrazovkový Lightbox pre zberateľskú kartu */
