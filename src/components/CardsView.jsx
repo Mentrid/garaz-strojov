@@ -78,8 +78,8 @@ function TechnicalReticleBg({ tier = 'bronze', unlocked = true }) {
       viewBox="0 0 360 360"
       data-card-tech-reticle="true"
       aria-hidden="true"
-      className={`relative w-[min(86vw,324px)] h-[min(86vw,324px)] sm:w-[348px] sm:h-[348px] pointer-events-none select-none ${
-        unlocked ? 'opacity-[0.52]' : 'opacity-[0.26]'
+      className={`relative w-[min(86vw,312px)] h-[min(86vw,312px)] sm:w-[340px] sm:h-[340px] pointer-events-none select-none ${
+        unlocked ? 'opacity-[0.70]' : 'opacity-[0.36]'
       }`}
       fill="none"
     >
@@ -90,19 +90,19 @@ function TechnicalReticleBg({ tier = 'bronze', unlocked = true }) {
           cy="180"
           r="156"
           stroke={strokeColor}
-          strokeWidth="1.25"
+          strokeWidth="1.4"
           strokeDasharray="10 8 2 8"
-          opacity="0.9"
+          opacity="0.94"
         />
         <circle
           cx="180"
           cy="180"
           r="166"
           stroke={strokeColor}
-          strokeWidth="1.9"
+          strokeWidth="2.1"
           strokeDasharray="34 226"
           strokeLinecap="round"
-          opacity="0.72"
+          opacity="0.82"
         />
         {OUTER_RETICLE_TICKS.map((t) => (
           <line
@@ -112,9 +112,9 @@ function TechnicalReticleBg({ tier = 'bronze', unlocked = true }) {
             x2={t.x2}
             y2={t.y2}
             stroke={strokeColor}
-            strokeWidth={t.isCardinal ? '1.7' : t.isMajor ? '1.2' : '0.9'}
+            strokeWidth={t.isCardinal ? '1.85' : t.isMajor ? '1.3' : '1'}
             strokeLinecap="round"
-            opacity={t.isCardinal ? '0.95' : t.isMajor ? '0.78' : '0.58'}
+            opacity={t.isCardinal ? '0.98' : t.isMajor ? '0.84' : '0.68'}
           />
         ))}
       </g>
@@ -126,9 +126,9 @@ function TechnicalReticleBg({ tier = 'bronze', unlocked = true }) {
           cy="180"
           r="122"
           stroke={strokeColor}
-          strokeWidth="1.2"
+          strokeWidth="1.35"
           strokeDasharray="24 10 4 10"
-          opacity="0.86"
+          opacity="0.92"
         />
         {INNER_RETICLE_TICKS.map((t) => (
           <line
@@ -699,13 +699,13 @@ export default function CardsView({
             {/* 1. Pevná hlavička modalu */}
             <div
               data-card-modal-header="true"
-              className="shrink-0 px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-4 pb-3 border-b border-highest/45 flex items-start justify-between gap-2.5"
+              className="shrink-0 px-4 pt-[max(0.625rem,env(safe-area-inset-top))] sm:pt-3 pb-2 border-b border-highest/45 flex items-start justify-between gap-2.5"
             >
               <div className="min-w-0 flex-1">
-                <h3 className="m-0 font-hangar-heading font-tech-card text-[1.16rem] font-bold uppercase tracking-[0.03em] text-heading leading-tight truncate">
+                <h3 className="m-0 font-hangar-heading font-tech-card text-[1.12rem] font-bold uppercase tracking-[0.03em] text-heading leading-tight truncate">
                   {selectedItem.card.categoryTitle || selectedItem.card.name}
                 </h3>
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <span
                     data-card-status-pill="true"
                     className={`${selectedStatusPillClass} px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold tracking-[0.02em] inline-flex items-center shrink-0`}
@@ -756,12 +756,12 @@ export default function CardsView({
             {/* 2. Plynulo posúvateľný stred modalu */}
             <div
               data-card-modal-body="true"
-              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar px-4 py-3 flex flex-col gap-3.5"
+              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar px-4 pt-1.5 card-modal-scroll-body flex flex-col gap-2.5"
             >
               {/* Pódium pre zberateľskú kartu (Hero Showcase) — bez vnútorného obdĺžnikového rámiku */}
               <div
                 data-card-detail-podium="true"
-                className="card-detail-podium shrink-0 -mx-4 px-4 py-2 sm:py-3"
+                className="card-detail-podium shrink-0 -mx-4 px-4 py-1 sm:py-2"
               >
                 <div
                   aria-hidden="true"
@@ -779,7 +779,7 @@ export default function CardsView({
                     draggable={false}
                     data-card-podium-spotlight="true"
                     className={`card-podium-spotlight absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none mix-blend-screen ${
-                      isSelectedPodiumUnlocked ? 'opacity-85' : 'opacity-35'
+                      isSelectedPodiumUnlocked ? 'opacity-95' : 'opacity-45'
                     }`}
                   />
 
@@ -840,7 +840,7 @@ export default function CardsView({
                 {/* Kompletná 3-vrstvová karta s kovovými lištami v pomere 2:3 a 3D náklonom */}
                 <div
                   data-card-detail-frame-wrap="true"
-                  className="card-podium-tilt relative z-10 cursor-default w-[min(56vw,210px)] sm:w-[230px] aspect-[2/3] h-auto shrink-0 mx-auto"
+                  className="card-podium-tilt relative z-10 cursor-default w-[min(52vw,194px)] sm:w-[216px] aspect-[2/3] h-auto shrink-0 mx-auto"
                 >
                   <CollectibleCard
                     card={selectedItem.card}
@@ -885,7 +885,7 @@ export default function CardsView({
               {/* Sklenený panel telemetrie a vlastností pod kartou */}
               <div
                 data-card-telemetry-panel="true"
-                className="telemetry-bar shrink-0 rounded-[18px] p-3 flex flex-col gap-2.5"
+                className="telemetry-bar shrink-0 rounded-[18px] px-3 py-2.5 flex flex-col gap-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-hangar-heading text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-muted">
@@ -899,43 +899,49 @@ export default function CardsView({
                 </div>
 
                 {selectedItem.card.description && (
-                  <p className="m-0 text-[0.8rem] font-medium text-ink/92 leading-[1.42]">
+                  <p className="m-0 text-[0.79rem] font-medium text-ink/92 leading-[1.4]">
                     {selectedItem.card.description}
                   </p>
                 )}
 
-                <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-highest/40">
-                  <div className="rounded-[12px] bg-app/50 border border-highest/35 px-2 py-1.5 flex flex-col gap-0.5">
+                <div className="grid grid-cols-[minmax(0,0.92fr)_minmax(0,1.22fr)_minmax(0,0.86fr)] gap-1.5 pt-1 border-t border-highest/40">
+                  <div className="rounded-[12px] bg-app/50 border border-highest/35 px-2 py-1.5 flex flex-col gap-0.5 min-w-0">
                     <span className="text-[0.6rem] font-semibold uppercase tracking-[0.05em] text-muted">
                       Trieda
                     </span>
-                    <span className="font-hangar-heading text-[0.72rem] font-bold text-heading truncate">
+                    <span className="font-hangar-heading text-[11px] leading-tight font-bold text-heading">
                       {RARITY_LABELS[selectedTier] || '★ Bronzová'}
                     </span>
                   </div>
 
-                  <div className="rounded-[12px] bg-app/50 border border-highest/35 px-2 py-1.5 flex flex-col gap-0.5 min-w-0">
+                  <div
+                    data-card-domain-box="true"
+                    className="rounded-[12px] bg-app/50 border border-highest/35 px-2 py-1.5 flex flex-col gap-0.5 min-w-0"
+                  >
                     <span className="text-[0.6rem] font-semibold uppercase tracking-[0.05em] text-muted">
                       Doména
                     </span>
-                    <span className="font-hangar-heading text-[0.72rem] font-bold text-heading inline-flex items-center gap-1 min-w-0">
+                    <span className="font-hangar-heading text-[11px] leading-tight font-bold text-heading inline-flex items-start gap-1 min-w-0">
                       {selectedDomainMeta && (
                         <DomainPolarityIcon
                           domain={selectedDomainMeta.id}
-                          className="w-3.5 h-3.5 shrink-0 text-[#F2B644]"
+                          className="w-3.5 h-3.5 shrink-0 mt-[1px] text-[#F2B644]"
                         />
                       )}
-                      <span className="truncate">
+                      <span
+                        data-card-domain-label="true"
+                        className="whitespace-normal break-words"
+                      >
                         {selectedDomainMeta ? selectedDomainMeta.label : 'Stroj'}
                       </span>
                     </span>
                   </div>
 
-                  <div className="rounded-[12px] bg-app/50 border border-highest/35 px-2 py-1.5 flex flex-col gap-0.5">
+                  <div className="rounded-[12px] bg-app/50 border border-highest/35 px-2 py-1.5 flex flex-col gap-0.5 min-w-0">
                     <span className="text-[0.6rem] font-semibold uppercase tracking-[0.05em] text-muted">
                       Úlovky
                     </span>
-                    <span className="font-hangar-num tabular-nums text-[0.74rem] font-bold text-[#F5C451]">
+                    <span className="font-hangar-num tabular-nums text-[11px] leading-tight font-bold text-[#F5C451]">
                       {matchedGarageCount}× v garáži
                     </span>
                   </div>

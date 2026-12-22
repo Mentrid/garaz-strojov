@@ -12246,6 +12246,21 @@ test('79. Card inspection podium animated backdrop: GPU-only keyframes (vault-au
   assert.match(podiumRuleMatch[0], /background:\s*transparent\s*;/);
   assert.match(podiumRuleMatch[0], /border:\s*none\s*;/);
   assert.match(podiumRuleMatch[0], /box-shadow:\s*none\s*;/);
+
+  // 7. Full DOMÉNA label without ellipsis, safe-area scroll padding-bottom, and boosted reticle readability
+  const domainLabelMatch = cardsViewSrc.match(/data-card-domain-label="true"[\s\S]{0,120}>/);
+  assert.ok(domainLabelMatch, 'CardsView.jsx must render data-card-domain-label');
+  assert.doesNotMatch(
+    domainLabelMatch[0],
+    /\b(truncate|text-ellipsis)\b/,
+    'DOMÉNA label must not truncate domain names'
+  );
+  assert.match(cardsViewSrc, /data-card-modal-body="true"[\s\S]{0,180}card-modal-scroll-body/);
+  assert.match(
+    cssSrc,
+    /\.card-modal-scroll-body\s*\{[\s\S]*?padding-bottom:\s*calc\(96px\s*\+\s*env\(safe-area-inset-bottom\)\)/
+  );
+  assert.match(cardsViewSrc, /opacity-\[0\.70\]/);
 });
 
 
