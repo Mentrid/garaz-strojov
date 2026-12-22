@@ -1717,3 +1717,267 @@
   }
 }
 
+/* =========================================================
+   FÁZA 2/2 — 3D CARD REVEAL FLIP PO ROZPOZNANÍ STROJA (GPU-ONLY)
+   ========================================================= */
+@keyframes card-reveal-flip {
+  0% {
+    transform: rotateY(180deg) scale(0.92);
+    opacity: 0.72;
+  }
+  40% {
+    transform: rotateY(94deg) scale(1.035);
+    opacity: 1;
+  }
+  100% {
+    transform: rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes card-reveal-flip-subtle {
+  0% {
+    transform: rotateY(180deg) scale(0.96);
+    opacity: 0.86;
+  }
+  100% {
+    transform: rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes card-reveal-light-sweep {
+  0% {
+    transform: translate3d(-150%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+  34% {
+    transform: translate3d(-95%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+  56% {
+    opacity: var(--reveal-sweep-peak, 0.78);
+  }
+  84% {
+    opacity: var(--reveal-sweep-peak, 0.78);
+  }
+  100% {
+    transform: translate3d(170%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes card-reveal-aura-burst {
+  0% {
+    transform: scale(0.76);
+    opacity: 0;
+  }
+  48% {
+    transform: scale(1.16);
+    opacity: var(--reveal-aura-peak, 0.85);
+  }
+  100% {
+    transform: scale(1.02);
+    opacity: var(--reveal-aura-rest, 0.32);
+  }
+}
+
+@keyframes card-reveal-badge-in {
+  0% {
+    transform: translate3d(0, 6px, 0) scale(0.92);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.card-reveal-stage {
+  --card-aura-rgb: 200, 125, 85;
+  --reveal-sweep-peak: 0.72;
+  --reveal-aura-peak: 0.78;
+  --reveal-aura-rest: 0.28;
+  position: relative;
+}
+
+.card-reveal-stage--bronze {
+  --card-aura-rgb: 200, 125, 85;
+}
+
+.card-reveal-stage--silver {
+  --card-aura-rgb: 159, 176, 194;
+}
+
+.card-reveal-stage--gold {
+  --card-aura-rgb: 245, 196, 81;
+}
+
+.card-reveal-stage--diamond {
+  --card-aura-rgb: 103, 232, 249;
+}
+
+.card-reveal-stage[data-reveal-new='true'] {
+  --reveal-sweep-peak: 0.96;
+  --reveal-aura-peak: 0.96;
+  --reveal-aura-rest: 0.36;
+}
+
+.card-reveal-stage[data-reveal-new='false'] {
+  --reveal-sweep-peak: 0.48;
+  --reveal-aura-peak: 0.56;
+  --reveal-aura-rest: 0.22;
+}
+
+.card-reveal-scene {
+  position: relative;
+  perspective: 1100px;
+}
+
+.card-reveal-aura {
+  position: absolute;
+  inset: -22px;
+  border-radius: 9999px;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(var(--card-aura-rgb, 200, 125, 85), 0.64) 0%,
+    rgba(var(--card-aura-rgb, 200, 125, 85), 0.26) 44%,
+    transparent 74%
+  );
+  opacity: var(--reveal-aura-rest, 0.28);
+  will-change: transform, opacity;
+}
+
+.card-reveal-aura--active {
+  animation: card-reveal-aura-burst 760ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card-reveal-aura--duplicate {
+  animation: card-reveal-aura-burst 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card-reveal-flipper {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  transform-style: preserve-3d;
+  transform: rotateY(0deg);
+  will-change: transform, opacity;
+}
+
+.card-reveal-flipper--new {
+  animation: card-reveal-flip 760ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card-reveal-flipper--duplicate {
+  animation: card-reveal-flip-subtle 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card-reveal-face {
+  position: absolute;
+  inset: 0;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  border-radius: 1rem;
+}
+
+.card-reveal-face--front {
+  transform: rotateY(0deg);
+  z-index: 2;
+}
+
+.card-reveal-face--back {
+  transform: rotateY(180deg);
+  z-index: 1;
+  overflow: hidden;
+  background-color: #0E131A;
+  background-image: url('/ui/card-locked-back.webp');
+  background-size: cover;
+  background-position: center;
+  box-shadow:
+    0 14px 28px rgba(5, 9, 16, 0.52),
+    inset 0 0 0 1px rgba(var(--card-aura-rgb, 245, 196, 81), 0.36);
+}
+
+.card-reveal-sweep-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 30;
+}
+
+.card-reveal-sweep-beam {
+  position: absolute;
+  inset: -12% -26%;
+  width: 58%;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: screen;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(var(--card-aura-rgb, 245, 196, 81), 0.42) 28%,
+    rgba(255, 255, 255, 0.94) 50%,
+    rgba(var(--card-aura-rgb, 245, 196, 81), 0.36) 72%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+}
+
+.card-reveal-sweep-beam--new {
+  animation: card-reveal-light-sweep 780ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card-reveal-sweep-beam--duplicate {
+  animation: card-reveal-light-sweep 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card-reveal-new-badge {
+  background: linear-gradient(135deg, #FCE38A 0%, #F5C451 48%, #E5A124 100%);
+  border: 1px solid rgba(255, 248, 220, 0.72);
+  color: #141820;
+  box-shadow:
+    0 6px 16px -4px rgba(245, 196, 81, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.card-reveal-new-badge--animated {
+  animation: card-reveal-badge-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 280ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-reveal-flipper,
+  .card-reveal-flipper--new,
+  .card-reveal-flipper--duplicate {
+    animation: none !important;
+    transform: none !important;
+  }
+  .card-reveal-face--back {
+    display: none;
+  }
+  .card-reveal-sweep-beam,
+  .card-reveal-sweep-beam--new,
+  .card-reveal-sweep-beam--duplicate {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+  .card-reveal-aura,
+  .card-reveal-aura--active,
+  .card-reveal-aura--duplicate {
+    animation: none !important;
+    transform: none !important;
+    opacity: var(--reveal-aura-rest, 0.28);
+  }
+  .card-reveal-new-badge--animated {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
+
+

@@ -11,6 +11,14 @@ import {
   normalizeMachineStats,
   normalizeLegoMetadata,
 } from '../categories.js';
+import {
+  MACHINE_CARD_BY_ID,
+  classifyMachineSizeTier,
+  getMachineSizeTierInfo,
+  isEligibleForCrew,
+  machineMatchesSlot,
+  normalizeCardRarity,
+} from '../cards.js';
 import { getCategoryVisual } from '../icons.js';
 import {
   getGeminiApiKey,
@@ -24,9 +32,294 @@ import { prepareMachineImagePair } from '../exif-gps.js';
 import SvgIcon from './SvgIcon.jsx';
 import FilterBar from './FilterBar.jsx';
 import AiDiagnosticsPanel from './AiDiagnosticsPanel.jsx';
+import CollectibleCard, { LOCKED_CARD_BACK_SRC } from './CollectibleCard.jsx';
+
+const MAX_REVEAL_HISTORY = 48;
+const completedRevealKeys = new Set();
+const vibratedRevealKeys = new Set();
+
+function rememberBoundedKey(store, key) {
+  if (!key) return;
+  if (store.has(key)) return;
+  store.add(key);
+  if (store.size > MAX_REVEAL_HISTORY) {
+    const oldest = store.values().next().value;
+    if (oldest !== undefined) store.delete(oldest);
+  }
+}
+
+export function resetCardRevealHistoryForTests() {
+  completedRevealKeys.clear();
+  vibratedRevealKeys.clear();
+}
+
+export function getRevealHapticPattern(isNewCard) {
+  return isNewCard ? [30, 40, 60] : 35;
+}
+
+export function triggerCardRevealHaptic(
+  isNewCard,
+  nav = typeof navigator !== 'undefined' ? navigator : null
+) {
+  if (!nav || typeof nav.vibrate !== 'function') return false;
+  try {
+    nav.vibrate?.(getRevealHapticPattern(Boolean(isNewCard)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function prefersReducedMotionNow() {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+/**
+ * Odvodí zberateľskú kartu rozpoznaného reálneho stroja pre 3D reveal efekt v AnalyzeModal.
+ * Pre hračky/LEGO, chybové stavy alebo úpravu existujúceho záznamu vráti `null`.
+ */
+export function resolveRecognizedCardReveal(
+  draft,
+  machines = [],
+  existingMatch = null
+) {
+  if (!draft || typeof draft !== 'object') return null;
+  if (draft.analyzing) return null;
+  if (draft.isEditingExisting && !draft.isReidentifying) return null;
+  if (
+    draft.mode === 'api-error' ||
+    draft.mode === 'rate-limit' ||
+    draft.mode === 'missing-key'
+  ) {
+    return null;
+  }
+  const isRecognized =
+    (draft.mode === 'gemini' || draft.reviewMode === 'confirm') &&
+    draft.isMachine !== false &&
+    draft.status !== 'not_a_machine' &&
+    draft.status !== 'screen_or_picture' &&
+    draft.status !== 'blurry' &&
+    (typeof draft.confidence !== 'number' || draft.confidence >= 0.45);
+  if (!isRecognized) return null;
+  if (isToyRecord(draft) || draft.isToyOrModel) return null;
+
+  const resolvedSub = resolveSubcategoryById(
+    draft.subcategoryId || draft.subcategoryIcon || draft.category
+  );
+  const normalizedDraft = resolvedSub
+    ? {
+        ...draft,
+        category: resolvedSub.name,
+        subcategoryId: resolvedSub.subcategoryId,
+        subcategoryIcon: resolvedSub.icon,
+      }
+    : draft;
+
+  const tierInfo = getMachineSizeTierInfo(normalizedDraft);
+  if (!tierInfo?.cardId) return null;
+  const card = MACHINE_CARD_BY_ID.get(tierInfo.cardId);
+  if (!card) return null;
+
+  const slot = card.slots?.[0];
+  let existingCardCount = 0;
+  if (Array.isArray(machines) && machines.length > 0 && slot) {
+    for (const machine of machines) {
+      if (draft.isReidentifying && draft.existingId && machine?.id === draft.existingId) {
+        continue;
+      }
+      if (
+        isEligibleForCrew(machine) &&
+        machineMatchesSlot(machine, slot) &&
+        classifyMachineSizeTier(machine, card.archetypeId) === card.sizeClass
+      ) {
+        existingCardCount += 1;
+      }
+    }
+  }
+  if (existingMatch && !draft.isReidentifying) {
+    const matchCount = Math.max(1, getMachineEntries(existingMatch).length);
+    existingCardCount = Math.max(existingCardCount, matchCount);
+  }
+
+  const isNewCard = existingCardCount === 0;
+  const tier = normalizeCardRarity(card.rarity ?? card.tier);
+
+  return {
+    card,
+    tier,
+    tierInfo,
+    isNewCard,
+    existingCardCount,
+    previewCount: existingCardCount + 1,
+  };
+}
+
+function CardRevealShowcase({ reveal, sessionKey }) {
+  const cardId = reveal?.card?.id || '';
+  const isNewCard = Boolean(reveal?.isNewCard);
+  const tier = reveal?.tier || 'bronze';
+  const revealKey = cardId ? `${sessionKey || 'draft'}:${cardId}` : '';
+
+  const [activeAnimKey, setActiveAnimKey] = useState(() =>
+    revealKey && !prefersReducedMotionNow() && !completedRevealKeys.has(revealKey)
+      ? revealKey
+      : null
+  );
+
+  useEffect(() => {
+    if (!revealKey) {
+      setActiveAnimKey(null);
+      return undefined;
+    }
+    if (completedRevealKeys.has(revealKey)) {
+      setActiveAnimKey(null);
+      return undefined;
+    }
+    if (!vibratedRevealKeys.has(revealKey)) {
+      rememberBoundedKey(vibratedRevealKeys, revealKey);
+      triggerCardRevealHaptic(isNewCard);
+    }
+    if (prefersReducedMotionNow()) {
+      rememberBoundedKey(completedRevealKeys, revealKey);
+      setActiveAnimKey(null);
+      return undefined;
+    }
+    setActiveAnimKey(revealKey);
+    const settleMs = isNewCard ? 820 : 690;
+    const timer = window.setTimeout(() => {
+      rememberBoundedKey(completedRevealKeys, revealKey);
+      setActiveAnimKey((prev) => (prev === revealKey ? null : prev));
+    }, settleMs);
+    return () => window.clearTimeout(timer);
+  }, [revealKey, isNewCard]);
+
+  if (!reveal?.card) return null;
+
+  const isAnimating = activeAnimKey === revealKey;
+  const flipperAnimClass = isAnimating
+    ? isNewCard
+      ? 'card-reveal-flipper--new'
+      : 'card-reveal-flipper--duplicate'
+    : '';
+  const sweepAnimClass = isAnimating
+    ? isNewCard
+      ? 'card-reveal-sweep-beam--new'
+      : 'card-reveal-sweep-beam--duplicate'
+    : '';
+  const auraAnimClass = isAnimating
+    ? isNewCard
+      ? 'card-reveal-aura--active'
+      : 'card-reveal-aura--duplicate'
+    : '';
+
+  return (
+    <div
+      data-card-reveal-showcase="true"
+      data-reveal-card-id={reveal.card.id}
+      data-reveal-tier={tier}
+      data-reveal-new={isNewCard ? 'true' : 'false'}
+      data-reveal-animated={isAnimating ? 'true' : 'false'}
+      className={`glass-vault-panel card-reveal-stage card-reveal-stage--${tier} w-full rounded-[22px] p-3 flex items-center gap-3.5 text-left`}
+    >
+      <div className="card-reveal-scene relative w-[98px] sm:w-[112px] shrink-0 overflow-visible">
+        <div
+          aria-hidden="true"
+          data-card-reveal-aura="true"
+          className={`card-reveal-aura ${auraAnimClass}`.trim()}
+        />
+        <div
+          key={revealKey}
+          data-card-reveal-flipper="true"
+          className={`card-reveal-flipper ${flipperAnimClass}`.trim()}
+        >
+          <div
+            aria-hidden="true"
+            data-card-reveal-back="true"
+            className="card-reveal-face card-reveal-face--back"
+          >
+            <img
+              src={LOCKED_CARD_BACK_SRC}
+              alt=""
+              loading="eager"
+              decoding="async"
+              draggable={false}
+              className="w-full h-full object-cover object-center block pointer-events-none"
+            />
+          </div>
+          <div
+            data-card-reveal-front="true"
+            className="card-reveal-face card-reveal-face--front"
+          >
+            <CollectibleCard
+              card={reveal.card}
+              count={reveal.previewCount}
+              previewUnlocked={true}
+              interactive={false}
+              enableTilt={!isAnimating}
+              className="w-full h-full cursor-default"
+            />
+            <div
+              aria-hidden="true"
+              data-card-reveal-sweep="true"
+              className="card-reveal-sweep-layer"
+            >
+              <span
+                className={`card-reveal-sweep-beam ${sweepAnimClass}`.trim()}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex-1 min-w-0 flex flex-col items-start gap-1">
+        {isNewCard ? (
+          <span
+            data-card-reveal-new-badge="true"
+            className={`card-reveal-new-badge ${
+              isAnimating ? 'card-reveal-new-badge--animated' : ''
+            } font-hangar-heading inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[0.68rem] font-bold uppercase tracking-[0.08em]`.trim()}
+          >
+            <span aria-hidden="true">★</span>
+            <span>NOVÁ KARTA</span>
+          </span>
+        ) : (
+          <span
+            data-card-reveal-duplicate-badge="true"
+            className="font-hangar-num tabular-nums inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-ink/90 text-[0.66rem] font-bold uppercase tracking-[0.06em]"
+          >
+            <span>V ALBUME</span>
+            <span>•</span>
+            <span>{reveal.previewCount}×</span>
+          </span>
+        )}
+
+        <div className="font-hangar-heading text-[0.98rem] font-bold text-heading leading-tight break-words">
+          {reveal.card.categoryTitle}
+        </div>
+
+        {reveal.card.specBadge && (
+          <div className="font-hangar-num tabular-nums text-[0.74rem] font-semibold text-[#F5C451] leading-snug">
+            {reveal.card.specBadge}
+          </div>
+        )}
+
+        <p className="m-0 text-[0.74rem] font-medium text-muted leading-[1.35]">
+          {isNewCard
+            ? 'Prvý úlovok tejto zberateľskej karty do tvojho albumu!'
+            : 'Túto kartu už máš v zbierke — pridá sa ďalší úlovok.'}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 function KidConfirmScreen({
   draft,
+  machines = [],
   existingMatch,
   onUpdateDraft,
   onConfirmSave,
@@ -59,6 +352,10 @@ function KidConfirmScreen({
   const legoMeta = isToyDraft
     ? normalizeLegoMetadata(draft, { isToyOrModel: true })
     : { legoInfo: null };
+  const cardReveal = useMemo(
+    () => resolveRecognizedCardReveal(draft, machines, existingMatch),
+    [draft, machines, existingMatch]
+  );
 
   const candidateModels = useMemo(
     () => sanitizeCandidateModelList(draft?.candidateModels, 4),
@@ -174,6 +471,13 @@ function KidConfirmScreen({
             </span>
           )}
         </div>
+
+        {cardReveal && (
+          <CardRevealShowcase
+            reveal={cardReveal}
+            sessionKey={draft._sessionToken || draft.existingId || machineName}
+          />
+        )}
 
         {hasSecondaryPhoto && (
           <div
@@ -805,6 +1109,7 @@ function NoWifiScreen({
 
 export default function AnalyzeModal({
   draft,
+  machines = [],
   existingMatch,
   activeUser,
   dailyQuota,
@@ -825,6 +1130,16 @@ export default function AnalyzeModal({
   const [inlineKey, setInlineKey] = useState(() => getGeminiApiKey());
   const [showKey, setShowKey] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  const recognizedCardReveal = useMemo(
+    () =>
+      resolveRecognizedCardReveal(
+        draft,
+        machines,
+        draft?.isReidentifying ? null : existingMatch
+      ),
+    [draft, machines, existingMatch]
+  );
 
   useEffect(() => {
     setIsSaving(false);
@@ -967,6 +1282,7 @@ export default function AnalyzeModal({
       return (
         <KidConfirmScreen
           draft={draft}
+          machines={machines}
           existingMatch={draft.isReidentifying ? null : existingMatch}
           onUpdateDraft={onUpdateDraft}
           onConfirmSave={handlePrepareAndSave}
@@ -1149,6 +1465,15 @@ export default function AnalyzeModal({
           <div className="absolute left-0 right-0 h-1 bg-gradient-to-r from-transparent via-brand-yellow to-transparent shadow-[0_0_16px_3px_var(--accent-yellow)] animate-scan-beam" />
         )}
       </div>
+
+      {!isAnalyzingNow && isValidMachineResult && recognizedCardReveal && (
+        <CardRevealShowcase
+          reveal={recognizedCardReveal}
+          sessionKey={
+            draft._sessionToken || draft.existingId || draft.exactName || 'result'
+          }
+        />
+      )}
 
       {!draft.isEditingExisting && !isAnalyzingNow && onAddSecondaryPhoto && (
         <div className="flex flex-col gap-1.5">

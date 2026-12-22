@@ -12460,6 +12460,250 @@ test('80. Phase 2/1 visual telemetry & interactive card effect: 3D tilt ±7°, t
   }
 });
 
+test('81. Phase 2/2 3D Card Reveal Flip in AnalyzeModal: GPU-only flip/sweep/aura keyframes, /ui/card-locked-back.webp back face, NEW CARD golden badge vs subtle duplicate reveal, reduced-motion fallback, and optional haptics', async () => {
+  const React = (await import('react')).default;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createServer } = await import('vite');
+
+  const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
+  const analyzeSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/AnalyzeModal.jsx'),
+    'utf8'
+  );
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+
+  // 1. GPU-only reveal keyframes (no filter, box-shadow, or width animated) & 650–800ms cubic-bezier(0.22, 1, 0.36, 1)
+  for (const kfName of [
+    'card-reveal-flip',
+    'card-reveal-flip-subtle',
+    'card-reveal-light-sweep',
+    'card-reveal-aura-burst',
+    'card-reveal-badge-in',
+  ]) {
+    const kfMatch = cssSrc.match(
+      new RegExp(`@keyframes\\s+${kfName}\\s*\\{([\\s\\S]*?\\n)\\}`)
+    );
+    assert.ok(kfMatch, `Missing @keyframes ${kfName} in src/index.css`);
+    assert.doesNotMatch(
+      kfMatch[1],
+      /\b(width|filter|box-shadow)\s*:/i,
+      `@keyframes ${kfName} must animate only GPU properties (transform/opacity)`
+    );
+  }
+  assert.match(
+    cssSrc,
+    /\.card-reveal-flipper--new\s*\{[\s\S]*?760ms\s+cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/
+  );
+  assert.match(
+    cssSrc,
+    /\.card-reveal-flipper--duplicate\s*\{[\s\S]*?640ms\s+cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/
+  );
+  assert.match(
+    cssSrc,
+    /\.card-reveal-face\s*\{[\s\S]*?-webkit-backface-visibility:\s*hidden;[\s\S]*?backface-visibility:\s*hidden;/
+  );
+  assert.match(
+    cssSrc,
+    /\.card-reveal-face--back\s*\{[\s\S]*?\/ui\/card-locked-back\.webp/
+  );
+  for (const tier of ['bronze', 'silver', 'gold', 'diamond']) {
+    assert.match(
+      cssSrc,
+      new RegExp(`\\.card-reveal-stage--${tier}\\s*\\{[\\s\\S]*?--card-aura-rgb:`),
+      `Missing tier aura color for .card-reveal-stage--${tier}`
+    );
+  }
+  assert.match(
+    cssSrc,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.card-reveal-flipper[\s\S]*?\.card-reveal-face--back[\s\S]*?display:\s*none;[\s\S]*?\.card-reveal-sweep-beam/
+  );
+
+  // 2. App.jsx passes machines prop to AnalyzeModal; AnalyzeModal guards one-shot reveal history & navigator.vibrate
+  assert.match(appSrc, /<AnalyzeModal[\s\S]{0,120}machines=\{machines\}/);
+  assert.match(analyzeSrc, /completedRevealKeys/);
+  assert.match(analyzeSrc, /vibratedRevealKeys/);
+  assert.match(analyzeSrc, /nav\.vibrate\?\./);
+
+  // 3. Runtime & SSR verification via Vite SSR loader
+  const viteServer = await createServer({
+    root: rootDir,
+    server: { middlewareMode: true, ws: false },
+    optimizeDeps: { noDiscovery: true },
+    logLevel: 'silent',
+  });
+  try {
+    const {
+      default: AnalyzeModal,
+      resolveRecognizedCardReveal,
+      getRevealHapticPattern,
+      triggerCardRevealHaptic,
+      resetCardRevealHistoryForTests,
+    } = await viteServer.ssrLoadModule('/src/components/AnalyzeModal.jsx');
+
+    resetCardRevealHistoryForTests();
+
+    // Haptics: [30, 40, 60] for new card, 35 for duplicate, safe no-op without navigator.vibrate
+    assert.deepEqual(getRevealHapticPattern(true), [30, 40, 60]);
+    assert.equal(getRevealHapticPattern(false), 35);
+    const vibCalls = [];
+    const mockNav = { vibrate: (pattern) => vibCalls.push(pattern) };
+    assert.equal(triggerCardRevealHaptic(true, mockNav), true);
+    assert.equal(triggerCardRevealHaptic(false, mockNav), true);
+    assert.deepEqual(vibCalls, [[30, 40, 60], 35]);
+    assert.equal(triggerCardRevealHaptic(true, {}), false);
+    assert.equal(triggerCardRevealHaptic(true, null), false);
+
+    // Card reveal resolver: new card vs duplicate vs toy/edit/error
+    const heavyExcavatorDraft = {
+      _sessionToken: 'sess-new-1',
+      mode: 'gemini',
+      reviewMode: 'confirm',
+      status: 'ok',
+      isMachine: true,
+      confidence: 0.78,
+      group: 'stavba',
+      category: 'Bagre a rýpadlá',
+      subcategoryId: 'sub-bagre',
+      exactName: 'CAT 330',
+      weight: '30 t',
+      photoDataUrl: 'data:image/jpeg;base64,AA==',
+    };
+    const newReveal = resolveRecognizedCardReveal(heavyExcavatorDraft, [], null);
+    assert.ok(newReveal, 'Heavy excavator draft must resolve a collectible card');
+    assert.equal(newReveal.card.id, 'bager_large');
+    assert.equal(newReveal.tier, 'gold');
+    assert.equal(newReveal.isNewCard, true);
+    assert.equal(newReveal.existingCardCount, 0);
+    assert.equal(newReveal.previewCount, 1);
+
+    // Existing heavy excavator already in garage -> duplicate catch even when existingMatch is null
+    const existingHeavyMachine = normalizeMachineRecord({
+      id: 'm-existing-cat336',
+      category: 'Bagre',
+      brand: 'CAT',
+      exactName: 'CAT 336',
+      weight: '36 t',
+      manuallyVerified: true,
+      createdAt: 1000,
+    });
+    const dupViaGarage = resolveRecognizedCardReveal(
+      heavyExcavatorDraft,
+      [existingHeavyMachine],
+      null
+    );
+    assert.equal(dupViaGarage.card.id, 'bager_large');
+    assert.equal(dupViaGarage.isNewCard, false);
+    assert.equal(dupViaGarage.existingCardCount, 1);
+    assert.equal(dupViaGarage.previewCount, 2);
+
+    // Duplicate via existingMatch even when machines array is omitted
+    const dupViaMatch = resolveRecognizedCardReveal(
+      heavyExcavatorDraft,
+      [],
+      existingHeavyMachine
+    );
+    assert.equal(dupViaMatch.isNewCard, false);
+    assert.ok(dupViaMatch.previewCount >= 2);
+
+    // Non-card states strictly return null (toy/LEGO, analyzing, edit existing, api-error)
+    assert.equal(
+      resolveRecognizedCardReveal({ ...heavyExcavatorDraft, isToyOrModel: true }, []),
+      null
+    );
+    assert.equal(
+      resolveRecognizedCardReveal({ ...heavyExcavatorDraft, analyzing: true }, []),
+      null
+    );
+    assert.equal(
+      resolveRecognizedCardReveal({ ...heavyExcavatorDraft, isEditingExisting: true }, []),
+      null
+    );
+    assert.equal(
+      resolveRecognizedCardReveal({ ...heavyExcavatorDraft, mode: 'api-error', reviewMode: null }, []),
+      null
+    );
+
+    // SSR: brand-new card renders 3D reveal flip + /ui/card-locked-back.webp + golden NOVÁ KARTA badge
+    const prevLocalStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    };
+    try {
+      const newCardHtml = renderToStaticMarkup(
+        React.createElement(AnalyzeModal, {
+          draft: heavyExcavatorDraft,
+          machines: [],
+          existingMatch: null,
+          onUpdateDraft: () => {},
+          onBack: () => {},
+          onSave: () => {},
+          onCancel: () => {},
+          onRetake: () => {},
+          onRetryAi: () => {},
+        })
+      );
+      assert.match(newCardHtml, /data-card-reveal-showcase="true"/);
+      assert.match(newCardHtml, /data-reveal-card-id="bager_large"/);
+      assert.match(newCardHtml, /data-reveal-tier="gold"/);
+      assert.match(newCardHtml, /data-reveal-new="true"/);
+      assert.match(newCardHtml, /card-reveal-flipper--new/);
+      assert.match(newCardHtml, /card-reveal-sweep-beam--new/);
+      assert.match(newCardHtml, /card-reveal-aura--active/);
+      assert.match(newCardHtml, /\/ui\/card-locked-back\.webp/);
+      assert.match(newCardHtml, /data-card-reveal-new-badge="true"/);
+      assert.match(newCardHtml, /NOVÁ KARTA/);
+
+      // SSR: duplicate catch renders faster subtle reveal & duplicate badge without NOVÁ KARTA
+      const dupCardHtml = renderToStaticMarkup(
+        React.createElement(AnalyzeModal, {
+          draft: { ...heavyExcavatorDraft, _sessionToken: 'sess-dup-1' },
+          machines: [existingHeavyMachine],
+          existingMatch: existingHeavyMachine,
+          onUpdateDraft: () => {},
+          onBack: () => {},
+          onSave: () => {},
+          onCancel: () => {},
+          onRetake: () => {},
+          onRetryAi: () => {},
+        })
+      );
+      assert.match(dupCardHtml, /data-card-reveal-showcase="true"/);
+      assert.match(dupCardHtml, /data-reveal-new="false"/);
+      assert.match(dupCardHtml, /card-reveal-flipper--duplicate/);
+      assert.match(dupCardHtml, /card-reveal-sweep-beam--duplicate/);
+      assert.match(dupCardHtml, /card-reveal-aura--duplicate/);
+      assert.match(dupCardHtml, /data-card-reveal-duplicate-badge="true"/);
+      assert.doesNotMatch(dupCardHtml, /data-card-reveal-new-badge="true"/);
+
+      // SSR: toy machine omits card reveal showcase completely
+      const toyHtml = renderToStaticMarkup(
+        React.createElement(AnalyzeModal, {
+          draft: { ...heavyExcavatorDraft, isToyOrModel: true, _sessionToken: 'sess-toy-1' },
+          machines: [],
+          existingMatch: null,
+          onUpdateDraft: () => {},
+          onBack: () => {},
+          onSave: () => {},
+          onCancel: () => {},
+          onRetake: () => {},
+          onRetryAi: () => {},
+        })
+      );
+      assert.doesNotMatch(toyHtml, /data-card-reveal-showcase="true"/);
+    } finally {
+      if (prevLocalStorage === undefined) {
+        delete globalThis.localStorage;
+      } else {
+        globalThis.localStorage = prevLocalStorage;
+      }
+    }
+  } finally {
+    await viteServer.close();
+  }
+});
+
 
 
 

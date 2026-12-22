@@ -3876,6 +3876,7 @@ export default function App() {
       return (
         <AnalyzeModal
           draft={draft}
+          machines={machines}
           existingMatch={draftExistingMatch}
           activeUser={activeUser}
           dailyQuota={dailyQuota}
