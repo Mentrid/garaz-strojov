@@ -22,6 +22,47 @@ const TIER_TABS = [
   { id: 'large', label: '★★★ Veľké', shortLabel: '★★★ Veľké' },
 ];
 
+const OUTER_RETICLE_TICKS = Array.from({ length: 24 }, (_, idx) => {
+  const angleDeg = idx * 15;
+  const rad = (angleDeg * Math.PI) / 180;
+  const isCardinal = idx % 6 === 0;
+  const isMajor = idx % 3 === 0;
+  const rInner = isCardinal ? 140 : isMajor ? 145 : 149;
+  const rOuter = isCardinal ? 160 : 156;
+  return {
+    key: angleDeg,
+    x1: (180 + Math.cos(rad) * rInner).toFixed(1),
+    y1: (180 + Math.sin(rad) * rInner).toFixed(1),
+    x2: (180 + Math.cos(rad) * rOuter).toFixed(1),
+    y2: (180 + Math.sin(rad) * rOuter).toFixed(1),
+    isCardinal,
+    isMajor,
+  };
+});
+
+const INNER_RETICLE_TICKS = Array.from({ length: 12 }, (_, idx) => {
+  const angleDeg = idx * 30;
+  const rad = (angleDeg * Math.PI) / 180;
+  return {
+    key: angleDeg,
+    x1: (180 + Math.cos(rad) * 111).toFixed(1),
+    y1: (180 + Math.sin(rad) * 111).toFixed(1),
+    x2: (180 + Math.cos(rad) * 119).toFixed(1),
+    y2: (180 + Math.sin(rad) * 119).toFixed(1),
+  };
+});
+
+const PODIUM_SPARKS = Object.freeze([
+  { left: '16%', bottom: '10%', size: 4, duration: '5.4s', delay: '-1.2s', driftX: '10px' },
+  { left: '25%', bottom: '18%', size: 3, duration: '6.8s', delay: '-3.6s', driftX: '-12px' },
+  { left: '35%', bottom: '8%', size: 4.5, duration: '5.9s', delay: '-0.5s', driftX: '14px' },
+  { left: '47%', bottom: '14%', size: 3, duration: '7.4s', delay: '-4.8s', driftX: '-8px' },
+  { left: '58%', bottom: '10%', size: 4, duration: '6.2s', delay: '-2.3s', driftX: '11px' },
+  { left: '68%', bottom: '16%', size: 3.5, duration: '7.8s', delay: '-5.5s', driftX: '-14px' },
+  { left: '77%', bottom: '12%', size: 4.5, duration: '5.2s', delay: '-2.9s', driftX: '8px' },
+  { left: '84%', bottom: '20%', size: 3, duration: '6.6s', delay: '-4.1s', driftX: '-10px' },
+]);
+
 function TechnicalReticleBg({ tier = 'bronze', unlocked = true }) {
   const strokeColor =
     tier === 'diamond'
@@ -37,65 +78,103 @@ function TechnicalReticleBg({ tier = 'bronze', unlocked = true }) {
       viewBox="0 0 360 360"
       data-card-tech-reticle="true"
       aria-hidden="true"
-      className={`w-[320px] h-[320px] sm:w-[350px] sm:h-[350px] pointer-events-none select-none ${
-        unlocked ? 'opacity-45' : 'opacity-20'
+      className={`relative w-[332px] h-[332px] sm:w-[360px] sm:h-[360px] pointer-events-none select-none ${
+        unlocked ? 'opacity-[0.52]' : 'opacity-[0.26]'
       }`}
       fill="none"
     >
-      {/* Vonkajšia prerušovaná kalibračná kružnica */}
+      {/* Vonkajší kalibračný prstenec s dielikmi stupnice (42s CCW) */}
       <g className="card-tech-reticle-ring">
         <circle
           cx="180"
           cy="180"
-          r="154"
+          r="156"
           stroke={strokeColor}
-          strokeWidth="1"
-          strokeDasharray="6 10"
-          opacity="0.55"
+          strokeWidth="1.25"
+          strokeDasharray="10 8 2 8"
+          opacity="0.9"
         />
-        <path
-          d="M180 18v12M180 330v12M18 180h12M330 180h12"
+        <circle
+          cx="180"
+          cy="180"
+          r="166"
           stroke={strokeColor}
-          strokeWidth="1.5"
+          strokeWidth="1.9"
+          strokeDasharray="34 226"
           strokeLinecap="round"
-          opacity="0.75"
+          opacity="0.72"
         />
+        {OUTER_RETICLE_TICKS.map((t) => (
+          <line
+            key={t.key}
+            x1={t.x1}
+            y1={t.y1}
+            x2={t.x2}
+            y2={t.y2}
+            stroke={strokeColor}
+            strokeWidth={t.isCardinal ? '1.7' : t.isMajor ? '1.2' : '0.9'}
+            strokeLinecap="round"
+            opacity={t.isCardinal ? '0.95' : t.isMajor ? '0.78' : '0.58'}
+          />
+        ))}
       </g>
 
-      {/* Vnútorný presný technický okruh */}
+      {/* Vnútorný presný technický okruh (28s CW) */}
       <g className="card-tech-reticle-ring--reverse">
         <circle
           cx="180"
           cy="180"
-          r="124"
+          r="122"
           stroke={strokeColor}
-          strokeWidth="0.9"
-          strokeDasharray="24 12 4 12"
-          opacity="0.45"
+          strokeWidth="1.2"
+          strokeDasharray="24 10 4 10"
+          opacity="0.86"
         />
+        {INNER_RETICLE_TICKS.map((t) => (
+          <line
+            key={t.key}
+            x1={t.x1}
+            y1={t.y1}
+            x2={t.x2}
+            y2={t.y2}
+            stroke={strokeColor}
+            strokeWidth="1.05"
+            strokeLinecap="round"
+            opacity="0.72"
+          />
+        ))}
         <circle
           cx="180"
           cy="180"
           r="92"
           stroke={strokeColor}
-          strokeWidth="0.75"
-          opacity="0.3"
+          strokeWidth="0.95"
+          strokeDasharray="3 7"
+          opacity="0.65"
         />
       </g>
 
-      {/* Jemné krížové osi a rohové zameriavače */}
+      {/* Statické osi zameriavača, rohové zarážky a rohové krížiky (+) */}
       <path
-        d="M36 180h52M272 180h52M180 36v38M180 286v38"
+        d="M18 180h46M296 180h46M180 18v40M180 302v40"
         stroke={strokeColor}
-        strokeWidth="0.85"
-        opacity="0.35"
+        strokeWidth="1.05"
+        strokeLinecap="round"
+        opacity="0.74"
       />
       <path
-        d="M78 70h16M78 70v16M282 70h-16M282 70v16M78 290h16M78 290v-16M282 290h-16M282 290v-16"
+        d="M66 56h18M66 56v18M294 56h-18M294 56v18M66 304h18M66 304v-18M294 304h-18M294 304v-18"
         stroke={strokeColor}
-        strokeWidth="1.4"
+        strokeWidth="1.65"
         strokeLinecap="round"
-        opacity="0.6"
+        opacity="0.9"
+      />
+      <path
+        d="M38 44h12M44 38v12M310 44h12M316 38v12M38 316h12M44 310v12M310 316h12M316 310v12"
+        stroke={strokeColor}
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        opacity="0.82"
       />
     </svg>
   );
@@ -213,6 +292,19 @@ export default function CardsView({
         : selectedTier === 'silver'
           ? 'card-podium-glow--silver'
           : 'card-podium-glow--bronze';
+  const selectedPodiumStageClass =
+    selectedTier === 'diamond'
+      ? 'card-podium-stage--diamond'
+      : selectedTier === 'gold'
+        ? 'card-podium-stage--gold'
+        : selectedTier === 'silver'
+          ? 'card-podium-stage--silver'
+          : 'card-podium-stage--bronze';
+  const isSelectedPodiumUnlocked = Boolean(
+    selectedItem?.unlocked || previewAllUnlocked
+  );
+  const showSelectedPodiumSparks =
+    selectedTier === 'gold' || selectedTier === 'diamond';
   const selectedDomainMeta = selectedItem?.card?.domain
     ? CARD_DOMAINS[selectedItem.card.domain] || null
     : null;
@@ -673,25 +765,69 @@ export default function CardsView({
                 <div
                   aria-hidden="true"
                   data-card-podium-bg="true"
-                  className="absolute inset-0 overflow-hidden rounded-[20px] pointer-events-none flex items-center justify-center"
+                  data-card-podium-tier={selectedTier}
+                  className={`absolute inset-0 overflow-hidden rounded-[20px] pointer-events-none z-0 flex items-center justify-center card-podium-stage ${selectedPodiumStageClass} ${
+                    isSelectedPodiumUnlocked ? '' : 'card-podium-stage--locked'
+                  }`.trim()}
                 >
+                  {/* Technická mriežka Hangáru presvetľovaná radarovým lúčom */}
+                  <div className="card-podium-grid" />
+
+                  {/* Vrstva A: Dýchajúca radiálna aura podľa triedy karty */}
                   <span
+                    data-card-podium-aura="true"
                     className={`card-podium-glow ${selectedPodiumGlowClass} ${
-                      selectedItem.unlocked || previewAllUnlocked
-                        ? ''
-                        : 'card-podium-glow--locked'
-                    }`}
+                      isSelectedPodiumUnlocked ? '' : 'card-podium-glow--locked'
+                    }`.trim()}
                   />
+
+                  {/* Vrstva B: Rotujúci radarový kužeľ svetla orezaný kruhovou maskou */}
+                  <div
+                    data-card-podium-radar="true"
+                    className={`card-podium-radar ${
+                      isSelectedPodiumUnlocked ? '' : 'card-podium-radar--locked'
+                    }`.trim()}
+                  >
+                    <div className="card-podium-radar-beam" />
+                  </div>
+
+                  {/* Vrstva C: Technické SVG prstence, dieliky stupnice a rohové krížiky */}
                   <TechnicalReticleBg
                     tier={selectedTier}
-                    unlocked={Boolean(selectedItem.unlocked || previewAllUnlocked)}
+                    unlocked={isSelectedPodiumUnlocked}
                   />
+
+                  {/* Iskry stúpajúce za kartou (gold & diamond) */}
+                  {showSelectedPodiumSparks && (
+                    <div
+                      data-card-podium-sparks="true"
+                      className={`card-podium-sparks ${
+                        isSelectedPodiumUnlocked ? '' : 'card-podium-sparks--locked'
+                      }`.trim()}
+                    >
+                      {PODIUM_SPARKS.map((spark, idx) => (
+                        <span
+                          key={idx}
+                          className="card-podium-spark"
+                          style={{
+                            left: spark.left,
+                            bottom: spark.bottom,
+                            width: `${spark.size}px`,
+                            height: `${spark.size}px`,
+                            '--spark-duration': spark.duration,
+                            '--spark-delay': spark.delay,
+                            '--spark-drift-x': spark.driftX,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Kompletná 3-vrstvová karta s kovovými lištami v pomere 2:3 a 3D náklonom */}
                 <div
                   data-card-detail-frame-wrap="true"
-                  className="card-podium-tilt cursor-default w-[min(56vw,210px)] sm:w-[230px] aspect-[2/3] h-auto shrink-0 mx-auto"
+                  className="card-podium-tilt relative z-10 cursor-default w-[min(56vw,210px)] sm:w-[230px] aspect-[2/3] h-auto shrink-0 mx-auto"
                 >
                   <CollectibleCard
                     card={selectedItem.card}

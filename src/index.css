@@ -1259,7 +1259,7 @@
   color: #334155;
 }
 
-/* Pódium pre zberateľskú kartu (Hero Showcase s technickým zameriavačom) */
+/* Pódium pre zberateľskú kartu (Hero Showcase — Collector's Hangar / Technický trezor) */
 .card-detail-podium {
   position: relative;
   display: flex;
@@ -1269,58 +1269,103 @@
   overflow: visible;
 }
 
+/* Triedy farieb aury (--card-aura-rgb) pre vrstvy pozadia za kartou */
+.card-podium-stage,
 .card-podium-glow {
+  --card-aura-rgb: 200, 125, 85;
+}
+
+.card-podium-stage--bronze,
+.card-podium-glow--bronze {
+  --card-aura-rgb: 200, 125, 85;
+}
+
+.card-podium-stage--silver,
+.card-podium-glow--silver {
+  --card-aura-rgb: 159, 176, 194;
+}
+
+.card-podium-stage--gold,
+.card-podium-glow--gold {
+  --card-aura-rgb: 245, 196, 81;
+}
+
+.card-podium-stage--diamond,
+.card-podium-glow--diamond {
+  --card-aura-rgb: 103, 232, 249;
+}
+
+.card-podium-stage {
+  background:
+    radial-gradient(
+      circle at 50% 50%,
+      rgba(var(--card-aura-rgb), 0.14) 0%,
+      rgba(13, 19, 28, 0.72) 60%,
+      rgba(7, 11, 17, 0.92) 100%
+    );
+  border: 1px solid rgba(var(--card-aura-rgb), 0.22);
+  box-shadow: inset 0 0 42px rgba(4, 8, 14, 0.72);
+}
+
+[data-theme='light'] .card-podium-stage {
+  background:
+    radial-gradient(
+      circle at 50% 50%,
+      rgba(var(--card-aura-rgb), 0.16) 0%,
+      rgba(226, 234, 244, 0.74) 64%,
+      rgba(212, 223, 237, 0.92) 100%
+    );
+  border-color: rgba(var(--card-aura-rgb), 0.34);
+  box-shadow: inset 0 0 28px rgba(30, 52, 82, 0.12);
+}
+
+.card-podium-stage--locked {
+  border-color: rgba(159, 176, 194, 0.16);
+}
+
+/* Jemná technická mriežka za kartou, ktorú presvetľuje radarový lúč */
+.card-podium-grid {
   position: absolute;
-  inset: -4px 10px;
-  border-radius: 9999px;
+  inset: 0;
   pointer-events: none;
-  filter: blur(22px);
+  background-image:
+    linear-gradient(to right, rgba(var(--card-aura-rgb), 0.1) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(var(--card-aura-rgb), 0.1) 1px, transparent 1px);
+  background-size: 20px 20px;
+  background-position: center center;
+  -webkit-mask-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(0, 0, 0, 0.9) 18%,
+    rgba(0, 0, 0, 0.45) 56%,
+    transparent 82%
+  );
+  mask-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(0, 0, 0, 0.9) 18%,
+    rgba(0, 0, 0, 0.45) 56%,
+    transparent 82%
+  );
   opacity: 0.78;
 }
 
-.card-podium-glow--bronze {
-  background: radial-gradient(
-    circle at 50% 50%,
-    rgba(200, 125, 85, 0.46) 0%,
-    rgba(165, 92, 54, 0.22) 45%,
-    transparent 74%
-  );
+.card-podium-stage--locked .card-podium-grid {
+  opacity: 0.32;
 }
 
-.card-podium-glow--silver {
-  background: radial-gradient(
-    circle at 50% 50%,
-    rgba(159, 176, 194, 0.42) 0%,
-    rgba(116, 138, 164, 0.18) 48%,
-    transparent 74%
-  );
+/* GPU-akcelerované animácie pozadia (výhradne transform + opacity) */
+@keyframes vault-aura-pulse {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.9;
+  }
 }
 
-.card-podium-glow--gold {
-  background: radial-gradient(
-    circle at 50% 50%,
-    rgba(245, 196, 81, 0.46) 0%,
-    rgba(217, 149, 28, 0.22) 46%,
-    transparent 74%
-  );
-}
-
-.card-podium-glow--diamond {
-  background: radial-gradient(
-    circle at 50% 50%,
-    rgba(103, 232, 249, 0.44) 0%,
-    rgba(14, 165, 233, 0.2) 46%,
-    transparent 74%
-  );
-}
-
-.card-podium-glow--locked {
-  opacity: 0.26;
-  filter: blur(18px) saturate(0.35);
-}
-
-/* Jemné SVG technické zameriavače/kružnice za kartou v detaile */
-@keyframes reticleSlowSpin {
+@keyframes vault-ring-spin {
   from {
     transform: rotate(0deg);
   }
@@ -1329,21 +1374,139 @@
   }
 }
 
+@keyframes vault-radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vault-spark-float {
+  0% {
+    transform: translate3d(0, 16px, 0) scale(0.55);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.95;
+  }
+  72% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(var(--spark-drift-x, 10px), -148px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+/* Vrstva A: Dýchajúca radiálna aura za kartou */
+.card-podium-glow {
+  position: absolute;
+  width: 340px;
+  height: 340px;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(var(--card-aura-rgb), 0.64) 0%,
+    rgba(var(--card-aura-rgb), 0.34) 32%,
+    rgba(var(--card-aura-rgb), 0.12) 56%,
+    transparent 74%
+  );
+  animation: vault-aura-pulse 4.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.card-podium-glow--locked {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(var(--card-aura-rgb), 0.24) 0%,
+    rgba(var(--card-aura-rgb), 0.08) 44%,
+    transparent 72%
+  );
+}
+
+/* Vrstva B: Rotujúci radarový kužeľ svetla s kruhovou maskou */
+.card-podium-radar {
+  position: absolute;
+  width: 344px;
+  height: 344px;
+  border-radius: 9999px;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(0, 0, 0, 0.96) 10%,
+    rgba(0, 0, 0, 0.74) 48%,
+    transparent 72%
+  );
+  mask-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(0, 0, 0, 0.96) 10%,
+    rgba(0, 0, 0, 0.74) 48%,
+    transparent 72%
+  );
+}
+
+.card-podium-radar--locked {
+  opacity: 0.28;
+}
+
+.card-podium-radar-beam {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 262deg,
+    rgba(var(--card-aura-rgb), 0.06) 292deg,
+    rgba(var(--card-aura-rgb), 0.28) 338deg,
+    rgba(var(--card-aura-rgb), 0.62) 356deg,
+    rgba(255, 255, 255, 0.36) 359deg,
+    transparent 360deg
+  );
+  animation: vault-radar-sweep 8s linear infinite;
+  will-change: transform;
+}
+
+/* Vrstva C: Protichodne rotujúce technické SVG prstence (28s CW vnútorný, 42s CCW vonkajší) */
 .card-tech-reticle-ring {
   transform-origin: 180px 180px;
-  animation: reticleSlowSpin 48s linear infinite;
+  animation: vault-ring-spin 42s linear infinite reverse;
+  will-change: transform;
 }
 
 .card-tech-reticle-ring--reverse {
   transform-origin: 180px 180px;
-  animation: reticleSlowSpin 64s linear infinite reverse;
+  animation: vault-ring-spin 28s linear infinite;
+  will-change: transform;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .card-tech-reticle-ring,
-  .card-tech-reticle-ring--reverse {
-    animation: none;
-  }
+/* Častice / iskry stúpajúce za kartou pre gold a diamond */
+.card-podium-sparks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.card-podium-sparks--locked {
+  opacity: 0.28;
+}
+
+.card-podium-spark {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(var(--card-aura-rgb), 0.92) 48%,
+    transparent 100%
+  );
+  animation: vault-spark-float var(--spark-duration, 6.2s) linear infinite;
+  animation-delay: var(--spark-delay, 0s);
+  will-change: transform, opacity;
 }
 
 .card-podium-rays {
@@ -1386,12 +1549,35 @@
 
 .card-podium-tilt {
   position: relative;
-  z-index: 1;
+  z-index: 10;
   animation: cardPodiumReveal 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .card-podium-glow {
+    animation: none;
+    transform: scale(1);
+    opacity: 0.72;
+  }
+
+  .card-podium-radar-beam {
+    animation: none;
+    transform: rotate(28deg);
+    opacity: 0.55;
+  }
+
+  .card-tech-reticle-ring,
+  .card-tech-reticle-ring--reverse {
+    animation: none;
+  }
+
+  .card-podium-spark {
+    animation: none;
+    opacity: 0.42;
+    transform: translate3d(0, -48px, 0) scale(0.9);
+  }
+
   .card-podium-tilt {
     animation: none;
   }

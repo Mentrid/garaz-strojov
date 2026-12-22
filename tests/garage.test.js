@@ -12112,5 +12112,70 @@ test('78. Collector\'s Hangar / Technický trezor redesign: Chakra Petch & Inter
   assert.match(machineCardSrc, /font-hangar-heading/);
 });
 
+test('79. Card inspection podium animated backdrop: GPU-only keyframes (vault-aura-pulse, vault-ring-spin, vault-radar-sweep, vault-spark-float), --card-aura-rgb tier palette, reduced-motion fallback, and pointer-events-none z-0/z-10 layering', () => {
+  const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
+  const cardsViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsView.jsx'),
+    'utf8'
+  );
+
+  // 1. All 4 GPU keyframes exist and animate ONLY transform/opacity (no filter or box-shadow inside keyframes)
+  for (const kfName of [
+    'vault-aura-pulse',
+    'vault-ring-spin',
+    'vault-radar-sweep',
+    'vault-spark-float',
+  ]) {
+    const kfMatch = cssSrc.match(
+      new RegExp(`@keyframes\\s+${kfName}\\s*\\{([\\s\\S]*?\\n)\\}`)
+    );
+    assert.ok(kfMatch, `Missing @keyframes ${kfName} in src/index.css`);
+    assert.doesNotMatch(
+      kfMatch[1],
+      /\b(filter|box-shadow)\s*:/i,
+      `@keyframes ${kfName} must only animate GPU properties (transform/opacity), never filter or box-shadow`
+    );
+  }
+
+  // 2. Exact --card-aura-rgb tier tokens for bronze, silver, gold, diamond
+  assert.match(cssSrc, /--card-aura-rgb:\s*200,\s*125,\s*85\s*;/);
+  assert.match(cssSrc, /--card-aura-rgb:\s*159,\s*176,\s*194\s*;/);
+  assert.match(cssSrc, /--card-aura-rgb:\s*245,\s*196,\s*81\s*;/);
+  assert.match(cssSrc, /--card-aura-rgb:\s*103,\s*232,\s*249\s*;/);
+
+  // 3. Timings: 4.5s aura pulse, 8s radar sweep with conic-gradient + radial mask, 28s CW / 42s CCW reticle rings
+  assert.match(cssSrc, /vault-aura-pulse\s+4\.5s/);
+  assert.match(cssSrc, /vault-radar-sweep\s+8s\s+linear\s+infinite/);
+  assert.match(cssSrc, /conic-gradient\([\s\S]*?var\(--card-aura-rgb\)/);
+  assert.match(cssSrc, /mask-image:\s*radial-gradient\(/);
+  assert.match(cssSrc, /vault-ring-spin\s+28s\s+linear\s+infinite\s*;/);
+  assert.match(cssSrc, /vault-ring-spin\s+42s\s+linear\s+infinite\s+reverse\s*;/);
+
+  // 4. Reduced motion stops all vault podium animations cleanly
+  assert.match(
+    cssSrc,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.card-podium-glow[\s\S]*?\.card-podium-radar-beam[\s\S]*?\.card-tech-reticle-ring[\s\S]*?\.card-podium-spark/
+  );
+
+  // 5. CardsView podium layering: pointer-events-none z-0 backdrop, z-10 card, radar, reticle, gold/diamond sparks
+  assert.match(
+    cardsViewSrc,
+    /data-card-podium-bg="true"[\s\S]{0,160}pointer-events-none\s+z-0/
+  );
+  assert.match(cardsViewSrc, /data-card-podium-aura="true"/);
+  assert.match(cardsViewSrc, /data-card-podium-radar="true"/);
+  assert.match(cardsViewSrc, /data-card-tech-reticle="true"/);
+  assert.match(cardsViewSrc, /data-card-podium-sparks="true"/);
+  assert.match(
+    cardsViewSrc,
+    /selectedTier === 'gold'\s*\|\|\s*selectedTier === 'diamond'/
+  );
+  assert.match(
+    cardsViewSrc,
+    /data-card-detail-frame-wrap="true"[\s\S]{0,120}z-10/
+  );
+});
+
+
 
 
