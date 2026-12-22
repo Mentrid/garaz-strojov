@@ -1259,14 +1259,39 @@
   color: #334155;
 }
 
-/* Pódium pre zberateľskú kartu (Hero Showcase — Collector's Hangar / Technický trezor) */
+/* Fullscreen povrch detailu karty (bez čierneho okraja na mobile, plynulý Hangár / Výkres) */
+.card-detail-sheet {
+  background-color: var(--bg-app);
+  background-image:
+    radial-gradient(ellipse 90% 34% at 50% 0%, rgba(242, 182, 68, 0.1) 0%, transparent 70%),
+    linear-gradient(180deg, #0E131A 0%, #121923 52%, #161E28 100%);
+}
+
+[data-theme='light'] .card-detail-sheet {
+  background-color: #F3F6FA;
+  background-image:
+    radial-gradient(ellipse 88% 34% at 50% 0%, rgba(242, 182, 68, 0.12) 0%, transparent 70%),
+    linear-gradient(180deg, #F6F8FC 0%, #EFF4FA 56%, #E7EEF7 100%);
+}
+
+/* Pódium pre zberateľskú kartu (Hero Showcase — bez vnútorného obdĺžnikového rámiku) */
 .card-detail-podium {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  min-height: 336px;
   overflow: visible;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+@media (min-width: 640px) {
+  .card-detail-podium {
+    min-height: 364px;
+  }
 }
 
 /* Triedy farieb aury (--card-aura-rgb) pre vrstvy pozadia za kartou */
@@ -1295,32 +1320,33 @@
   --card-aura-rgb: 103, 232, 249;
 }
 
+/* Bezrámová animovaná scéna za kartou — plynulo sa stráca kruhovou maskou do pozadia stránky */
 .card-podium-stage {
-  background:
-    radial-gradient(
-      circle at 50% 50%,
-      rgba(var(--card-aura-rgb), 0.14) 0%,
-      rgba(13, 19, 28, 0.72) 60%,
-      rgba(7, 11, 17, 0.92) 100%
-    );
-  border: 1px solid rgba(var(--card-aura-rgb), 0.22);
-  box-shadow: inset 0 0 42px rgba(4, 8, 14, 0.72);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  -webkit-mask-image: radial-gradient(
+    closest-side circle at 50% 50%,
+    rgba(0, 0, 0, 1) 62%,
+    rgba(0, 0, 0, 0.8) 84%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    closest-side circle at 50% 50%,
+    rgba(0, 0, 0, 1) 62%,
+    rgba(0, 0, 0, 0.8) 84%,
+    transparent 100%
+  );
 }
 
 [data-theme='light'] .card-podium-stage {
-  background:
-    radial-gradient(
-      circle at 50% 50%,
-      rgba(var(--card-aura-rgb), 0.16) 0%,
-      rgba(226, 234, 244, 0.74) 64%,
-      rgba(212, 223, 237, 0.92) 100%
-    );
-  border-color: rgba(var(--card-aura-rgb), 0.34);
-  box-shadow: inset 0 0 28px rgba(30, 52, 82, 0.12);
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .card-podium-stage--locked {
-  border-color: rgba(159, 176, 194, 0.16);
+  border: none;
 }
 
 /* Jemná technická mriežka za kartou, ktorú presvetľuje radarový lúč */

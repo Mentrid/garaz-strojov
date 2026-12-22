@@ -78,7 +78,7 @@ function TechnicalReticleBg({ tier = 'bronze', unlocked = true }) {
       viewBox="0 0 360 360"
       data-card-tech-reticle="true"
       aria-hidden="true"
-      className={`relative w-[332px] h-[332px] sm:w-[360px] sm:h-[360px] pointer-events-none select-none ${
+      className={`relative w-[min(86vw,324px)] h-[min(86vw,324px)] sm:w-[348px] sm:h-[348px] pointer-events-none select-none ${
         unlocked ? 'opacity-[0.52]' : 'opacity-[0.26]'
       }`}
       fill="none"
@@ -681,7 +681,7 @@ export default function CardsView({
         })()}
       </div>
 
-      {/* Detail zväčšenej karty — Trezorový modal s technickým zameriavačom a telemetriou */}
+      {/* Detail zväčšenej karty — Fullscreen na mobile, Trezorový modal na desktope */}
       {selectedItem && (
         <div
           role="dialog"
@@ -689,16 +689,17 @@ export default function CardsView({
           aria-label={`Detail karty ${selectedItem.card.categoryTitle || selectedItem.card.name}`}
           data-card-detail-modal="true"
           onClick={closeCardModal}
-          className="absolute inset-0 z-50 bg-[#070B11]/82 backdrop-blur-[8px] p-3 sm:p-4 flex items-center justify-center"
+          className="fixed inset-0 sm:absolute z-50 m-0 p-0 sm:p-4 bg-app sm:bg-[#070B11]/82 sm:backdrop-blur-[8px] flex items-stretch sm:items-center justify-center"
         >
           <div
+            data-card-detail-sheet="true"
             onClick={(e) => e.stopPropagation()}
-            className="glass-panel w-full max-w-[392px] max-h-[92dvh] rounded-[26px] border-[#F2B644]/25 shadow-2xl flex flex-col overflow-hidden"
+            className="card-detail-sheet w-full h-full min-h-[100dvh] sm:min-h-0 sm:h-auto sm:max-w-[392px] sm:max-h-[92dvh] m-0 p-0 rounded-none sm:rounded-[26px] border-0 sm:border sm:border-[#F2B644]/25 shadow-none sm:shadow-2xl flex flex-col overflow-hidden"
           >
             {/* 1. Pevná hlavička modalu */}
             <div
               data-card-modal-header="true"
-              className="shrink-0 px-4 pt-4 pb-3 border-b border-highest/45 flex items-start justify-between gap-2.5"
+              className="shrink-0 px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-4 pb-3 border-b border-highest/45 flex items-start justify-between gap-2.5"
             >
               <div className="min-w-0 flex-1">
                 <h3 className="m-0 font-hangar-heading font-tech-card text-[1.16rem] font-bold uppercase tracking-[0.03em] text-heading leading-tight truncate">
@@ -755,18 +756,18 @@ export default function CardsView({
             {/* 2. Plynulo posúvateľný stred modalu */}
             <div
               data-card-modal-body="true"
-              className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 py-3 flex flex-col gap-3.5"
+              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar px-4 py-3 flex flex-col gap-3.5"
             >
-              {/* Pódium pre zberateľskú kartu (Hero Showcase) — bez overflow-hidden na karte */}
+              {/* Pódium pre zberateľskú kartu (Hero Showcase) — bez vnútorného obdĺžnikového rámiku */}
               <div
                 data-card-detail-podium="true"
-                className="card-detail-podium shrink-0 py-4 px-4 sm:py-5 rounded-[20px]"
+                className="card-detail-podium shrink-0 -mx-4 px-4 py-2 sm:py-3"
               >
                 <div
                   aria-hidden="true"
                   data-card-podium-bg="true"
                   data-card-podium-tier={selectedTier}
-                  className={`absolute inset-0 overflow-hidden rounded-[20px] pointer-events-none z-0 flex items-center justify-center card-podium-stage ${selectedPodiumStageClass} ${
+                  className={`absolute inset-0 overflow-hidden pointer-events-none z-0 flex items-center justify-center card-podium-stage ${selectedPodiumStageClass} ${
                     isSelectedPodiumUnlocked ? '' : 'card-podium-stage--locked'
                   }`.trim()}
                 >
@@ -1058,7 +1059,7 @@ export default function CardsView({
             {/* 3. Pevná spodná lišta so zaobleným jantárovým primárnym tlačidlom */}
             <div
               data-card-modal-footer="true"
-              className="shrink-0 px-4 pt-2.5 pb-4 border-t border-highest/45"
+              className="shrink-0 px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-highest/45"
             >
               <button
                 type="button"

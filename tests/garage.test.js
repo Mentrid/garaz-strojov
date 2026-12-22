@@ -12174,6 +12174,27 @@ test('79. Card inspection podium animated backdrop: GPU-only keyframes (vault-au
     cardsViewSrc,
     /data-card-detail-frame-wrap="true"[\s\S]{0,120}z-10/
   );
+
+  // 6. Fullscreen mobile modal (no black border/margin on small screens) & frameless transparent card podium
+  assert.match(
+    cardsViewSrc,
+    /data-card-detail-modal="true"[\s\S]{0,140}fixed inset-0 sm:absolute[\s\S]{0,60}m-0 p-0 sm:p-4/
+  );
+  assert.match(
+    cardsViewSrc,
+    /data-card-detail-sheet="true"[\s\S]{0,180}w-full h-full min-h-\[100dvh\][\s\S]{0,120}rounded-none[\s\S]{0,80}border-0/
+  );
+  const stageRuleMatch = cssSrc.match(/\.card-podium-stage\s*\{[\s\S]*?\}/);
+  assert.ok(stageRuleMatch, '.card-podium-stage rule must exist');
+  assert.match(stageRuleMatch[0], /background:\s*transparent\s*;/);
+  assert.match(stageRuleMatch[0], /border:\s*none\s*;/);
+  assert.match(stageRuleMatch[0], /box-shadow:\s*none\s*;/);
+  assert.match(stageRuleMatch[0], /mask-image:\s*radial-gradient\(/);
+  const podiumRuleMatch = cssSrc.match(/\.card-detail-podium\s*\{[\s\S]*?\}/);
+  assert.ok(podiumRuleMatch, '.card-detail-podium rule must exist');
+  assert.match(podiumRuleMatch[0], /background:\s*transparent\s*;/);
+  assert.match(podiumRuleMatch[0], /border:\s*none\s*;/);
+  assert.match(podiumRuleMatch[0], /box-shadow:\s*none\s*;/);
 });
 
 
