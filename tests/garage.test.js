@@ -12263,6 +12263,203 @@ test('79. Card inspection podium animated backdrop: GPU-only keyframes (vault-au
   assert.match(cardsViewSrc, /opacity-\[0\.70\]/);
 });
 
+test('80. Phase 2/1 visual telemetry & interactive card effect: 3D tilt ±7°, tier foil sheen opacities & tier shadows, GPU scaleX telemetry bars, and real-only numeric specs', async () => {
+  const React = (await import('react')).default;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createServer } = await import('vite');
+
+  const cssSrc = fs.readFileSync(path.join(rootDir, 'src/index.css'), 'utf8');
+  const collectibleSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CollectibleCard.jsx'),
+    'utf8'
+  );
+  const cardsViewSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/CardsView.jsx'),
+    'utf8'
+  );
+
+  // 1. CollectibleCard: max ±7° tilt, mouse & touch pointer events, --pointer-x/--pointer-y/--sheen-angle/--sheen-opacity
+  assert.match(collectibleSrc, /const maxTilt = 7\s*;/);
+  assert.match(collectibleSrc, /onPointerMove=/);
+  assert.match(collectibleSrc, /onPointerLeave=/);
+  assert.match(collectibleSrc, /onPointerDown=/);
+  assert.match(collectibleSrc, /onPointerUp=/);
+  assert.match(collectibleSrc, /onPointerCancel=/);
+  assert.match(collectibleSrc, /--pointer-x/);
+  assert.match(collectibleSrc, /--pointer-y/);
+  assert.match(collectibleSrc, /--sheen-angle/);
+  assert.match(collectibleSrc, /--sheen-opacity/);
+  assert.match(collectibleSrc, /--card-rotate-x/);
+  assert.match(collectibleSrc, /--card-rotate-y/);
+
+  // 2. CSS: tier-specific foil opacities (bronze 0.18, silver 0.25, gold 0.35, diamond 0.42) & --tier-* shadows
+  assert.match(
+    cssSrc,
+    /\[data-card-rarity='bronze'\]\s+\.card-foil-sheen\s*\{[\s\S]*?--foil-max-opacity:\s*0\.18\s*;/
+  );
+  assert.match(
+    cssSrc,
+    /\[data-card-rarity='silver'\]\s+\.card-foil-sheen\s*\{[\s\S]*?--foil-max-opacity:\s*0\.25\s*;/
+  );
+  assert.match(
+    cssSrc,
+    /\[data-card-rarity='gold'\]\s+\.card-foil-sheen\s*\{[\s\S]*?--foil-max-opacity:\s*0\.35\s*;/
+  );
+  assert.match(
+    cssSrc,
+    /\[data-card-rarity='diamond'\]\s+\.card-foil-sheen\s*\{[\s\S]*?--foil-max-opacity:\s*0\.42\s*;/
+  );
+  for (const tier of ['bronze', 'silver', 'gold', 'diamond']) {
+    assert.match(
+      cssSrc,
+      new RegExp(
+        `\\.collectible-card-shell\\[data-card-unlocked='true'\\]\\[data-card-rarity='${tier}'\\]\\s*\\{[\\s\\S]*?var\\(--tier-${tier}\\)`
+      ),
+      `Unlocked ${tier} card must use var(--tier-${tier}) in box-shadow`
+    );
+    assert.match(
+      cssSrc,
+      new RegExp(`\\.card-telemetry-fill--${tier}\\s*\\{[\\s\\S]*?var\\(--tier-${tier}\\)`),
+      `Telemetry bar fill for ${tier} must use var(--tier-${tier})`
+    );
+  }
+
+  // 3. CSS: GPU-only @keyframes telemetry-bar-fill (scaleX + opacity, no width/filter/box-shadow) & reduced-motion fallback
+  const barKfMatch = cssSrc.match(/@keyframes\s+telemetry-bar-fill\s*\{([\s\S]*?\n)\}/);
+  assert.ok(barKfMatch, 'Missing @keyframes telemetry-bar-fill in src/index.css');
+  assert.match(barKfMatch[1], /scaleX\(0\)/);
+  assert.match(barKfMatch[1], /scaleX\(var\(--telemetry-scale,\s*1\)\)/);
+  assert.doesNotMatch(
+    barKfMatch[1],
+    /\b(width|filter|box-shadow)\s*:/i,
+    '@keyframes telemetry-bar-fill must animate only GPU properties (transform/opacity)'
+  );
+  assert.match(
+    cssSrc,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.card-telemetry-fill\s*\{[\s\S]*?animation:\s*none\s*;/
+  );
+
+  // 4. CardsView markup: conditional rendering of telemetry bars inside data-card-telemetry-panel with .telemetry-bar & tabular-nums
+  assert.match(cardsViewSrc, /selectedTelemetryBars\.length\s*>\s*0/);
+  assert.match(cardsViewSrc, /data-card-telemetry-bars="true"/);
+  assert.match(cardsViewSrc, /telemetry-bar\s+card-telemetry-track/);
+  assert.match(cardsViewSrc, /card-telemetry-fill--\$\{selectedTier\}/);
+  assert.match(cardsViewSrc, /'--telemetry-scale':\s*bar\.ratio/);
+  assert.match(cardsViewSrc, /data-card-telemetry-value=\{bar\.id\}[\s\S]{0,100}tabular-nums/);
+
+  // 5. Runtime behavior via Vite SSR loader: buildCardTelemetryBars + CollectibleCard foil sheen across all 4 tiers
+  const viteServer = await createServer({
+    root: rootDir,
+    server: { middlewareMode: true, ws: false },
+    optimizeDeps: { noDiscovery: true },
+    logLevel: 'silent',
+  });
+  try {
+    const [{ buildCardTelemetryBars }, { default: CollectibleCard }] = await Promise.all([
+      viteServer.ssrLoadModule('/src/components/CardsView.jsx'),
+      viteServer.ssrLoadModule('/src/components/CollectibleCard.jsx'),
+    ]);
+
+    // Every one of the 57 machine cards produces real numeric bars with monotonic small < medium < large ratio
+    for (const spec of MACHINE_TYPE_SPECS) {
+      const smallCard = MACHINE_CARDS.find((c) => c.id === `${spec.archetypeKey}_small`);
+      const mediumCard = MACHINE_CARDS.find((c) => c.id === `${spec.archetypeKey}_medium`);
+      const largeCard = MACHINE_CARDS.find((c) => c.id === `${spec.archetypeKey}_large`);
+      const smallBars = buildCardTelemetryBars(smallCard);
+      const mediumBars = buildCardTelemetryBars(mediumCard);
+      const largeBars = buildCardTelemetryBars(largeCard);
+
+      assert.ok(smallBars.length >= 1, `${smallCard.id} must produce at least 1 telemetry bar`);
+      assert.ok(mediumBars.length >= 1, `${mediumCard.id} must produce at least 1 telemetry bar`);
+      assert.ok(largeBars.length >= 1, `${largeCard.id} must produce at least 1 telemetry bar`);
+      assert.ok(
+        smallBars[0].ratio < mediumBars[0].ratio && mediumBars[0].ratio < largeBars[0].ratio,
+        `${spec.archetypeKey} primary telemetry ratio must increase small < medium < large`
+      );
+      for (const bar of [...smallBars, ...mediumBars, ...largeBars]) {
+        assert.ok(bar.label.length > 0 && bar.value.length > 0);
+        assert.ok(bar.ratio > 0 && bar.ratio <= 1);
+      }
+    }
+
+    // Specific labels & multi-bar buldozer (Hmotnosť + Výkon motora)
+    const buldozerSmall = buildCardTelemetryBars(
+      MACHINE_CARDS.find((c) => c.id === 'buldozer_small')
+    );
+    const buldozerLarge = buildCardTelemetryBars(
+      MACHINE_CARDS.find((c) => c.id === 'buldozer_large')
+    );
+    assert.equal(buldozerSmall.length, 2);
+    assert.equal(buldozerLarge.length, 2);
+    assert.equal(buldozerSmall[0].label, 'Hmotnosť');
+    assert.equal(buldozerSmall[1].label, 'Výkon motora');
+    assert.equal(buldozerSmall[1].value, '80 – 110 k');
+    assert.ok(buldozerSmall[1].ratio < buldozerLarge[1].ratio);
+
+    assert.equal(
+      buildCardTelemetryBars(MACHINE_CARDS.find((c) => c.id === 'zeriav_large'))[0].label,
+      'Nosnosť'
+    );
+    assert.equal(
+      buildCardTelemetryBars(MACHINE_CARDS.find((c) => c.id === 'plosina_medium'))[0].label,
+      'Pracovný dosah'
+    );
+    assert.equal(
+      buildCardTelemetryBars(MACHINE_CARDS.find((c) => c.id === 'domiesavac_small'))[0].label,
+      'Objem bubna'
+    );
+    assert.equal(
+      buildCardTelemetryBars(MACHINE_CARDS.find((c) => c.id === 'finiser_medium'))[0].label,
+      'Šírka pokládky'
+    );
+    assert.equal(
+      buildCardTelemetryBars(MACHINE_CARDS.find((c) => c.id === 'kombajn_large'))[0].label,
+      'Šírka lišty'
+    );
+    assert.equal(
+      buildCardTelemetryBars(MACHINE_CARDS.find((c) => c.id === 'ratrak_medium'))[0].label,
+      'Výkon motora'
+    );
+
+    // Non-numeric cards (e.g. CREW_CARDS, cards without physical units, null) MUST return [] (no invented bars)
+    for (const crewCard of CREW_CARDS) {
+      assert.deepEqual(
+        buildCardTelemetryBars(crewCard),
+        [],
+        `Non-numeric card ${crewCard.id} must not generate telemetry bars`
+      );
+    }
+    assert.deepEqual(buildCardTelemetryBars({ id: 'empty_card', description: 'Bez parametrov' }), []);
+    assert.deepEqual(buildCardTelemetryBars(null), []);
+
+    // CollectibleCard renders pointer-events-none foil sheen on unlocked diamond/gold/silver/bronze cards
+    for (const rarity of ['bronze', 'silver', 'gold', 'diamond']) {
+      const html = renderToStaticMarkup(
+        React.createElement(CollectibleCard, {
+          card: {
+            id: `test_${rarity}`,
+            categoryId: 'bager',
+            sizeTier: 'large',
+            categoryTitle: 'Bager',
+            specBadge: 'Nad 20 t • Lomový',
+            rarity,
+            stars: rarity === 'bronze' ? 1 : rarity === 'silver' ? 2 : 3,
+            domain: 'earthworks',
+          },
+          count: 1,
+          interactive: false,
+          enableTilt: true,
+        })
+      );
+      assert.match(html, new RegExp(`data-card-rarity="${rarity}"`));
+      assert.match(html, /data-card-foil-sheen="true"/);
+      assert.match(html, /card-foil-sheen/);
+    }
+  } finally {
+    await viteServer.close();
+  }
+});
+
 
 
 

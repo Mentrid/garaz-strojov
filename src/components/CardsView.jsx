@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CARD_DOMAINS,
+  MACHINE_TYPE_SPEC_BY_KEY,
   MACHINE_TYPE_SPECS,
   summarizeAllCardsForGarage,
 } from '../cards.js';
@@ -21,6 +22,127 @@ const TIER_TABS = [
   { id: 'medium', label: '★★ Stredné', shortLabel: '★★ Stredné' },
   { id: 'large', label: '★★★ Veľké', shortLabel: '★★★ Veľké' },
 ];
+
+const METRIC_LABEL_BY_ARCHETYPE = Object.freeze({
+  zeriav: 'Nosnosť',
+  vozik: 'Nosnosť',
+  plosina: 'Pracovný dosah',
+  finiser: 'Šírka pokládky',
+  kombajn: 'Šírka lišty',
+  domiesavac: 'Objem bubna',
+});
+
+function parseNumericBounds(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return [];
+  const matches = rawText.match(/\d+(?:[.,]\d+)?/g);
+  if (!matches) return [];
+  return matches
+    .map((m) => Number.parseFloat(m.replace(',', '.')))
+    .filter((n) => Number.isFinite(n) && n > 0);
+}
+
+function clampTelemetryRatio(value, min = 0.18, max = 0.96) {
+  if (!Number.isFinite(value)) return min;
+  return Number(Math.max(min, Math.min(max, value)).toFixed(3));
+}
+
+/**
+ * Odvodí zoznam reálnych číselných parametrov karty pre kovové telemetrické progress bary.
+ * Ak karta nemá číselné špecifikácie (bez rozpoznanej jednotky a bez `card.power`), vráti `[]`.
+ */
+export function buildCardTelemetryBars(card) {
+  if (!card || typeof card !== 'object') return [];
+  const archetypeKey = String(card.categoryId || card.archetypeId || '').trim();
+  const sizeClass = String(card.sizeTier || card.sizeClass || '')
+    .trim()
+    .toLowerCase();
+  const spec = archetypeKey ? MACHINE_TYPE_SPEC_BY_KEY.get(archetypeKey) || null : null;
+  const bars = [];
+
+  // 1. Primárny číselný parameter zo `specBadge` (hmotnosť, nosnosť, výkon, dosah, šírka alebo objem)
+  const rawRange = String(card.specBadge || '').split('•')[0]?.trim() || '';
+  const rangeNums = parseNumericBounds(rawRange);
+  const hasRecognizedUnit =
+    /\d\s*(?:t|kg|m3|m³|k|hp|kw|m)(?![a-z0-9áäčďéíĺľňóôŕšťúýž])/i.test(rawRange);
+  if (rangeNums.length > 0 && hasRecognizedUnit) {
+    const unit =
+      spec?.metricUnit ||
+      (rawRange.includes('m³') || /\bm3\b/i.test(rawRange)
+        ? 'm3'
+        : /\b(k|hp|kw)\b/i.test(rawRange)
+          ? 'hp'
+          : /\bm\b/i.test(rawRange)
+            ? 'm'
+            : 't');
+    const label =
+      METRIC_LABEL_BY_ARCHETYPE[archetypeKey] ||
+      (unit === 'hp'
+        ? 'Výkon motora'
+        : unit === 'm3'
+          ? 'Objem'
+          : unit === 'm'
+            ? 'Dosah / šírka'
+            : 'Hmotnosť');
+
+    let ratio;
+    if (Array.isArray(spec?.thresholds) && spec.thresholds.length >= 2) {
+      const [smallMax, largeMin] = spec.thresholds;
+      const scaleMax = largeMin * 1.25;
+      if (sizeClass === 'small') {
+        ratio = clampTelemetryRatio(smallMax / scaleMax, 0.24, 0.44);
+      } else if (sizeClass === 'large') {
+        ratio = 0.95;
+      } else {
+        ratio = clampTelemetryRatio(((smallMax + largeMin) / 2) / scaleMax, 0.52, 0.74);
+      }
+    } else {
+      ratio = sizeClass === 'small' ? 0.34 : sizeClass === 'large' ? 0.95 : 0.64;
+    }
+
+    bars.push({
+      id: 'primary-metric',
+      label,
+      value: rawRange,
+      ratio,
+    });
+  }
+
+  // 2. Doplnkový číselný výkon motora (`card.power`), ak ho má karta reálne definovaný (napr. Buldozér)
+  const rawPower = typeof card.power === 'string' ? card.power.trim() : '';
+  const powerNums = parseNumericBounds(rawPower);
+  const alreadyHasPower = bars.some((b) => /výkon/i.test(b.label));
+  if (rawPower && powerNums.length > 0 && !alreadyHasPower) {
+    const currentMid =
+      powerNums.length >= 2 ? (powerNums[0] + powerNums[1]) / 2 : powerNums[0];
+    let maxTierMid = currentMid;
+    if (spec?.tiers) {
+      for (const tierSpec of Object.values(spec.tiers)) {
+        const nums = parseNumericBounds(tierSpec?.power || '');
+        if (nums.length > 0) {
+          const mid = nums.length >= 2 ? (nums[0] + nums[1]) / 2 : nums[0];
+          if (mid > maxTierMid) maxTierMid = mid;
+        }
+      }
+    }
+    const ratio =
+      maxTierMid > 0
+        ? clampTelemetryRatio((currentMid / maxTierMid) * 0.95, 0.2, 0.95)
+        : sizeClass === 'small'
+          ? 0.32
+          : sizeClass === 'large'
+            ? 0.95
+            : 0.62;
+
+    bars.push({
+      id: 'power',
+      label: 'Výkon motora',
+      value: rawPower,
+      ratio,
+    });
+  }
+
+  return bars;
+}
 
 const OUTER_RETICLE_TICKS = Array.from({ length: 24 }, (_, idx) => {
   const angleDeg = idx * 15;
@@ -247,6 +369,11 @@ export default function CardsView({
       ) || null
     );
   }, [selectedItem, summary.setSummaries]);
+
+  const selectedTelemetryBars = useMemo(
+    () => buildCardTelemetryBars(selectedItem?.card),
+    [selectedItem?.card]
+  );
 
   const openCardModal = (cardId) => {
     setSelectedCardId(cardId);
@@ -902,6 +1029,40 @@ export default function CardsView({
                   <p className="m-0 text-[0.79rem] font-medium text-ink/92 leading-[1.4]">
                     {selectedItem.card.description}
                   </p>
+                )}
+
+                {selectedTelemetryBars.length > 0 && (
+                  <div
+                    data-card-telemetry-bars="true"
+                    className="flex flex-col gap-2 pt-0.5"
+                  >
+                    {selectedTelemetryBars.map((bar) => (
+                      <div
+                        key={`${selectedItem.card.id}-${bar.id}`}
+                        data-card-telemetry-bar={bar.id}
+                        className="flex flex-col gap-1"
+                      >
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[0.66rem] font-semibold uppercase tracking-[0.06em] text-muted">
+                            {bar.label}
+                          </span>
+                          <span
+                            data-card-telemetry-value={bar.id}
+                            className="font-hangar-num tabular-nums text-[0.74rem] font-bold text-heading"
+                          >
+                            {bar.value}
+                          </span>
+                        </div>
+                        <div className="telemetry-bar card-telemetry-track">
+                          <span
+                            data-card-telemetry-fill={selectedTier}
+                            className={`card-telemetry-fill card-telemetry-fill--${selectedTier}`}
+                            style={{ '--telemetry-scale': bar.ratio }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
 
                 <div className="grid grid-cols-[minmax(0,0.92fr)_minmax(0,1.22fr)_minmax(0,0.86fr)] gap-1.5 pt-1 border-t border-highest/40">

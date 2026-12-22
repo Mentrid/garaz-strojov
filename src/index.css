@@ -835,7 +835,9 @@
   --pointer-y: 50%;
   --card-rotate-x: 0deg;
   --card-rotate-y: 0deg;
+  --sheen-angle: 125deg;
   --sheen-opacity: 0;
+  --foil-max-opacity: 0.25;
   aspect-ratio: 2 / 3;
   flex-shrink: 0;
   container-type: inline-size;
@@ -844,77 +846,72 @@
     0 2px 6px rgba(5, 9, 16, 0.3);
 }
 
-/* Farebný glow tieň pod odomknutou kartou podľa triedy (bronz / oceľ / zlato / diamant) */
+/* Mäkký farebný tieň pod odomknutou kartou viazaný na --tier-* tokeny */
 .collectible-card-shell[data-card-unlocked='true'][data-card-rarity='bronze'] {
   box-shadow:
-    0 14px 28px -6px rgba(200, 125, 85, 0.42),
+    0 14px 28px -6px color-mix(in srgb, var(--tier-bronze) 44%, transparent),
     0 4px 12px rgba(6, 10, 18, 0.48),
-    0 0 0 1px rgba(200, 125, 85, 0.24);
+    0 0 0 1px color-mix(in srgb, var(--tier-bronze) 28%, transparent);
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-rarity='silver'] {
   box-shadow:
-    0 14px 28px -6px rgba(159, 176, 194, 0.38),
+    0 14px 28px -6px color-mix(in srgb, var(--tier-silver) 42%, transparent),
     0 4px 12px rgba(6, 10, 18, 0.48),
-    0 0 0 1px rgba(159, 176, 194, 0.24);
+    0 0 0 1px color-mix(in srgb, var(--tier-silver) 28%, transparent);
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-rarity='gold'] {
   box-shadow:
-    0 15px 30px -5px rgba(245, 196, 81, 0.45),
+    0 15px 30px -5px color-mix(in srgb, var(--tier-gold) 48%, transparent),
     0 4px 12px rgba(6, 10, 18, 0.5),
-    0 0 0 1px rgba(245, 196, 81, 0.3);
+    0 0 0 1px color-mix(in srgb, var(--tier-gold) 34%, transparent);
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-rarity='diamond'] {
   box-shadow:
-    0 15px 32px -5px rgba(103, 232, 249, 0.46),
+    0 15px 32px -5px color-mix(in srgb, var(--tier-diamond) 50%, transparent),
     0 4px 12px rgba(6, 10, 18, 0.5),
-    0 0 0 1px rgba(103, 232, 249, 0.34);
+    0 0 0 1px color-mix(in srgb, var(--tier-diamond) 38%, transparent);
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-tilt-enabled='true'] {
   transform: perspective(900px) rotateX(var(--card-rotate-x, 0deg)) rotateY(var(--card-rotate-y, 0deg));
   transform-style: preserve-3d;
   will-change: transform;
-  transition:
-    transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.28s ease,
-    filter 0.18s ease;
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-tilt-enabled='true'][data-card-tilting='true'] {
-  transition:
-    transform 0.08s linear,
-    box-shadow 0.18s ease;
+  transition: transform 0.08s linear;
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-rarity='bronze'][data-card-tilting='true'] {
   box-shadow:
-    0 20px 38px -6px rgba(200, 125, 85, 0.56),
+    0 20px 38px -6px color-mix(in srgb, var(--tier-bronze) 58%, transparent),
     0 6px 14px rgba(6, 10, 18, 0.52),
-    0 0 0 1px rgba(200, 125, 85, 0.42);
+    0 0 0 1px color-mix(in srgb, var(--tier-bronze) 46%, transparent);
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-rarity='silver'][data-card-tilting='true'] {
   box-shadow:
-    0 20px 38px -6px rgba(159, 176, 194, 0.52),
+    0 20px 38px -6px color-mix(in srgb, var(--tier-silver) 54%, transparent),
     0 6px 14px rgba(6, 10, 18, 0.52),
-    0 0 0 1px rgba(159, 176, 194, 0.42);
+    0 0 0 1px color-mix(in srgb, var(--tier-silver) 46%, transparent);
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-rarity='gold'][data-card-tilting='true'] {
   box-shadow:
-    0 20px 40px -6px rgba(245, 196, 81, 0.62),
+    0 20px 40px -6px color-mix(in srgb, var(--tier-gold) 64%, transparent),
     0 6px 14px rgba(6, 10, 18, 0.54),
-    0 0 0 1px rgba(245, 196, 81, 0.5);
+    0 0 0 1px color-mix(in srgb, var(--tier-gold) 54%, transparent);
 }
 
 .collectible-card-shell[data-card-unlocked='true'][data-card-rarity='diamond'][data-card-tilting='true'] {
   box-shadow:
-    0 20px 40px -6px rgba(103, 232, 249, 0.62),
+    0 20px 40px -6px color-mix(in srgb, var(--tier-diamond) 64%, transparent),
     0 6px 14px rgba(6, 10, 18, 0.54),
-    0 0 0 1px rgba(103, 232, 249, 0.52);
+    0 0 0 1px color-mix(in srgb, var(--tier-diamond) 56%, transparent);
 }
 
 .collectible-card-shell[data-card-unlocked='false'] {
@@ -927,7 +924,8 @@
   inset: 0;
   pointer-events: none;
   opacity: var(--sheen-opacity, 0);
-  transition: opacity 0.32s ease;
+  transition: opacity 0.3s ease;
+  will-change: opacity;
   mix-blend-mode: screen;
   -webkit-mask-image: var(--card-frame-mask, none);
   mask-image: var(--card-frame-mask, none);
@@ -943,7 +941,7 @@
       transparent 58%
     ),
     linear-gradient(
-      118deg,
+      var(--sheen-angle, 118deg),
       transparent calc(var(--pointer-x, 50%) - 30%),
       rgba(255, 255, 255, 0.16) calc(var(--pointer-x, 50%) - 14%),
       rgba(255, 255, 255, 0.72) var(--pointer-x, 50%),
@@ -952,33 +950,190 @@
     );
 }
 
-/* Jemný diagonálny foil sheen lesk cez plochu karty pri interakcii */
+/* Diagonálny foil / holo odlesk cez plochu karty rozlíšený podľa triedy (bronze / silver / gold / diamond) */
 .card-foil-sheen {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: calc(var(--sheen-opacity, 0) * 0.42);
-  transition: opacity 0.32s ease;
-  mix-blend-mode: soft-light;
+  opacity: calc(var(--sheen-opacity, 0) * var(--foil-max-opacity, 0.25));
+  transition: opacity 0.3s ease;
+  will-change: opacity;
+  mix-blend-mode: screen;
   background-image: linear-gradient(
-    125deg,
+    var(--sheen-angle, 125deg),
     transparent calc(var(--pointer-x, 50%) - 32%),
-    rgba(255, 255, 255, 0.08) calc(var(--pointer-x, 50%) - 16%),
-    rgba(255, 249, 224, 0.48) var(--pointer-x, 50%),
-    rgba(255, 255, 255, 0.08) calc(var(--pointer-x, 50%) + 16%),
+    rgba(255, 255, 255, 0.12) calc(var(--pointer-x, 50%) - 14%),
+    rgba(255, 249, 224, 0.68) var(--pointer-x, 50%),
+    rgba(255, 255, 255, 0.12) calc(var(--pointer-x, 50%) + 14%),
     transparent calc(var(--pointer-x, 50%) + 32%)
   );
+}
+
+/* Bronze: jemný teplý medený lesk (~0.18) */
+.collectible-card-shell[data-card-rarity='bronze'] .card-foil-sheen {
+  --foil-max-opacity: 0.18;
+  background-image:
+    radial-gradient(
+      circle at var(--pointer-x, 50%) var(--pointer-y, 50%),
+      rgba(232, 166, 122, 0.56) 0%,
+      transparent 54%
+    ),
+    linear-gradient(
+      var(--sheen-angle, 124deg),
+      transparent calc(var(--pointer-x, 50%) - 30%),
+      rgba(200, 125, 85, 0.28) calc(var(--pointer-x, 50%) - 12%),
+      rgba(255, 226, 200, 0.82) var(--pointer-x, 50%),
+      rgba(200, 125, 85, 0.28) calc(var(--pointer-x, 50%) + 12%),
+      transparent calc(var(--pointer-x, 50%) + 30%)
+    );
+}
+
+/* Silver: chladný brúsený oceľový pás (~0.25) */
+.collectible-card-shell[data-card-rarity='silver'] .card-foil-sheen {
+  --foil-max-opacity: 0.25;
+  background-image:
+    radial-gradient(
+      circle at var(--pointer-x, 50%) var(--pointer-y, 50%),
+      rgba(218, 232, 246, 0.52) 0%,
+      transparent 54%
+    ),
+    linear-gradient(
+      var(--sheen-angle, 122deg),
+      transparent calc(var(--pointer-x, 50%) - 28%),
+      rgba(159, 176, 194, 0.34) calc(var(--pointer-x, 50%) - 11%),
+      rgba(241, 247, 255, 0.94) var(--pointer-x, 50%),
+      rgba(159, 176, 194, 0.3) calc(var(--pointer-x, 50%) + 11%),
+      transparent calc(var(--pointer-x, 50%) + 28%)
+    );
+}
+
+/* Gold: výrazný zlatý foil odlesk (~0.35) */
+.collectible-card-shell[data-card-rarity='gold'] .card-foil-sheen {
+  --foil-max-opacity: 0.35;
+  background-image:
+    radial-gradient(
+      circle at var(--pointer-x, 50%) var(--pointer-y, 50%),
+      rgba(255, 236, 166, 0.66) 0%,
+      rgba(245, 196, 81, 0.24) 32%,
+      transparent 60%
+    ),
+    linear-gradient(
+      var(--sheen-angle, 126deg),
+      transparent calc(var(--pointer-x, 50%) - 34%),
+      rgba(245, 196, 81, 0.34) calc(var(--pointer-x, 50%) - 16%),
+      rgba(255, 251, 218, 0.96) var(--pointer-x, 50%),
+      rgba(242, 182, 68, 0.44) calc(var(--pointer-x, 50%) + 14%),
+      transparent calc(var(--pointer-x, 50%) + 34%)
+    );
+}
+
+/* Diamond: jemný tyrkysovo-duhovkový holo efekt (~0.42) */
+.collectible-card-shell[data-card-rarity='diamond'] .card-foil-sheen {
+  --foil-max-opacity: 0.42;
+  background-image:
+    radial-gradient(
+      circle at var(--pointer-x, 50%) var(--pointer-y, 50%),
+      rgba(165, 243, 252, 0.7) 0%,
+      rgba(103, 232, 249, 0.26) 34%,
+      transparent 62%
+    ),
+    linear-gradient(
+      var(--sheen-angle, 128deg),
+      transparent calc(var(--pointer-x, 50%) - 38%),
+      rgba(103, 232, 249, 0.38) calc(var(--pointer-x, 50%) - 20%),
+      rgba(196, 181, 253, 0.48) calc(var(--pointer-x, 50%) - 8%),
+      rgba(236, 254, 255, 0.98) var(--pointer-x, 50%),
+      rgba(110, 231, 183, 0.44) calc(var(--pointer-x, 50%) + 10%),
+      rgba(103, 232, 249, 0.34) calc(var(--pointer-x, 50%) + 22%),
+      transparent calc(var(--pointer-x, 50%) + 38%)
+    );
+}
+
+/* Kovové telemetrické progress bary v detaile karty (GPU scaleX animácia) */
+@keyframes telemetry-bar-fill {
+  from {
+    transform: scaleX(0);
+    opacity: 0.65;
+  }
+  to {
+    transform: scaleX(var(--telemetry-scale, 1));
+    opacity: 1;
+  }
+}
+
+.card-telemetry-track {
+  position: relative;
+  height: 8px;
+  border-radius: 9999px;
+  padding: 1px;
+  overflow: hidden;
+}
+
+.card-telemetry-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  transform-origin: left center;
+  transform: scaleX(var(--telemetry-scale, 1));
+  animation: telemetry-bar-fill 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.card-telemetry-fill--bronze {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--tier-bronze) 72%, #3b2012) 0%,
+    var(--tier-bronze) 65%,
+    #f0be9c 100%
+  );
+  box-shadow: 0 0 10px color-mix(in srgb, var(--tier-bronze) 45%, transparent);
+}
+
+.card-telemetry-fill--silver {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--tier-silver) 68%, #253244) 0%,
+    var(--tier-silver) 65%,
+    #eef4fa 100%
+  );
+  box-shadow: 0 0 10px color-mix(in srgb, var(--tier-silver) 42%, transparent);
+}
+
+.card-telemetry-fill--gold {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--tier-gold) 72%, #593b08) 0%,
+    var(--tier-gold) 65%,
+    #fff2be 100%
+  );
+  box-shadow: 0 0 12px color-mix(in srgb, var(--tier-gold) 50%, transparent);
+}
+
+.card-telemetry-fill--diamond {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--tier-diamond) 70%, #0b4a6f) 0%,
+    var(--tier-diamond) 65%,
+    #e0faff 100%
+  );
+  box-shadow: 0 0 12px color-mix(in srgb, var(--tier-diamond) 52%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .collectible-card-shell[data-card-unlocked='true'][data-card-tilt-enabled='true'] {
     transform: none;
-    transition: box-shadow 0.2s ease, filter 0.18s ease;
+    transition: none;
   }
   .card-metallic-sheen,
   .card-foil-sheen {
     opacity: 0;
     transition: none;
+  }
+  .card-telemetry-fill {
+    animation: none;
+    transform: scaleX(var(--telemetry-scale, 1));
+    opacity: 1;
   }
 }
 

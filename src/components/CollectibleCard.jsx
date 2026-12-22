@@ -182,6 +182,7 @@ export default function CollectibleCard({
     el.style.setProperty('--pointer-y', '50%');
     el.style.setProperty('--card-rotate-x', '0deg');
     el.style.setProperty('--card-rotate-y', '0deg');
+    el.style.setProperty('--sheen-angle', '125deg');
     el.style.setProperty('--sheen-opacity', '0');
   }, []);
 
@@ -210,19 +211,32 @@ export default function CollectibleCard({
         0,
         Math.min(100, ((clientY - rect.top) / rect.height) * 100)
       );
+      const nx = (px - 50) / 50;
+      const ny = (py - 50) / 50;
+      const tiltIntensity = Math.min(1, Math.hypot(nx, ny));
+      const sheenOpacity = 0.62 + 0.38 * tiltIntensity;
+      const sheenAngle = 125 + nx * 18 - ny * 8;
       el.style.setProperty('--pointer-x', `${px.toFixed(1)}%`);
       el.style.setProperty('--pointer-y', `${py.toFixed(1)}%`);
-      el.style.setProperty('--sheen-opacity', '0.95');
+      el.style.setProperty('--sheen-angle', `${sheenAngle.toFixed(1)}deg`);
+      el.style.setProperty('--sheen-opacity', sheenOpacity.toFixed(2));
       if (tiltEnabled) {
-        const nx = (px - 50) / 50;
-        const ny = (py - 50) / 50;
-        const maxTilt = 7.5;
+        const maxTilt = 7;
         el.dataset.cardTilting = 'true';
         el.style.setProperty('--card-rotate-x', `${(-ny * maxTilt).toFixed(2)}deg`);
         el.style.setProperty('--card-rotate-y', `${(nx * maxTilt).toFixed(2)}deg`);
       }
     },
     [pointerEffectsEnabled, tiltEnabled]
+  );
+
+  const handlePointerUp = useCallback(
+    (e) => {
+      if (e?.pointerType === 'touch') {
+        resetPointerEffect();
+      }
+    },
+    [resetPointerEffect]
   );
 
   useEffect(() => {
@@ -303,7 +317,9 @@ export default function CollectibleCard({
       ref={cardRef}
       {...wrapperProps}
       onPointerEnter={pointerEffectsEnabled ? updatePointerEffect : undefined}
+      onPointerDown={pointerEffectsEnabled ? updatePointerEffect : undefined}
       onPointerMove={pointerEffectsEnabled ? updatePointerEffect : undefined}
+      onPointerUp={pointerEffectsEnabled ? handlePointerUp : undefined}
       onPointerLeave={pointerEffectsEnabled ? resetPointerEffect : undefined}
       onPointerCancel={pointerEffectsEnabled ? resetPointerEffect : undefined}
       data-collectible-card={card.id}
